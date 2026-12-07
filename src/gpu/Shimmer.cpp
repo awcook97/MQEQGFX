@@ -1,6 +1,7 @@
 #include <mq/Plugin.h>
 
 #include "Shimmer.h"
+#include "../PerfStats.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -322,6 +323,7 @@ bool Shimmer::EnsureCopy(uint32_t width, uint32_t height, uint32_t format)
 
 void Shimmer::Render(const ShimmerZone* zones, size_t count, const float viewProj[16], float timeSec)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::Volumes);
 	if (!m_ready || !zones || count == 0)
 		return;
 

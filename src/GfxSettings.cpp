@@ -128,8 +128,12 @@ void PulseGfxSettings()
 {
 	if (!s_loaded)
 		return;
-	const Snapshot now = Capture();
 	const uint32_t ms = static_cast<uint32_t>(EQGetTime());
+	static uint32_t s_lastCheckMs = 0;
+	if (ms - s_lastCheckMs < 250)
+		return;
+	s_lastCheckMs = ms;
+	const Snapshot now = Capture();
 	if (!(now == s_saved))
 	{
 		s_saved = now;

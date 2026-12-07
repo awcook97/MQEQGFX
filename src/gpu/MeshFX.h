@@ -40,7 +40,25 @@ struct MeshDraw
 	float             dissolve = 0.0f;
 	float             tint[4] = { 1, 1, 1, 1 };
 	float             glow[4] = { 0, 0, 0, 0 };
+	float             origin[3] = { 0, 0, 0 };
+	bool              hasOrigin = false;
 };
+
+inline void SetMeshOrigin(MeshDraw& draw, const std::vector<MeshVertex>& verts)
+{
+	if (draw.vertCount == 0 || verts.size() < draw.vertCount)
+		return;
+	double sum[3] = { 0.0, 0.0, 0.0 };
+	for (uint32_t v = 0; v < draw.vertCount; ++v)
+	{
+		sum[0] += verts[v].px;
+		sum[1] += verts[v].py;
+		sum[2] += verts[v].pz;
+	}
+	for (int k = 0; k < 3; ++k)
+		draw.origin[k] = static_cast<float>(sum[k] / static_cast<double>(draw.vertCount));
+	draw.hasOrigin = true;
+}
 
 inline constexpr size_t kMaxMeshDraws = 24;
 

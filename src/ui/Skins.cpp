@@ -548,171 +548,153 @@ void DrawCooldownOverlay(ImDrawList* dl, ImVec2 min, ImVec2 max, uint32_t leftMs
 	IconText(dl, ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f), text, Colors().iconText);
 }
 
-uint32_t Countdown(const std::string& key, uint32_t readingMs, uint32_t& totalMs, uint32_t toleranceMs)
+namespace {
+
+struct EtaTrack
 {
-	struct Clock
-	{
-		double   end = 0.0;
-		uint32_t total = 0;
-	};
-	static std::unordered_map<std::string, Clock> s_clocks;
+	uint32_t eta = 0;
+	uint32_t total = 0;
+	bool     placeholder = false;
+};
 
-	Clock& c = s_clocks[key];
+struct SecondTrack
+{
+	uint32_t until = 0;
+	uint32_t total = 0;
+};
+
+EtaTrack    s_gemTracks[NUM_SPELL_GEMS];
+EtaTrack    s_recoveryTrack;
+int         s_trackedFrame = -1;
+uint32_t    s_fastSecond = 0;
+double      s_fastTickAt = 0.0;
+double      s_fastSeenAt = -100.0;
+bool        s_fastPhaseKnown = false;
+
+double IntoSecond(uint32_t fast)
+{
 	const double now = ImGui::GetTime();
-	const double predicted = std::max(0.0, (c.end - now) * 1000.0);
-
-	if (readingMs == 0)
+	if (fast != s_fastSecond)
 	{
-		if (predicted > toleranceMs)
-			c.end = now;
+		s_fastPhaseKnown = fast == s_fastSecond + 1 && now - s_fastSeenAt < 0.1;
+		s_fastSecond = fast;
+		s_fastTickAt = now;
 	}
-	else if (predicted == 0.0 || std::fabs(readingMs - predicted) > toleranceMs)
-	{
-		if (predicted == 0.0)
-			c.total = readingMs;
-		c.end = now + readingMs / 1000.0;
-	}
+	s_fastSeenAt = now;
+	return s_fastPhaseKnown ? std::clamp(now - s_fastTickAt, 0.0, 0.999) : 0.0;
+}
 
-	const uint32_t left = static_cast<uint32_t>(std::max(0.0, (c.end - now) * 1000.0));
-	if (!left)
-		c.total = 0;
-	else if (left > c.total)
-		c.total = left;
-	totalMs = c.total;
+void Observe(EtaTrack& t, uint32_t eta, uint32_t now, bool twin)
+{
+	if (eta == t.eta)
+		return;
+	t.eta = eta;
+	const uint32_t left = eta > now ? eta - now : 0;
+	t.placeholder = twin && left > 9000 && left <= 10000;
+	t.total = t.placeholder ? 0 : left;
+}
+
+uint32_t Remaining(const EtaTrack& t, uint32_t now, uint32_t& totalMs)
+{
+	totalMs = 0;
+	if (t.eta <= now)
+		return 0;
+	if (t.placeholder)
+		return 1;
+	const uint32_t left = t.eta - now;
+	totalMs = std::max(t.total, left);
 	return left;
 }
 
-namespace {
-
-struct CastPrediction
-{
-	int    spellId = -1;
-	int    gem = -1;
-	double start = 0.0;
-	double lands = 0.0;
-	double recoveryEnd = 0.0;
-	double gemEnd = 0.0;
-	bool   checked = false;
-	bool   gemSynced = false;
-};
-
-CastPrediction s_cast;
-uint32_t       s_lastRecoveryEta = 0;
-int            s_predictedFrame = -1;
-
-uint32_t GameRecovery()
-{
-	if (!pLocalPlayer || !pDisplay)
-		return 0;
-	const uint32_t eta = pLocalPlayer->GetSpellCooldownETA();
-	return eta > pDisplay->TimeStamp ? eta - pDisplay->TimeStamp : 0;
-}
-
-bool CanCastNow()
-{
-	return pLocalPlayer && pLocalPlayer->CastingData.SpellID <= 0 && GameRecovery() == 0;
-}
-
-void Predict(const EQ_Spell* spell, int gem, uint32_t castMs, uint32_t recoveryMs)
-{
-	const double now = ImGui::GetTime();
-	s_cast = CastPrediction{};
-	s_cast.spellId = spell ? spell->ID : -1;
-	s_cast.gem = gem;
-	s_cast.start = now;
-	s_cast.lands = now + castMs / 1000.0;
-	s_cast.recoveryEnd = s_cast.lands + recoveryMs / 1000.0;
-	s_cast.gemEnd = spell && gem >= 0 && spell->RecastTime > recoveryMs ? s_cast.lands + spell->RecastTime / 1000.0 : 0.0;
-}
-
-void UpdatePrediction()
+void UpdateTracks()
 {
 	const int frame = ImGui::GetFrameCount();
-	if (frame == s_predictedFrame || !pLocalPlayer || !pDisplay)
+	if (frame == s_trackedFrame || !pLocalPlayer || !pDisplay)
 		return;
-	s_predictedFrame = frame;
-	const double now = ImGui::GetTime();
-
-	const LaunchSpellData& casting = pLocalPlayer->CastingData;
-	if (casting.SpellID > 0 && casting.SpellID != s_cast.spellId)
+	s_trackedFrame = frame;
+	const uint32_t now = pDisplay->TimeStamp;
+	const uint32_t recovery = pLocalPlayer->GetSpellCooldownETA();
+	bool twinned = false;
+	for (int i = 0; i < NUM_SPELL_GEMS; ++i)
 	{
-		const EQ_Spell* spell = GetSpellByID(casting.SpellID);
-		const uint32_t castMs = casting.SpellETA > pDisplay->TimeStamp ? casting.SpellETA - pDisplay->TimeStamp
-			: (spell ? spell->CastTime : 0);
-		const int gem = casting.SpellSlot < NUM_SPELL_GEMS ? casting.SpellSlot : -1;
-		Predict(spell, gem, castMs, spell ? spell->RecoveryTime : 1500);
+		const uint32_t eta = pLocalPlayer->SpellGemETA[i];
+		const bool twin = eta == recovery;
+		twinned |= twin;
+		Observe(s_gemTracks[i], eta, now, twin);
 	}
-	else if (casting.SpellID <= 0 && now > s_cast.lands)
-		s_cast.spellId = -1;
+	Observe(s_recoveryTrack, recovery, now, twinned);
+	IntoSecond(static_cast<uint32_t>(GetFastTime()));
+}
 
-	const uint32_t eta = pLocalPlayer->GetSpellCooldownETA();
-	if (eta > s_lastRecoveryEta + 250 && casting.SpellID <= 0 && now >= s_cast.recoveryEnd)
-		Predict(nullptr, -1, 0, GameRecovery());
-	s_lastRecoveryEta = eta;
-
-	if (!s_cast.checked && now - s_cast.start >= 1.0)
-	{
-		s_cast.checked = true;
-		if (CanCastNow())
-			s_cast.recoveryEnd = std::min(s_cast.recoveryEnd, now);
-	}
-
-	if (s_cast.gem >= 0 && !s_cast.gemSynced && now > s_cast.lands + 0.3)
-	{
-		s_cast.gemSynced = true;
-		const uint32_t reading = GemReading(s_cast.gem);
-		s_cast.gemEnd = reading ? now + reading / 1000.0 : 0.0;
-	}
+uint32_t LinkedLeft(int gem, const EQ_Spell* spell, uint32_t& totalMs)
+{
+	totalMs = 0;
+	if (!pLocalPC || spell->ReuseTimerIndex <= 0 || spell->ReuseTimerIndex >= 25)
+		return 0;
+	static const std::string kKeys[NUM_SPELL_GEMS] = { "gem0", "gem1", "gem2", "gem3", "gem4", "gem5", "gem6",
+		"gem7", "gem8", "gem9", "gem10", "gem11", "gem12", "gem13" };
+	return FastTimeLeft(kKeys[gem], pLocalPC->GetLinkedSpellReuseTimer(spell->ReuseTimerIndex), totalMs);
 }
 
 } // namespace
 
-uint32_t RecoveryLeft(uint32_t& totalMs)
+uint32_t FastTimeLeft(const std::string& key, uint32_t untilSecond, uint32_t& totalMs)
 {
-	UpdatePrediction();
-	const double now = ImGui::GetTime();
-	if (s_cast.recoveryEnd > now)
+	static std::unordered_map<std::string, SecondTrack> s_tracks;
+	totalMs = 0;
+	const uint32_t fast = static_cast<uint32_t>(GetFastTime());
+	const double into = IntoSecond(fast);
+	if (untilSecond <= fast)
 	{
-		totalMs = static_cast<uint32_t>((s_cast.recoveryEnd - s_cast.start) * 1000.0);
-		return static_cast<uint32_t>((s_cast.recoveryEnd - now) * 1000.0);
+		s_tracks.erase(key);
+		return 0;
 	}
-	return Countdown("recovery", GameRecovery(), totalMs, 150);
+	const uint32_t left = static_cast<uint32_t>(std::max(1.0, (static_cast<double>(untilSecond - fast) - into) * 1000.0));
+	SecondTrack& t = s_tracks[key];
+	if (untilSecond != t.until)
+	{
+		t.until = untilSecond;
+		t.total = left;
+	}
+	totalMs = std::max(t.total, left);
+	return left;
 }
 
-uint32_t GemReading(int gem)
+uint32_t RecoveryLeft(uint32_t& totalMs)
 {
-	if (gem < 0 || gem >= NUM_SPELL_GEMS || !pLocalPlayer || !pLocalPC || !pDisplay)
+	totalMs = 0;
+	if (!pLocalPlayer || !pDisplay)
 		return 0;
-	const EQ_Spell* spell = GetSpellByID(GetMemorizedSpell(gem));
-	if (!spell)
-		return 0;
-
-	const uint32_t now = pDisplay->TimeStamp;
-	const uint32_t eta = pLocalPlayer->SpellGemETA[gem];
-	uint32_t left = eta > now ? eta - now : 0;
-	if (spell->ReuseTimerIndex > 0 && spell->ReuseTimerIndex < 25)
-	{
-		const uint32_t linked = pLocalPC->GetLinkedSpellReuseTimer(spell->ReuseTimerIndex);
-		const uint32_t fast = static_cast<uint32_t>(GetFastTime());
-		if (linked > fast)
-			left = std::max(left, (linked - fast) * 1000);
-	}
-	return left;
+	UpdateTracks();
+	return Remaining(s_recoveryTrack, pDisplay->TimeStamp, totalMs);
 }
 
 uint32_t GemCooldown(int gem, uint32_t& totalMs)
 {
 	totalMs = 0;
-	if (gem < 0 || gem >= NUM_SPELL_GEMS)
+	if (gem < 0 || gem >= NUM_SPELL_GEMS || !pLocalPlayer || !pDisplay)
 		return 0;
-	UpdatePrediction();
-	const double now = ImGui::GetTime();
-	if (gem == s_cast.gem && s_cast.gemEnd > now)
+	const EQ_Spell* spell = GetSpellByID(GetMemorizedSpell(gem));
+	if (!spell)
+		return 0;
+	UpdateTracks();
+	uint32_t ownTotal = 0;
+	const uint32_t own = Remaining(s_gemTracks[gem], pDisplay->TimeStamp, ownTotal);
+	uint32_t linkedTotal = 0;
+	const uint32_t linked = LinkedLeft(gem, spell, linkedTotal);
+	if (linked > own)
 	{
-		totalMs = static_cast<uint32_t>((s_cast.gemEnd - s_cast.start) * 1000.0);
-		return static_cast<uint32_t>((s_cast.gemEnd - now) * 1000.0);
+		totalMs = linkedTotal;
+		return linked;
 	}
-	return Countdown("gem" + std::to_string(gem), GemReading(gem), totalMs, 1100);
+	totalMs = ownTotal;
+	return own;
+}
+
+uint32_t GemReading(int gem)
+{
+	uint32_t total = 0;
+	return GemCooldown(gem, total);
 }
 
 } // namespace eqgfx::ui

@@ -1,6 +1,7 @@
 #include "MQEQGFX.h"
 
 #include "PatternScan.h"
+#include "PerfStats.h"
 #include "Signatures.h"
 
 #include <algorithm>
@@ -73,6 +74,7 @@ void StartCasting_Detour(void* pThis, void* param2)
 
 void SweepExpiredCastingData(bool all = false)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::CastSweep);
 	if (!pDisplay || !pSpawnList)
 		return;
 
@@ -338,6 +340,7 @@ void WatchCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 
 void PulseCastInterrupts()
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::CastSweep);
 	if (s_castWatches.empty() || !pDisplay)
 		return;
 

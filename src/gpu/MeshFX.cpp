@@ -1,6 +1,7 @@
 #include <mq/Plugin.h>
 
 #include "MeshFX.h"
+#include "../PerfStats.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -591,6 +592,7 @@ bool MeshFX::Upload(Asset& a)
 
 void MeshFX::Render(const MeshDraw* draws, size_t count, const float viewProj[16], const float camPos[3], double timeSec)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::Meshes);
 	if (!m_ready || !m_ctx || !draws || count == 0 || !viewProj || !camPos)
 		return;
 	if (count > kMaxMeshDraws)
@@ -640,46 +642,6 @@ void MeshFX::Render(const MeshDraw* draws, size_t count, const float viewProj[16
 	for (UINT i = 1; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
 		if (rtvs[i])
 			extraTargets = true;
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	ID3D11Buffer* oldVb = nullptr;
-	UINT oldVbStride = 0, oldVbOffset = 0;
-	ID3D11Buffer* oldIb = nullptr;
-	DXGI_FORMAT oldIbFormat = DXGI_FORMAT_UNKNOWN;
-	UINT oldIbOffset = 0;
-	D3D11_PRIMITIVE_TOPOLOGY oldTopology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11HullShader* oldHs = nullptr;
-	ID3D11DomainShader* oldDs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11Buffer* oldVsCb = nullptr;
-	ID3D11Buffer* oldPsCb = nullptr;
-	ID3D11ShaderResourceView* oldPsSrv = nullptr;
-	ID3D11SamplerState* oldSampler = nullptr;
-	ID3D11RasterizerState* oldRaster = nullptr;
-	ID3D11BlendState* oldBlend = nullptr;
-	float oldBlendFactor[4] = { 0, 0, 0, 0 };
-	UINT oldSampleMask = 0xFFFFFFFF;
-	ID3D11DepthStencilState* oldDss = nullptr;
-	UINT oldStencilRef = 0;
-
-	m_ctx->IAGetInputLayout(&oldLayout);
-	m_ctx->IAGetVertexBuffers(0, 1, &oldVb, &oldVbStride, &oldVbOffset);
-	m_ctx->IAGetIndexBuffer(&oldIb, &oldIbFormat, &oldIbOffset);
-	m_ctx->IAGetPrimitiveTopology(&oldTopology);
-	m_ctx->VSGetShader(&oldVs, nullptr, nullptr);
-	m_ctx->HSGetShader(&oldHs, nullptr, nullptr);
-	m_ctx->DSGetShader(&oldDs, nullptr, nullptr);
-	m_ctx->GSGetShader(&oldGs, nullptr, nullptr);
-	m_ctx->PSGetShader(&oldPs, nullptr, nullptr);
-	m_ctx->VSGetConstantBuffers(0, 1, &oldVsCb);
-	m_ctx->PSGetConstantBuffers(0, 1, &oldPsCb);
-	m_ctx->PSGetShaderResources(0, 1, &oldPsSrv);
-	m_ctx->PSGetSamplers(0, 1, &oldSampler);
-	m_ctx->RSGetState(&oldRaster);
-	m_ctx->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-	m_ctx->OMGetDepthStencilState(&oldDss, &oldStencilRef);
 
 	if (extraTargets)
 		m_ctx->OMSetRenderTargets(1, rtvs, dsv);
@@ -733,15 +695,23 @@ void MeshFX::Render(const MeshDraw* draws, size_t count, const float viewProj[16
 		cb.params[1] = d.soilBand;
 		cb.params[2] = alpha;
 		cb.params[3] = std::clamp(d.dissolve, 0.0f, 1.0f);
-		double sum[3] = { 0.0, 0.0, 0.0 };
-		for (uint32_t v = 0; v < a.vertCount; ++v)
+		if (d.hasOrigin)
 		{
-			sum[0] += d.verts[v].px;
-			sum[1] += d.verts[v].py;
-			sum[2] += d.verts[v].pz;
+			for (int k = 0; k < 3; ++k)
+				cb.origin[k] = d.origin[k];
 		}
-		for (int k = 0; k < 3; ++k)
-			cb.origin[k] = static_cast<float>(sum[k] / static_cast<double>(a.vertCount));
+		else
+		{
+			double sum[3] = { 0.0, 0.0, 0.0 };
+			for (uint32_t v = 0; v < a.vertCount; ++v)
+			{
+				sum[0] += d.verts[v].px;
+				sum[1] += d.verts[v].py;
+				sum[2] += d.verts[v].pz;
+			}
+			for (int k = 0; k < 3; ++k)
+				cb.origin[k] = static_cast<float>(sum[k] / static_cast<double>(a.vertCount));
+		}
 		cb.origin[3] = 0.0f;
 
 		for (const Part& p : a.parts)
@@ -763,29 +733,9 @@ void MeshFX::Render(const MeshDraw* draws, size_t count, const float viewProj[16
 		}
 	}
 
-	m_ctx->IASetInputLayout(oldLayout);
-	m_ctx->IASetVertexBuffers(0, 1, &oldVb, &oldVbStride, &oldVbOffset);
-	m_ctx->IASetIndexBuffer(oldIb, oldIbFormat, oldIbOffset);
-	m_ctx->IASetPrimitiveTopology(oldTopology);
-	m_ctx->VSSetShader(oldVs, nullptr, 0);
-	m_ctx->HSSetShader(oldHs, nullptr, 0);
-	m_ctx->DSSetShader(oldDs, nullptr, 0);
-	m_ctx->GSSetShader(oldGs, nullptr, 0);
-	m_ctx->PSSetShader(oldPs, nullptr, 0);
-	m_ctx->VSSetConstantBuffers(0, 1, &oldVsCb);
-	m_ctx->PSSetConstantBuffers(0, 1, &oldPsCb);
-	m_ctx->PSSetShaderResources(0, 1, &oldPsSrv);
-	m_ctx->PSSetSamplers(0, 1, &oldSampler);
-	m_ctx->RSSetState(oldRaster);
-	m_ctx->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	m_ctx->OMSetDepthStencilState(oldDss, oldStencilRef);
 	if (extraTargets)
 		m_ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
 
-	Rel(oldLayout); Rel(oldVb); Rel(oldIb);
-	Rel(oldVs); Rel(oldHs); Rel(oldDs); Rel(oldGs); Rel(oldPs);
-	Rel(oldVsCb); Rel(oldPsCb); Rel(oldPsSrv); Rel(oldSampler);
-	Rel(oldRaster); Rel(oldBlend); Rel(oldDss);
 	for (ID3D11RenderTargetView*& r : rtvs)
 		Rel(r);
 	Rel(dsv);

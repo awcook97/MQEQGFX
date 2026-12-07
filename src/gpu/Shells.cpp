@@ -1,4 +1,5 @@
 #include "Shells.h"
+#include "../PerfOptions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -457,6 +458,7 @@ bool GenerateDome(const ShellDesc& d, std::vector<MeshVertex>& verts, MeshDraw& 
 	draw.clipZ = origin.z - 0.02f;
 	draw.soilBand = 0.0f;
 	CopyColors(draw, d);
+	SetMeshOrigin(draw, verts);
 	edgeAlpha = 0.85f * fade;
 	return true;
 }
@@ -612,7 +614,8 @@ bool GenerateCrystals(const ShellDesc& d, std::vector<MeshVertex>& verts, MeshDr
 	const float spin = std::isfinite(d.spin) ? d.spin : 0.0f;
 	const float cs = std::cos(spin);
 	const float sn = std::sin(spin);
-	const int n = kMinCrystals + static_cast<int>(Hash(d.seed ^ 0x5BD1E995u) % static_cast<uint32_t>(kCrystals - kMinCrystals + 1));
+	const int rolled = kMinCrystals + static_cast<int>(Hash(d.seed ^ 0x5BD1E995u) % static_cast<uint32_t>(kCrystals - kMinCrystals + 1));
+	const int n = eqgfx::perf::Get().meshDetail == eqgfx::perf::MeshDetail_Reduced ? std::min(rolled, 8) : rolled;
 
 	verts.resize(kCrystalTotalVerts);
 	for (int i = 0; i < kCrystals; ++i)
@@ -736,6 +739,7 @@ bool GenerateCrystals(const ShellDesc& d, std::vector<MeshVertex>& verts, MeshDr
 	draw.soilBand = 0.0f;
 	CopyColors(draw, d);
 	draw.glow[3] = d.glow[3] * (1.0f + 1.6f * flash);
+	SetMeshOrigin(draw, verts);
 	return true;
 }
 

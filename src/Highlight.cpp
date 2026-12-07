@@ -32,7 +32,7 @@ void ApplyToActor(CActorInterface* actor, uint32_t color, uint32_t mode)
 	if (mode & Highlight_Tint)
 	{
 		const eqlib::RGB tint(color);
-		actor->SetMaterialTintAll(&tint, true);
+		actor->SetMaterialTint(&tint, true);
 	}
 	if (mode & Highlight_Ambient)
 	{
@@ -46,7 +46,7 @@ void RestoreActor(CActorInterface* actor, uint32_t appliedMode)
 	if (appliedMode & Highlight_Tint)
 	{
 		const eqlib::RGB tint(kTintIdentity);
-		actor->SetMaterialTintAll(&tint, true);
+		actor->SetMaterialTint(&tint, true);
 	}
 	if (appliedMode & Highlight_Ambient)
 	{

@@ -489,8 +489,13 @@ std::unordered_map<int, MissingCache> s_missingCache;
 const std::vector<MissingLine>& MissingLinesFor(PlayerClient* sp, const BuffStyle& bs)
 {
 	const uint32_t now = static_cast<uint32_t>(EQGetTime());
-	for (auto it = s_missingCache.begin(); it != s_missingCache.end(); )
-		it = (now - it->second.seen > 30000) ? s_missingCache.erase(it) : std::next(it);
+	static uint32_t s_missingSweep = 0;
+	if (now - s_missingSweep >= 1000)
+	{
+		s_missingSweep = now;
+		for (auto it = s_missingCache.begin(); it != s_missingCache.end(); )
+			it = (now - it->second.seen > 30000) ? s_missingCache.erase(it) : std::next(it);
+	}
 	MissingCache& c = s_missingCache[sp->SpawnID];
 	c.seen = now;
 	if (c.built == 0 || now - c.built >= static_cast<uint32_t>(std::max(bs.refreshMs, 250)))

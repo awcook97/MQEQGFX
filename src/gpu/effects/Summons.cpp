@@ -4,6 +4,8 @@
 #include "RealForms.h"
 
 #include "../../MQEQGFX.h"
+#include "../../PerfOptions.h"
+#include "../../PerfStats.h"
 #include "../MeshFX.h"
 #include "../Particles.h"
 #include "../Rig.h"
@@ -515,6 +517,7 @@ void PulseSummons(std::vector<FxInstance>& out)
 void RenderSummons(ID3D11Device* device, const float viewProj[16], const float camPos[3], const float camRight[3],
 	const float camUp[3], float viewportW, float viewportH)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::Summons);
 	if (!device || Density() <= 0.0f)
 		return;
 	const float now = FxClockNow();
@@ -552,7 +555,7 @@ void RenderSummons(ID3D11Device* device, const float viewProj[16], const float c
 	RenderRealForms(device, s_mesh, meshReady, viewProj, camPos, camRight, camUp, static_cast<double>(now),
 		viewportW, viewportH);
 
-	if (s_particles.EnsureInit(device))
+	if (eqgfx::perf::Get().particles && s_particles.EnsureInit(device))
 		s_particles.Render(viewProj, camPos, camRight, camUp, now, viewportW, viewportH);
 }
 

@@ -1,4 +1,6 @@
 #include "Particles.h"
+#include "../PerfOptions.h"
+#include "../PerfStats.h"
 
 #include <mq/Plugin.h>
 
@@ -1154,12 +1156,16 @@ bool ParticleFX::EnsureInit(ID3D11Device* device)
 
 void ParticleFX::Spawn(const Particle& p)
 {
+	if (!eqgfx::perf::Get().particles)
+		return;
 	std::lock_guard<std::mutex> lock(m_pendingMutex);
 	m_pending.push_back(p);
 }
 
 void ParticleFX::Spawn(const std::vector<Particle>& ps)
 {
+	if (!eqgfx::perf::Get().particles)
+		return;
 	std::lock_guard<std::mutex> lock(m_pendingMutex);
 	m_pending.insert(m_pending.end(), ps.begin(), ps.end());
 }
@@ -1247,6 +1253,7 @@ void ParticleFX::Simulate(float now)
 void ParticleFX::Render(const float viewProj[16], const float camPos[3], const float camRight[3], const float camUp[3],
 	float now, float viewportW, float viewportH)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::Particles);
 	if (m_clearRequested.exchange(false))
 		m_live.clear();
 	{
@@ -1273,7 +1280,8 @@ void ParticleFX::Render(const float viewProj[16], const float camPos[3], const f
 			++persistent;
 	size_t dropPersistent = persistent > kMaxPersistentParticles ? persistent - kMaxPersistentParticles : 0;
 	const size_t total = m_live.size() - dropPersistent;
-	size_t dropTransient = total > kMaxParticles ? total - kMaxParticles : 0;
+	const size_t cap = std::min(kMaxParticles, static_cast<size_t>(std::max(0, eqgfx::perf::Get().maxParticles)));
+	size_t dropTransient = total > cap ? total - cap : 0;
 	if (dropPersistent || dropTransient)
 	{
 		size_t w = 0;

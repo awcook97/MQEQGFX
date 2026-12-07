@@ -1,4 +1,5 @@
 #include "../../MQEQGFX.h"
+#include "../../PerfStats.h"
 
 #include "../../SettingsFile.h"
 #include "../../PatternScan.h"
@@ -2028,6 +2029,7 @@ void NoteSelfBuffs(const std::vector<int>& ids, float t)
 
 void PulseSpellFx(std::vector<FxInstance>& out)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::SpellFx);
 	const Config cfg = Cfg();
 	const float now = FxClockNow();
 

@@ -8,6 +8,7 @@
 #include "../Wings.h"
 #include "../VolumeFX.h"
 #include "../../MQEQGFX.h"
+#include "../../PerfOptions.h"
 
 #include <algorithm>
 #include <array>
@@ -1008,6 +1009,9 @@ void CommitRealForms(float now)
 		SummonsSpawnParticles(s_spawn);
 		s_spawn.clear();
 	}
+	const eqgfx::perf::Options& perf = eqgfx::perf::Get();
+	if (!perf.vines)
+		s_vineBuild.clear();
 	s_vines.Build(s_vineBuild);
 	s_vineBuild.clear();
 	for (auto it = s_domes.begin(); it != s_domes.end(); )
@@ -1031,10 +1035,16 @@ void CommitRealForms(float now)
 		}
 		++it;
 	}
+	if (!perf.shells)
+		s_shellBuild.clear();
 	s_shells.Build(s_shellBuild);
 	s_shellBuild.clear();
+	if (!perf.wings)
+		s_wingBuild.clear();
 	s_wings.Build(s_wingBuild);
 	s_wingBuild.clear();
+	if (!perf.volumes && !perf.shimmer)
+		s_fireBuild.clear();
 	std::scoped_lock lock(s_fireMutex);
 	s_fireFrame.swap(s_fireBuild);
 	s_fireBuild.clear();
@@ -1049,15 +1059,19 @@ void RenderRealForms(ID3D11Device* device, MeshFX& mesh, bool meshReady, const f
 	s_vinesBroken.store(!meshReady && mesh.LastError()[0] != 0, std::memory_order_relaxed);
 	if (meshReady)
 	{
-		s_vines.Render(mesh, viewProj, camPos, t);
-		s_wings.Render(mesh, viewProj, camPos, t);
-		s_shells.Render(mesh, viewProj, camPos, t);
+		const eqgfx::perf::Options& perf = eqgfx::perf::Get();
+		if (perf.vines)
+			s_vines.Render(mesh, viewProj, camPos, t);
+		if (perf.wings)
+			s_wings.Render(mesh, viewProj, camPos, t);
+		if (perf.shells)
+			s_shells.Render(mesh, viewProj, camPos, t);
 	}
 
 	std::scoped_lock lock(s_fireMutex);
 	if (s_fireFrame.empty())
 		return;
-	if (FxQuality() >= FxQuality_High && s_shimmer.EnsureInit(device))
+	if (eqgfx::perf::Get().shimmer && FxQuality() >= FxQuality_High && s_shimmer.EnsureInit(device))
 	{
 		ShimmerZone zones[kMaxShimmerZones];
 		size_t nz = 0;
@@ -1076,6 +1090,8 @@ void RenderRealForms(ID3D11Device* device, MeshFX& mesh, bool meshReady, const f
 		s_shimmer.Render(zones, nz, viewProj, t);
 	}
 
+	if (!eqgfx::perf::Get().volumes)
+		return;
 	const bool fireReady = s_volumes.EnsureInit(device);
 	s_fireBroken.store(!fireReady && s_volumes.LastError()[0] != 0, std::memory_order_relaxed);
 	if (fireReady)

@@ -1,5 +1,6 @@
 #include "LineFX.h"
 #include "Glyphs.h"
+#include "../PerfStats.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -1443,6 +1444,7 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 	const float camRight[3], const float camUp[3],
 	double timeSec, float viewportW, float viewportH)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::LineFX);
 	m_lastSegments = 0;
 	m_lastInstances = 0;
 	m_lastRejected = 0;
@@ -1519,8 +1521,6 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 	m_ctx->PSSetShader(m_ps, nullptr, 0);
 	m_ctx->GSSetShader(nullptr, nullptr, 0);
 	m_ctx->VSSetConstantBuffers(0, 1, &m_cb);
-	ID3D11ShaderResourceView* prevVsSrv = nullptr;
-	m_ctx->VSGetShaderResources(0, 1, &prevVsSrv);
 	m_ctx->VSSetShaderResources(0, 1, &m_instSrv);
 	m_ctx->RSSetState(m_raster);
 	UINT start = 0;
@@ -1542,8 +1542,6 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 		m_ctx->DrawInstanced(bucketSegs[b] * kVertsPerSeg, n, 0, 0);
 		start += n;
 	}
-	m_ctx->VSSetShaderResources(0, 1, &prevVsSrv);
-	Rel(prevVsSrv);
 
 	for (size_t i = 0; i < count; ++i)
 	{

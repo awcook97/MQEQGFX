@@ -2,6 +2,7 @@
 #include "../SettingsFile.h"
 
 #include "../MQEQGFX.h"
+#include "../PerfStats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -245,6 +246,7 @@ bool ShouldDraw()
 
 void Draw()
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::UnitFrames);
 	ClearHoverWindow();
 	ApplyForgets();
 

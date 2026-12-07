@@ -1,5 +1,6 @@
 #include "VolumeFX.h"
 #include "LineFX.h"
+#include "../PerfStats.h"
 
 #include <mq/Plugin.h>
 
@@ -900,6 +901,7 @@ bool VolumeFX::EnsureInit(ID3D11Device* device)
 void VolumeFX::Render(const VolumeDesc* v, size_t count, const float viewProj[16], const float camPos[3],
 	const float[3], const float[3], float timeSec, float, float)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::Volumes);
 	if (!m_ready || !m_ctx || !v || count == 0 || !viewProj)
 		return;
 	const int quality = FxQuality();

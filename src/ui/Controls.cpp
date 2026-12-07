@@ -4,6 +4,7 @@
 #include "../PatternScan.h"
 #include "../Detours.h"
 #include "../Signatures.h"
+#include "../PerfOptions.h"
 
 #include <mq/imgui/Widgets.h>
 
@@ -13,6 +14,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <unordered_map>
 
@@ -55,8 +57,20 @@ struct CachedType
 };
 std::unordered_map<const CXWnd*, CachedType> s_types;
 
+const CachedType& Lookup(const CXWnd* wnd);
+
 Widget Classify(UIType type, const CXWnd* wnd)
 {
+	if (pContextMenuManager)
+	{
+		if (wnd == pContextMenuManager)
+			return Widget::Container;
+		if (wnd->GetParentWindow() == pContextMenuManager)
+			return Widget::List;
+	}
+	if (const CXWnd* parent = wnd->GetParentWindow(); parent && Lookup(parent).widget == Widget::Combo
+		&& static_cast<const CComboWnd*>(parent)->pListWnd == wnd)
+		return Widget::List;
 #if HAS_FOF_XPAC
 	if (pMapViewWnd && wnd == pMapViewWnd->MapView)
 		return Widget::Map;
@@ -72,7 +86,8 @@ Widget Classify(UIType type, const CXWnd* wnd)
 	case UI_SpellGem:       return Widget::SpellGem;
 	case UI_Gauge:          return Widget::Gauge;
 	case UI_Label:          return Widget::Label;
-	case UI_Listbox:        return Widget::List;
+	case UI_Listbox:
+	case UI_TreeView:       return Widget::List;
 	case UI_Combobox:       return Widget::Combo;
 	case UI_EditBox:        return Widget::Edit;
 	case UI_InvSlot:        return Widget::InvSlot;
@@ -83,7 +98,8 @@ Widget Classify(UIType type, const CXWnd* wnd)
 	case UI_LayoutBox:
 	case UI_HorizontalLayoutBox:
 	case UI_VerticalLayoutBox:
-	case UI_TileLayoutBox:  return Widget::Container;
+	case UI_TileLayoutBox:
+	case UI_FinderBox:      return Widget::Container;
 	case UI_Unknown:
 		if (std::strcmp(wnd->GetWndClassName(), "CListWnd") == 0)
 			return Widget::List;
@@ -100,7 +116,8 @@ const CachedType& Lookup(const CXWnd* wnd)
 	if (it != s_types.end() && it->second.vtable == vtable)
 		return it->second;
 	const UIType type = wnd->GetType();
-	return s_types[wnd] = CachedType{ vtable, type, Classify(type, wnd) };
+	const Widget widget = Classify(type, wnd);
+	return s_types[wnd] = CachedType{ vtable, type, widget };
 }
 
 UIType TypeOf(const CXWnd* wnd)    { return Lookup(wnd).type; }
@@ -131,6 +148,8 @@ void ControlText(DrawContext& ctx, int fontStyle, const char* text, const CXRect
 	ImFont* font = mq::imgui::GetEQImFont(fontStyle);
 	if (!font || !font->OwnerAtlas)
 		return;
+	if (perf::Get().fastText)
+		flags = static_cast<uint16_t>(flags & ~DrawText_Elide);
 
 	ctx.layers->SetCurrentChannel(ctx.dl, 1);
 	SyncClip(ctx.dl);
@@ -160,6 +179,73 @@ void Outline(DrawContext& ctx, const CXRect& r)
 
 void DrawTitleButtons(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& title);
 
+ImU32 Tinted(ImU32 color, const CXWnd* wnd)
+{
+	if (!perf::Get().followEqWindow)
+		return color;
+	const uint32_t tint = wnd->Enabled ? wnd->BGColor : wnd->DisabledBackground;
+	const auto mul = [](uint32_t c, uint32_t t) { return (c * t + 127) / 255; };
+	return IM_COL32(
+		mul((color >> IM_COL32_R_SHIFT) & 0xff, (tint >> 16) & 0xff),
+		mul((color >> IM_COL32_G_SHIFT) & 0xff, (tint >> 8) & 0xff),
+		mul((color >> IM_COL32_B_SHIFT) & 0xff, tint & 0xff),
+		mul((color >> IM_COL32_A_SHIFT) & 0xff, (tint >> 24) & 0xff));
+}
+
+CXRect Pixels(DrawContext& ctx, const CXRect& r);
+void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXPoint& pos, const CXSize& size, const mq::MQColor& color);
+void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXRect& pixels, const mq::MQColor& color);
+
+bool DrawTemplateBackground(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
+{
+	const CXWndDrawTemplate* tmpl = wnd->DrawTemplate;
+	if (perf::Get().background != perf::Background_EqTexture || wnd->BGType != 1 || !tmpl || !tmpl->tiBackground.bValid)
+		return false;
+	const CUITextureInfo& tex = tmpl->tiBackground;
+	const int tw = tex.TextureSize.cx;
+	const int th = tex.TextureSize.cy;
+	if (tw <= 0 || th <= 0)
+		return false;
+
+	const uint32_t tint = !perf::Get().followEqWindow ? 0xffffffff : wnd->Enabled ? wnd->BGColor : wnd->DisabledBackground;
+	const mq::MQColor color((tint >> 16) & 0xff, (tint >> 8) & 0xff, tint & 0xff, ((tint >> 24) & 0xff) * a / 255);
+	const CXSize tile(static_cast<int>(tw * ctx.map.scale), static_cast<int>(th * ctx.map.scale));
+	const auto draw = [&](int x, int y, const CXSize& size) {
+		const ImVec2 at = ctx.map.Point(x, y);
+		mq::imgui::DrawUITexture(ctx.dl, tex, CXPoint(static_cast<int>(at.x), static_cast<int>(at.y)), size,
+			CXRect(0, 0, -1, -1), color);
+	};
+
+	ctx.dl->PushClipRect(ctx.map.Min(rect), ctx.map.Max(rect), true);
+	const int cx = rect.left + (rect.GetWidth() - tw) / 2;
+	const int cy = rect.top + (rect.GetHeight() - th) / 2;
+	switch (tmpl->nBackgroundDrawType)
+	{
+	case eDrawStretch:
+		draw(rect.left, rect.top, Pixels(ctx, rect).GetSize());
+		break;
+	case eDrawNormal:
+		draw(rect.left, rect.top, tile);
+		break;
+	case eDrawCentered:
+		draw(cx, cy, tile);
+		break;
+	case eDrawCenteredVertical:
+		draw(rect.left, cy, tile);
+		break;
+	case eDrawCenteredHorizontal:
+		draw(cx, rect.top, tile);
+		break;
+	default:
+		for (int y = rect.top; y < rect.bottom; y += th)
+			for (int x = rect.left; x < rect.right; x += tw)
+				draw(x, y, tile);
+		break;
+	}
+	ctx.dl->PopClipRect();
+	return true;
+}
+
 void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 {
 	const Palette& p = Colors();
@@ -169,6 +255,8 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 
 	if (wnd->GetParentWindow())
 	{
+		if (!(style & CWS_TRANSPARENT) && DrawTemplateBackground(ctx, wnd, a, rect))
+			return;
 		if (wnd->BGType == 2 && !(style & CWS_TRANSPARENT))
 		{
 			const CXRect client = wnd->GetClientClipRect();
@@ -179,7 +267,12 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 	}
 
 	if (!(style & CWS_TRANSPARENT))
-		ctx.dl->AddRectFilled(mn, mx, WithAlpha(p.panel, a), p.rounding);
+	{
+		if (wnd->BGType == 2 && perf::Get().followEqWindow)
+			ctx.dl->AddRectFilled(mn, mx, WithAlpha(FromARGB(wnd->Enabled ? wnd->BGColor : wnd->DisabledBackground), a));
+		else if (!DrawTemplateBackground(ctx, wnd, a, rect))
+			ctx.dl->AddRectFilled(mn, mx, WithAlpha(Tinted(p.panel, wnd), a), p.rounding);
+	}
 
 	if (style & CWS_TITLE)
 	{
@@ -187,7 +280,7 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 		if (client.top > rect.top)
 		{
 			const CXRect title(rect.left, rect.top, rect.right, client.top);
-			ctx.dl->AddRectFilled(mn, ctx.map.Max(title), WithAlpha(p.title, a), p.rounding,
+			ctx.dl->AddRectFilled(mn, ctx.map.Max(title), WithAlpha(Tinted(p.title, wnd), a), p.rounding,
 				ImDrawFlags_RoundCornersTop);
 			const int buttons = ((style & CWS_CLOSE) ? 1 : 0) + ((style & CWS_MINIMIZE) ? 1 : 0);
 			const int reserved = static_cast<int>(buttons * (ImGui::GetFontSize() + 4.0f) / ctx.map.scale);
@@ -199,7 +292,7 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 	}
 
 	if (style & CWS_BORDER)
-		ctx.dl->AddRect(mn, mx, WithAlpha(p.panelBorder, a), p.rounding);
+		ctx.dl->AddRect(mn, mx, WithAlpha(Tinted(p.panelBorder, wnd), a), p.rounding);
 }
 
 void DrawCooldown(DrawContext& ctx, const CButtonWnd* b, ImVec2 mn, ImVec2 mx, uint8_t a)
@@ -207,6 +300,7 @@ void DrawCooldown(DrawContext& ctx, const CButtonWnd* b, ImVec2 mn, ImVec2 mx, u
 	const uint32_t total = b->GetCoolDownTotalDuration();
 	if (!total)
 		return;
+	ctx.dynamic = true;
 	const uint32_t left = b->GetCoolDownTimeRemaining();
 	if (left)
 		CooldownSweep(ctx.dl, mn, mx, static_cast<float>(left) / total, WithAlpha(Colors().cooldown, a));
@@ -263,13 +357,13 @@ void DrawButton(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect)
 		const mq::MQColor tint(255, 255, 255, a);
 		const CXRect scaled(static_cast<int>(mn.x), static_cast<int>(mn.y), static_cast<int>(mx.x), static_cast<int>(mx.y));
 		if (CTextureAnimation* ta = b->DrawTemplate.GetAnimation(down || on, hover, !enabled, false))
-			mq::imgui::DrawTextureAnimation(ctx.dl, ta, scaled, tint);
+			DrawAnim(ctx.dl, ta, scaled, tint);
 		if (CTextureAnimation* decal = b->DrawTemplate.GetAnimation(down || on, hover, !enabled, true))
 		{
 			const CXSize size = (b->DecalSize.cx > 0 && b->DecalSize.cy > 0) ? b->DecalSize : rect.GetSize();
 			const ImVec2 at = ctx.map.Point(rect.left + b->DecalOffset.x, rect.top + b->DecalOffset.y);
 			const uint32_t dt = b->DecalTint ? b->DecalTint : 0xffffffff;
-			mq::imgui::DrawTextureAnimation(ctx.dl, decal,
+			DrawAnim(ctx.dl, decal,
 				CXPoint(static_cast<int>(at.x), static_cast<int>(at.y)),
 				CXSize(static_cast<int>(size.cx * ctx.map.scale), static_cast<int>(size.cy * ctx.map.scale)),
 				mq::MQColor((dt >> 16) & 0xff, (dt >> 8) & 0xff, dt & 0xff, a));
@@ -365,6 +459,7 @@ void DrawLabel(DrawContext& ctx, CLabel* l, uint8_t a, const CXRect& rect)
 	CXStr text;
 	if (l->EQType > 0)
 	{
+		ctx.dynamic = true;
 		bool enabled = true;
 		reinterpret_cast<LabelFn>(__GetLabelFromEQ)(l->EQType, &text, &enabled, &color);
 	}
@@ -390,16 +485,33 @@ CXRect Pixels(DrawContext& ctx, const CXRect& r)
 	return CXRect(static_cast<int>(mn.x), static_cast<int>(mn.y), static_cast<int>(mx.x), static_cast<int>(mx.y));
 }
 
+void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXPoint& pos, const CXSize& size, const mq::MQColor& color)
+{
+	if (!ta)
+		return;
+	if (!perf::Get().animateTextures && !ta->IsGrid() && ta->Frames.GetLength() > 1)
+	{
+		const STextureAnimationFrame& frame = ta->Frames[0];
+		mq::imgui::DrawUITexture(dl, frame.Piece.GetTextureInfo(), pos, size, frame.Piece.GetRect(), color);
+		return;
+	}
+	mq::imgui::DrawTextureAnimation(dl, ta, pos, size, color);
+}
+
+void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXRect& pixels, const mq::MQColor& color)
+{
+	DrawAnim(dl, ta, pixels.TopLeft(), pixels.GetSize(), color);
+}
+
 void DrawAnimation(DrawContext& ctx, const CTextureAnimation* ta, const CXRect& rect, uint8_t a)
 {
 	if (ta)
-		mq::imgui::DrawTextureAnimation(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect),
-			mq::MQColor(255, 255, 255, a));
+		DrawAnim(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect), mq::MQColor(255, 255, 255, a));
 }
 
 void DrawTinted(DrawContext& ctx, const CTextureAnimation* ta, const CXRect& rect, uint32_t tint, uint8_t a)
 {
-	mq::imgui::DrawTextureAnimation(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect),
+	DrawAnim(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect),
 		mq::MQColor((tint >> 16) & 0xff, (tint >> 8) & 0xff, tint & 0xff, ((tint >> 24) & 0xff) * a / 255));
 }
 
@@ -478,6 +590,56 @@ uint16_t Justify(int justification)
 	}
 }
 
+std::unordered_map<const void*, const CTextureAnimation*> s_animLookups[3];
+
+const CTextureAnimation* CachedAnimation(int slot, const void* key, const std::function<CXStr()>& name)
+{
+	auto it = s_animLookups[slot].find(key);
+	if (it != s_animLookups[slot].end())
+		return it->second;
+	const CTextureAnimation* found = pSidlMgr ? pSidlMgr->FindAnimation(name()) : nullptr;
+	if (pSidlMgr)
+		s_animLookups[slot][key] = found;
+	return found;
+}
+
+const CTextureAnimation* TreeArrow(bool expanded)
+{
+	const char* name = expanded ? "A_TreeCollapse" : "A_TreeExpand";
+	return CachedAnimation(0, name, [name] { return CXStr(name); });
+}
+
+bool TreeExpanded(const SListWndLine& line)
+{
+	void* owner = reinterpret_cast<void*>(line.Data);
+	if (!owner)
+		return false;
+	using GetNode = void* (*)(void*, void**);
+	void* node = nullptr;
+	reinterpret_cast<GetNode>((*reinterpret_cast<void***>(owner))[0x78 / 8])(owner, &node);
+	return node && *(reinterpret_cast<const bool*>(node) + 0x38);
+}
+
+const CTextureAnimation* Suffixed(const CTextureAnimation* ta, bool selected)
+{
+	const char* suffix = selected ? "Selected" : "Hover";
+	return CachedAnimation(selected ? 1 : 2, ta,
+		[ta, suffix] { return CXStr(std::string(ta->GetName().c_str()) + suffix); });
+}
+
+void ThemeArrow(DrawContext& ctx, const CXRect& box, bool expanded, uint8_t a)
+{
+	const ImVec2 mn = ctx.map.Min(box);
+	const ImVec2 mx = ctx.map.Max(box);
+	const float s = std::min(mx.x - mn.x, mx.y - mn.y) * 0.3f;
+	const ImVec2 c((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+	const ImU32 color = WithAlpha(Colors().text, a);
+	if (expanded)
+		ctx.dl->AddTriangleFilled(ImVec2(c.x - s, c.y - s * 0.5f), ImVec2(c.x + s, c.y - s * 0.5f), ImVec2(c.x, c.y + s * 0.6f), color);
+	else
+		ctx.dl->AddTriangleFilled(ImVec2(c.x - s * 0.5f, c.y - s), ImVec2(c.x - s * 0.5f, c.y + s), ImVec2(c.x + s * 0.6f, c.y), color);
+}
+
 void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 {
 	const Palette& p = Colors();
@@ -501,7 +663,7 @@ void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 		}
 	}
 
-	if (columns > 1 && list->pColumnSep)
+	if (columns > 1 && list->pColumnSep && (list->ListWndStyle & 0x200000))
 	{
 		int x = client.left;
 		for (int col = 0; col < columns - 1; ++col)
@@ -539,17 +701,50 @@ void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 		const int cells = line.Cells.GetLength();
 		for (int col = 0; col < columns && col < cells; ++col)
 		{
-			const CXRect cell = list->GetItemRect(row, col);
+			CXRect cell = list->GetItemRect(row, col);
 			const SListWndCell& c = line.Cells[col];
-			CXRect textRect = cell;
-			if (c.pTA)
+			CXRect r = cell;
+			const CTextureAnimation* ta = c.pTA;
+			if (c.bOnlyDrawTexture && ta)
 			{
-				CTextureAnimation* ta = const_cast<CTextureAnimation*>(c.pTA);
-				const int w = std::min(ta->GetWidth(), cell.GetWidth());
-				const int h = ta->GetHeight();
-				const int top = cell.top + (cell.GetHeight() - h) / 2;
-				DrawAnimation(ctx, ta, CXRect(cell.left, top, cell.left + w, top + h), a);
-				textRect.left += w + 2;
+				r.left += line.Treedata.Depth * 23 - (line.Treedata.bIsExpandable ? 20 : 0);
+				r.right = r.left + const_cast<CTextureAnimation*>(ta)->GetWidth();
+				if (perf::Get().stockControlTextures)
+				{
+					if (row == list->CurSel)
+						ta = Suffixed(ta, true);
+					else if (line.bEnabled && pWndMgr && cell.ContainsPoint(pWndMgr->MousePoint))
+						ta = Suffixed(ta, false);
+				}
+			}
+			if (ta)
+			{
+				const SListWndColumn& column = list->Columns[col];
+				if (column.TextureSize.cx && column.TextureSize.cy)
+				{
+					const int dx = (column.TextureSize.cx - r.GetWidth()) / 2;
+					const int dy = (column.TextureSize.cy - r.GetHeight()) / 2;
+					r = CXRect(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy);
+				}
+				r = CXRect(r.left + column.TextureOffset.x, r.top + column.TextureOffset.y,
+					r.right + column.TextureOffset.x, r.bottom + column.TextureOffset.y);
+				if (line.Treedata.bIsExpandable)
+				{
+					if (const CTextureAnimation* arrow = TreeArrow(TreeExpanded(line)))
+					{
+						CTextureAnimation* at = const_cast<CTextureAnimation*>(arrow);
+						const CXRect box(r.left, r.top, r.left + at->GetWidth(), r.top + at->GetHeight());
+						if (perf::Get().stockControlTextures)
+							DrawAnimation(ctx, at, box, a);
+						else
+							ThemeArrow(ctx, box, TreeExpanded(line), a);
+						r.left += at->GetWidth();
+						r.right += at->GetWidth();
+					}
+				}
+				CTextureAnimation* t = const_cast<CTextureAnimation*>(ta);
+				DrawAnimation(ctx, t, CXRect(r.left, r.top, r.left + t->GetWidth(), r.top + t->GetHeight()), a);
+				r.left += t->GetWidth();
 			}
 			if (c.bOnlyDrawTexture)
 				continue;
@@ -557,7 +752,7 @@ void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 			if (text.empty())
 				continue;
 			const ImU32 color = line.bEnabled ? TextColor(c.Color, p.text) : p.textDim;
-			ControlText(ctx, FontOf(list), text.c_str(), textRect, WithAlpha(color, a),
+			ControlText(ctx, FontOf(list), text.c_str(), r, WithAlpha(color, a),
 				static_cast<uint16_t>(DrawText_NoWrap | DrawText_VCenter | DrawText_Elide | Justify(static_cast<int>(list->Columns[col].Flags & 3))));
 		}
 	}
@@ -1102,10 +1297,10 @@ void DrawExtendedTargetHighlight(DrawContext& ctx, CXWnd* wnd, uint8_t a, const 
 		return;
 	CXWnd* upper = extended->pHPGauge[index];
 	CXWnd* lower = extended->pAggroPctLbl[index];
-	if (!upper || !upper->IsVisible())
+	if (!upper || !lower)
 		return;
-	const CXRect top = upper->GetScreenRect();
-	const CXRect bottom = lower && lower->IsVisible() ? lower->GetScreenRect() : top;
+	const CXRect top = upper->GetClientRect();
+	const CXRect bottom = lower->GetClientRect();
 	const CXRect box(bottom.left - 1, top.top, top.right + 1, bottom.bottom + 1);
 	ctx.dl->AddRect(ctx.map.Min(box), ctx.map.Max(box), WithAlpha(Opaque(upper->CRNormal), a));
 }
@@ -1390,7 +1585,10 @@ std::string LabelText(int eqType)
 
 void ForgetControlCache()
 {
+	ForgetUiDrawCache();
 	s_types.clear();
+	for (auto& lookups : s_animLookups)
+		lookups.clear();
 }
 
 bool MapDebug()          { return s_mapDebug; }
@@ -1540,7 +1738,10 @@ void RunCustomDraws(DrawContext& ctx, CXWnd* wnd, Widget widget, uint8_t a, cons
 	for (const size_t slot : kDrawSlots)
 		if ((slot == 0x28) == post && vtable[slot / 8] != base[slot / 8])
 			if (const CustomDraw* custom = FindCustomDraw(vtable[slot / 8]); custom && custom->draw)
+			{
+				ctx.dynamic = true;
 				custom->draw(ctx, wnd, a, rect);
+			}
 }
 
 const char* FirstUncovered(const CXWnd* wnd)
@@ -1561,23 +1762,67 @@ const char* FirstUncovered(const CXWnd* wnd)
 	return nullptr;
 }
 
+bool HasOpenDropdown(CXWnd* wnd)
+{
+	for (CXWnd* child = wnd->GetFirstChildWnd(); child; child = child->GetNextSiblingWnd())
+	{
+		if (!child->IsVisible())
+			continue;
+		if (WidgetOf(child) == Widget::Combo)
+			if (const CListWnd* list = static_cast<CComboWnd*>(child)->pListWnd; list && list->IsVisible())
+				return true;
+		if (HasOpenDropdown(child))
+			return true;
+	}
+	return false;
+}
+
 void DrawWindowTree(DrawContext& ctx, CXWnd* wnd, uint8_t alpha)
 {
 	if (!wnd->IsVisible())
 		return;
+	if (ctx.popups && !wnd->bClipToParent && wnd->GetParentWindow())
+	{
+		auto& popups = *ctx.popups;
+		if (std::none_of(popups.begin(), popups.end(), [wnd](const auto& p) { return p.first == wnd; }))
+			popups.emplace_back(wnd, alpha);
+		return;
+	}
 	const CXRect clip = wnd->GetScreenClipRect();
 	if (wnd->bFullyScreenClipped)
 		return;
 
 	uint8_t a = alpha;
-	if (wnd->WindowStyle & CWS_USEMYALPHA)
-		a = wnd->GetAlpha();
-	if (wnd->Fades)
-		a = static_cast<uint8_t>(wnd->FadeAlpha * a / 255);
+	if (perf::Get().followEqWindow)
+	{
+		if (wnd->WindowStyle & CWS_USEMYALPHA)
+			a = wnd->GetAlpha();
+		if (wnd->Fades)
+			a = static_cast<uint8_t>(wnd->FadeAlpha * a / 255);
+	}
 
 	const CXRect rect = wnd->GetScreenRect();
 	ctx.dl->PushClipRect(ctx.map.Min(clip), ctx.map.Max(clip), true);
 	++ctx.controls;
+
+	if (ctx.hostsOnly)
+	{
+		if (WidgetOf(wnd) == Widget::Screen && !wnd->GetParentWindow() && (wnd->WindowStyle & CWS_TITLE))
+		{
+			const CXRect client = wnd->GetClientRect();
+			if (client.top > rect.top)
+				DrawTitleButtons(ctx, wnd, a, CXRect(rect.left, rect.top, rect.right, client.top));
+		}
+		if (wnd->WindowStyle & CWS_VSCROLL)
+			DrawScrollbar(ctx, wnd, a, rect, true);
+		if (wnd->WindowStyle & CWS_HSCROLL)
+			DrawScrollbar(ctx, wnd, a, rect, false);
+		if (!wnd->Minimized && WidgetOf(wnd) != Widget::HotButton)
+			for (CXWnd* child = wnd->GetFirstChildWnd(); child; child = child->GetNextSiblingWnd())
+				DrawWindowTree(ctx, child, a);
+		ctx.dl->PopClipRect();
+		return;
+	}
 
 	switch (WidgetOf(wnd))
 	{
@@ -1591,29 +1836,42 @@ void DrawWindowTree(DrawContext& ctx, CXWnd* wnd, uint8_t alpha)
 		RunCustomDraws(ctx, wnd, Widget::Button, a, rect, false);
 		break;
 	case Widget::Map:
+		ctx.dynamic = true;
 		if (wnd->BGType == 2 && !(wnd->WindowStyle & CWS_TRANSPARENT))
 			ctx.dl->AddRectFilled(ctx.map.Min(rect), ctx.map.Max(rect), WithAlpha(FromARGB(wnd->BGColor), a));
 		DrawMap(ctx, wnd, a);
 		break;
 	case Widget::SpellGem:
+		ctx.dynamic = true;
 		DrawSpellGem(ctx, static_cast<CSpellGemWnd*>(wnd), a, rect);
 		break;
 	case Widget::Gauge:
+		ctx.dynamic = true;
 		DrawGauge(ctx, static_cast<CGaugeWnd*>(wnd), a);
 		break;
 	case Widget::Label:
 		DrawLabel(ctx, static_cast<CLabel*>(wnd), a, rect);
 		break;
 	case Widget::List:
+		if (!wnd->bClipToParent)
+		{
+			const Palette& p = Colors();
+			if (!(wnd->WindowStyle & CWS_TRANSPARENT) && !DrawTemplateBackground(ctx, wnd, a, rect))
+				ctx.dl->AddRectFilled(ctx.map.Min(rect), ctx.map.Max(rect), WithAlpha(Tinted(p.panel, wnd), a), p.rounding);
+			if (wnd->WindowStyle & CWS_BORDER)
+				ctx.dl->AddRect(ctx.map.Min(rect), ctx.map.Max(rect), WithAlpha(Tinted(p.panelBorder, wnd), a), p.rounding);
+		}
 		DrawList(ctx, static_cast<CListWnd*>(wnd), a);
 		break;
 	case Widget::Combo:
 		DrawCombo(ctx, static_cast<CComboWnd*>(wnd), a, rect);
 		break;
 	case Widget::Edit:
+		ctx.dynamic = true;
 		DrawEdit(ctx, static_cast<CEditWnd*>(wnd), a, rect);
 		break;
 	case Widget::InvSlot:
+		ctx.dynamic = true;
 		DrawInvSlot(ctx, static_cast<CInvSlotWnd*>(wnd), a, rect);
 		break;
 	case Widget::Slider:
@@ -1626,6 +1884,7 @@ void DrawWindowTree(DrawContext& ctx, CXWnd* wnd, uint8_t alpha)
 		DrawStml(ctx, static_cast<CStmlWnd*>(wnd), a);
 		break;
 	case Widget::HotButton:
+		ctx.dynamic = true;
 		DrawHotButton(ctx, static_cast<CHotButton*>(wnd), a, rect);
 		break;
 	default:

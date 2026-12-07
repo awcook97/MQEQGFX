@@ -19,14 +19,15 @@ HotButton s_buttons[kHotBars][kHotPages][kHotSlots];
 int       s_loadedSerial = -1;
 bool      s_needImport = false;
 
-constexpr double kReadingAge = 0.25;
-
-struct Reading
+struct TimerSource
 {
-	double   at = -100.0;
-	uint32_t ms = 0;
+	double          at = -100.0;
+	ItemGlobalIndex where;
+	int             itemId = 0;
+	uint32_t        itemUntil = 0;
+	const EQ_Spell* spell = nullptr;
 };
-std::unordered_map<std::string, Reading> s_readings;
+std::unordered_map<std::string, TimerSource> s_sources;
 
 struct CachedAA
 {
@@ -440,26 +441,55 @@ struct ResolvedIconEntry
 
 std::unordered_map<std::string, ResolvedIconEntry> s_resolvedIcons;
 
-uint32_t LeftMs(const HotButton& b)
+uint32_t ItemUntil(const std::string& name, TimerSource& src, bool stale)
 {
+	if (!stale)
+	{
+		if (!src.itemId)
+			return src.itemUntil;
+		if (ItemPtr item = pLocalPC->GetItemByGlobalIndex(src.where); item && item->GetID() == src.itemId)
+			return pLocalPC->GetItemRecastTimer(item, ItemSpellType_Clicky);
+	}
+	src.at = ImGui::GetTime();
+	src.itemId = 0;
+	src.itemUntil = 0;
+	ItemClient* found = FindItemByName(name.c_str(), true);
+	if (!found)
+		return 0;
+	src.itemUntil = pLocalPC->GetItemRecastTimer(found, ItemSpellType_Clicky);
+	if (ItemPtr item = pLocalPC->GetItemByGlobalIndex(found->GetItemLocation()); item && item->GetID() == found->GetID())
+	{
+		src.where = found->GetItemLocation();
+		src.itemId = found->GetID();
+	}
+	return src.itemUntil;
+}
+
+uint32_t UntilSecond(const HotButton& b, TimerSource& src)
+{
+	if (!pLocalPC)
+		return 0;
+	const bool stale = ImGui::GetTime() - src.at >= 1.0;
 	switch (b.timer)
 	{
 	case ButtonTimer::Item:
-		if (ItemClient* item = FindItemByName(b.timerKey.c_str(), true))
-			return GetItemTimer(item) * 1000;
-		return 0;
+		return ItemUntil(b.timerKey, src, stale);
 	case ButtonTimer::AA:
 	{
-		if (CAltAbilityData* ability = FindAA(b.timerKey))
-		{
-			int reuse = 0;
-			pAltAdvManager->IsAbilityReady(pLocalPC, ability, &reuse);
-			return reuse > 0 ? static_cast<uint32_t>(reuse) * 1000 : 0;
-		}
-		return 0;
+		CAltAbilityData* ability = FindAA(b.timerKey);
+		if (!ability || !pAltAdvManager)
+			return 0;
+		int reuse = 0;
+		pAltAdvManager->IsAbilityReady(pLocalPC, ability, &reuse);
+		return reuse > 0 ? static_cast<uint32_t>(GetFastTime()) + static_cast<uint32_t>(reuse) : 0;
 	}
 	case ButtonTimer::Disc:
-		return DiscCooldown(GetSpellByName(b.timerKey));
+		if (stale)
+		{
+			src.at = ImGui::GetTime();
+			src.spell = GetSpellByName(b.timerKey);
+		}
+		return src.spell ? pLocalPC->GetCombatAbilityTimer(src.spell->ReuseTimerIndex, src.spell->SpellGroup) : 0;
 	default:
 		return 0;
 	}
@@ -669,9 +699,9 @@ uint32_t DiscCooldown(const EQ_Spell* spell)
 {
 	if (!spell || !pLocalPC)
 		return 0;
-	const uint32_t ready = pLocalPC->GetCombatAbilityTimer(spell->ReuseTimerIndex, spell->SpellGroup);
-	const uint32_t now = static_cast<uint32_t>(std::time(nullptr));
-	return ready > now ? (ready - now) * 1000 : 0;
+	uint32_t total = 0;
+	return FastTimeLeft(std::string("disc|") + spell->Name,
+		pLocalPC->GetCombatAbilityTimer(spell->ReuseTimerIndex, spell->SpellGroup), total);
 }
 
 void DragButtonSource(const HotButton& b)
@@ -748,18 +778,7 @@ uint32_t ButtonCooldown(const HotButton& b, uint32_t& totalMs)
 	}
 
 	const std::string id = TimerId(b);
-	uint32_t reading;
-	{
-		Reading& r = s_readings[id];
-		const double now = ImGui::GetTime();
-		if (now - r.at >= kReadingAge)
-		{
-			r.ms = LeftMs(b);
-			r.at = now;
-		}
-		reading = r.ms;
-	}
-	return Countdown(id, reading, totalMs, 1100);
+	return FastTimeLeft(id, UntilSecond(b, s_sources[id]), totalMs);
 }
 
 ButtonIcon ResolvedIcon(const HotButton& b, int& icon)

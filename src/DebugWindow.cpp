@@ -1,4 +1,5 @@
 #include "MQEQGFX.h"
+#include "PerfStats.h"
 
 #include "gpu/Glyphs.h"
 #include "gpu/LineFX.h"
@@ -31,8 +32,44 @@ void Status(const char* label, bool ok, const char* detail = nullptr)
 	}
 }
 
+void DrawCostTable()
+{
+	using namespace eqgfx::perf;
+	Sample();
+	float total = 0.0f;
+	if (!ImGui::BeginTable("##cost", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
+		return;
+	ImGui::TableSetupColumn("section");
+	ImGui::TableSetupColumn("ms / sec");
+	ImGui::TableSetupColumn("us / call");
+	ImGui::TableSetupColumn("peak us");
+	ImGui::TableSetupColumn("calls / sec");
+	ImGui::TableHeadersRow();
+	for (int i = 0; i < static_cast<int>(Section::Count); ++i)
+	{
+		const Reading& r = g_readings[i];
+		const Section section = static_cast<Section>(i);
+		if (section != Section::Particles && section != Section::Meshes && section != Section::Volumes)
+			total += r.msPerSecond;
+		ImGui::TableNextRow();
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted(Name(static_cast<Section>(i)));
+		ImGui::TableNextColumn();
+		ImGui::Text("%.2f", r.msPerSecond);
+		ImGui::TableNextColumn();
+		ImGui::Text("%.1f", r.usPerCall);
+		ImGui::TableNextColumn();
+		ImGui::Text("%.1f", r.peakUs);
+		ImGui::TableNextColumn();
+		ImGui::Text("%.0f", r.callsPerSec);
+	}
+	ImGui::EndTable();
+	ImGui::Text("plugin total: %.2f ms per second", total);
+}
+
 void DrawPerformance()
 {
+	DrawCostTable();
 	const FxStats fx = GetFxStats();
 	const TextBatchStats t = GetTextBatchStats();
 	ImGui::Text("client draws last pulse: %u", EqDrawsLastPulse());

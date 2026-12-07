@@ -4,6 +4,7 @@
 #include "UnitWindow.h"
 
 #include "../MQEQGFX.h"
+#include "../PerfOptions.h"
 #include "../ui/Layouts.h"
 #include "../ui/NativeUi.h"
 
@@ -172,6 +173,9 @@ void DrawWorldEffects()
 
 void DrawPerformance()
 {
+	eqgfx::perf::DrawPerformanceOptions();
+	ImGui::SeparatorText("batching, lod and particles");
+
 	const TextBatchStats t = GetTextBatchStats();
 
 	bool tags = t.nametagsOn;

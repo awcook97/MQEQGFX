@@ -5,6 +5,7 @@
 
 #include "../SettingsFile.h"
 #include "../MQEQGFX.h"
+#include "../PerfOptions.h"
 
 #include "../unitframes/UnitWindow.h"
 
@@ -258,6 +259,59 @@ void DrawWindowRows(bool debug)
 	ImGui::EndTable();
 }
 
+void DrawMirrorOptions()
+{
+	perf::Options o = perf::Get();
+	bool changed = false;
+
+	static const char* const kBackgrounds[] = { "EQ texture", "flat" };
+	int background = o.background;
+	ImGui::SetNextItemWidth(160.0f);
+	if (ImGui::Combo("background", &background, kBackgrounds, perf::Background_Count))
+	{
+		o.background = static_cast<perf::Background>(background);
+		changed = true;
+	}
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("EQ texture: the window's own tinted background, closest to stock\n"
+			"flat: one filled panel, the cheapest");
+	changed |= ImGui::Checkbox("follow EQ window settings", &o.followEqWindow);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("use each window's tint, alpha and fade from EQ's window menu; off uses the theme's colours");
+	changed |= ImGui::Checkbox("stock textures in controls", &o.stockControlTextures);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("EQ's tree arrows and selected/hover cell textures; off draws the theme's own");
+	changed |= ImGui::Checkbox("mirror menus and dropdowns", &o.mirrorMenus);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("off: context menus stay stock, and a window with an open dropdown goes stock until it closes");
+	if (changed)
+		perf::Set(o);
+
+	if (ImGui::TreeNode("keep stock"))
+	{
+		ImGui::TextDisabled("checked windows are never mirrored");
+		if (ImGui::BeginTable("##keepstock", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
+		{
+			for (const MirrorRow& row : MirrorReport())
+			{
+				if (row.ours || row.name == "(unnamed)")
+					continue;
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				bool keep = perf::KeepStock(row.name);
+				if (ImGui::Checkbox(("##keep" + row.name).c_str(), &keep))
+					perf::SetKeepStock(row.name, keep);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(row.name.c_str());
+				ImGui::TableNextColumn();
+				ImGui::TextDisabled("%s", row.mirrored ? "mirror" : row.reason.c_str());
+			}
+			ImGui::EndTable();
+		}
+		ImGui::TreePop();
+	}
+}
+
 void SetAll(bool on)
 {
 	for (SkinnedWindow& w : SkinnedWindows())
@@ -349,6 +403,12 @@ void DrawNativeUiOptions()
 		SetMirror(mirror);
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("redraw every other stock window in place; a window with a control we cannot draw yet stays stock");
+	if (mirror)
+	{
+		ImGui::Indent();
+		DrawMirrorOptions();
+		ImGui::Unindent();
+	}
 	ImGui::TextWrapped("Checked windows are hidden. The unit frames stand in for the player, target, group, "
 		"pet, raid, buff and casting windows; spell gems, hot bars and the spell book get windows of our own "
 		"that act directly, laid out and stored per class; anything else is redrawn in place and still "

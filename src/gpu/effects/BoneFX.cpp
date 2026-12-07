@@ -7,6 +7,7 @@
 #include "../Particles.h"
 #include "../VolumeFX.h"
 #include "../../MQEQGFX.h"
+#include "../../PerfStats.h"
 
 #include "eqlib/graphics/CameraInterface.h"
 
@@ -21,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -2953,6 +2955,7 @@ void BoneFxNoteSelfBuffs()
 
 void PulseBoneFx(std::vector<FxInstance>& out)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::BoneFx);
 	const float now = FxClockNow();
 	const float dt = s_lastPulse < 0.0f ? 0.0f : std::clamp(now - s_lastPulse, 0.0f, 0.1f);
 	s_lastPulse = now;
@@ -2985,17 +2988,17 @@ void PulseBoneFx(std::vector<FxInstance>& out)
 	const bool haveCam = CameraPos(cam);
 	struct Item
 	{
-		int   id;
-		float dist;
+		int           id;
+		float         dist;
+		PlayerClient* sp;
 	};
-	std::vector<Item> items;
+	static std::vector<Item> items;
+	static std::unordered_set<int> seenIds;
+	items.clear();
+	seenIds.clear();
 	for (const Entry& e : s_entries)
 	{
-		bool seen = false;
-		for (const Item& it : items)
-			if (it.id == e.spawnId)
-				seen = true;
-		if (seen)
+		if (!seenIds.insert(e.spawnId).second)
 			continue;
 		PlayerClient* sp = GetSpawnByID(static_cast<uint32_t>(e.spawnId));
 		if (!sp)
@@ -3005,7 +3008,7 @@ void PulseBoneFx(std::vector<FxInstance>& out)
 			d = Length(V3{ sp->X, sp->Y, sp->Z } - cam);
 		if (d > kCullDistance)
 			continue;
-		items.push_back({ e.spawnId, d });
+		items.push_back({ e.spawnId, d, sp });
 	}
 	std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.dist < b.dist; });
 
@@ -3015,9 +3018,7 @@ void PulseBoneFx(std::vector<FxInstance>& out)
 	size_t spawns = 0;
 	for (const Item& it : items)
 	{
-		PlayerClient* sp = GetSpawnByID(static_cast<uint32_t>(it.id));
-		if (!sp)
-			continue;
+		PlayerClient* sp = it.sp;
 		body = Body{};
 		if (!MakeBody(sp, now, body))
 			continue;

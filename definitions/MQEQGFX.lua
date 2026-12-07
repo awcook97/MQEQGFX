@@ -220,6 +220,11 @@
 ---@field y1? integer
 ---@field color? integer # ARGB, default 0xFFFFFFFF
 
+--- While the plugin's cast feed is live it keeps every spawn's cast state current, which adds
+--- this member to the spawn datatype (and so to target). Check eqgfx.cast_feed_live() first.
+---@class spawn
+---@field public CastTimeLeft MQTimeStamp # Time left on this spawn's cast, 0 when it is not casting
+
 --- What require('eqgfx') returns: the plugin table plus the TargetType map that
 --- lua/eqgfx/init.lua adds from eqgfx.core._types.
 ---@class EQGfx : EQGfxPlugin

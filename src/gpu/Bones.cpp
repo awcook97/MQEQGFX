@@ -78,14 +78,14 @@ bool WorldOfBone(CActorInterface* actor, CBoneInterface* bone, CVector3& v)
 	Blank(v);
 	if (!bone)
 		return false;
-	actor->GetBoneWorldPositionByBone(bone, &v, false);
+	actor->GetBoneWorldPosition(bone, &v, false);
 	return Finite(v);
 }
 
 bool WorldOfSlot(CActorInterface* actor, int slot, CVector3& v)
 {
 	Blank(v);
-	actor->GetBoneWorldPositionByIndex(slot, &v, false);
+	actor->GetBoneWorldPosition(slot, &v, false);
 	return Finite(v);
 }
 
@@ -108,7 +108,7 @@ void CollectTagged(CActorInterface* actor, std::vector<Tagged>& out)
 	out.reserve(static_cast<size_t>(count));
 	for (int i = 0; i < count; ++i)
 	{
-		CBoneInterface* bone = actor->GetBoneByModelIndex(i);
+		CBoneInterface* bone = actor->GetBone(i);
 		if (!bone)
 			continue;
 		const char* tag = bone->GetTag();
@@ -457,7 +457,7 @@ bool ReadGeometric(CActorInterface* actor, PlayerClient* sp, Skeleton& sk)
 	float minZ = 1.0e9f, maxZ = -1.0e9f;
 	for (int i = 0; i < n; ++i)
 	{
-		CBoneInterface* bone = actor->GetBoneByModelIndex(i);
+		CBoneInterface* bone = actor->GetBone(i);
 		if (!bone)
 			continue;
 		CVector3 v;
@@ -587,7 +587,7 @@ bool ReadTree(CActorInterface* actor, PlayerClient* sp, Tree& tree)
 	tree.maxZ = -1.0e9f;
 	for (int i = 0; i < n; ++i)
 	{
-		CBoneInterface* bone = actor->GetBoneByModelIndex(i);
+		CBoneInterface* bone = actor->GetBone(i);
 		if (!bone || index.count(bone) || !InGraphics(*reinterpret_cast<const uintptr_t*>(bone)))
 			continue;
 		CVector3 v;
@@ -662,6 +662,7 @@ struct BonePlan
 	int                          feet = 0;
 	uint32_t                     seen = 0;
 	uint32_t                     retryAt = 0;
+	uint32_t                     retryMs = 0;
 };
 
 std::unordered_map<CActorInterface*, BonePlan> s_plans;
@@ -980,18 +981,20 @@ BonePlan* PlanFor(CActorInterface* actor, PlayerClient* sp)
 			it = (now - it->second.seen > 30000) ? s_plans.erase(it) : std::next(it);
 	}
 	const int count = std::min(actor->GetNumberOfBones(), kMaxBoneScan);
+	uint32_t carriedRetryMs = 0;
 	auto it = s_plans.find(actor);
 	if (it != s_plans.end())
 	{
 		BonePlan& p = it->second;
 		bool valid = p.boneCount == count;
 		for (size_t i = 0; valid && i < p.check.size(); i += std::max<size_t>(1, p.check.size() / 8))
-			valid = actor->GetBoneByModelIndex(static_cast<int>(i)) == p.check[i];
+			valid = actor->GetBone(static_cast<int>(i)) == p.check[i];
 		if (valid)
 		{
 			p.seen = now;
 			if (p.ok || now < p.retryAt)
 				return &p;
+			carriedRetryMs = p.retryMs;
 		}
 		s_plans.erase(it);
 	}
@@ -1000,16 +1003,21 @@ BonePlan* PlanFor(CActorInterface* actor, PlayerClient* sp)
 	p.seen = now;
 	p.check.resize(static_cast<size_t>(count));
 	for (int i = 0; i < count; ++i)
-		p.check[static_cast<size_t>(i)] = actor->GetBoneByModelIndex(i);
+		p.check[static_cast<size_t>(i)] = actor->GetBone(i);
 	Tree tree;
 	const bool moving = std::fabs(sp->SpeedRun) > 0.01f || std::hypot(sp->SpeedX, sp->SpeedY) > 0.01f;
-	p.ok = ReadTree(actor, sp, tree) && Classify(tree, p);
+	const bool built = ReadTree(actor, sp, tree) && Classify(tree, p);
+	p.ok = built;
 	if (p.ok && moving && !p.quadruped)
 		p.ok = false;
 	if (!p.ok)
 	{
 		p.chains.clear();
-		p.retryAt = now + 1500;
+		if (built)
+			p.retryMs = 1500;
+		else
+			p.retryMs = carriedRetryMs ? std::min<uint32_t>(carriedRetryMs * 2, 30000) : 1500;
+		p.retryAt = now + p.retryMs;
 	}
 	return &p;
 }
@@ -1027,7 +1035,7 @@ bool PlanChains(CActorInterface* actor, const BonePlan& plan, std::vector<BoneCh
 		const size_t n = pc.model.size();
 		for (size_t i = 0; i < n; ++i)
 		{
-			CBoneInterface* bone = actor->GetBoneByModelIndex(pc.model[i]);
+			CBoneInterface* bone = actor->GetBone(pc.model[i]);
 			CVector3 v;
 			if (!WorldOfBone(actor, bone, v))
 				continue;

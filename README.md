@@ -7,6 +7,7 @@ A MacroQuest plugin that draws in the EverQuest 3D world. It adds:
 - Spell animations, a target ring and auto attack indicators.
 - Optional replacements for stock windows (spell gems, hot bars, spell book, inventory, chat and more).
 - A Lua module for drawing in the world, projecting positions to the screen, recoloring models and reading cast and damage events.
+- A way to grab Hit & Heal values from the game and use them however you would like (parsing, hit detection, etc.)
 
 ![Nameplates marked by an AE spell in flight](assets/Main.png)
 

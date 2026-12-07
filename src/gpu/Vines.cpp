@@ -3,6 +3,7 @@
 #include "Bones.h"
 
 #include "../MQEQGFX.h"
+#include "../PerfOptions.h"
 
 #include "eqlib/graphics/CameraInterface.h"
 
@@ -819,6 +820,7 @@ V3 BodyForward(PlayerClient* sp, const std::vector<BoneChain>& chains)
 bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>& chains, std::vector<MeshVertex>& verts,
 	MeshDraw& draw)
 {
+	const bool full = eqgfx::perf::Get().meshDetail == eqgfx::perf::MeshDetail_Full;
 	float floor = 0.0f;
 	const bool haveFloor = FloorZ(sp, chains, floor);
 	const V3 fwd = BodyForward(sp, chains);
@@ -931,9 +933,9 @@ bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 			}
 			const V3 start = StrandAt(st, 0.0f).pos;
 			WriteTube(st, verts, strand);
-			WriteThorns(st, verts, strand, d.seed, d.thorns && !d.roots, start);
-			WriteLeaves(st, verts, strand, d.seed, !d.roots && !d.charred, start);
-			WriteFlowers(st, verts, strand, d.seed, d.flowers && !d.roots && !d.charred, start);
+			WriteThorns(st, verts, strand, d.seed, full && d.thorns && !d.roots, start);
+			WriteLeaves(st, verts, strand, d.seed, full && !d.roots && !d.charred, start);
+			WriteFlowers(st, verts, strand, d.seed, full && d.flowers && !d.roots && !d.charred, start);
 		}
 	}
 
@@ -951,6 +953,7 @@ bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 		draw.clipZ = floor - 0.02f;
 		draw.soilBand = std::clamp(SpawnHeight(sp) * (d.roots ? 0.1f : 0.06f), 0.15f, d.roots ? 0.9f : 0.6f);
 	}
+	SetMeshOrigin(draw, verts);
 	return true;
 }
 

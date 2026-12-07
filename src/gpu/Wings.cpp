@@ -3,6 +3,7 @@
 #include "Bones.h"
 
 #include "../MQEQGFX.h"
+#include "../PerfOptions.h"
 
 #include "eqlib/graphics/CameraInterface.h"
 
@@ -628,6 +629,7 @@ void WriteFeatherWing(std::vector<MeshVertex>& verts, int w, const Pose& pose, f
 
 	const float rowScale[kCovRows] = { 0.46f, 0.34f, 0.24f };
 	const float rowStart[kCovRows] = { -1.0f, 0.15f, 0.4f };
+	const bool reduced = eqgfx::perf::Get().meshDetail == eqgfx::perf::MeshDetail_Reduced;
 	int f = kFlight;
 	for (int r = 0; r < kCovRows; ++r)
 	{
@@ -635,7 +637,7 @@ void WriteFeatherWing(std::vector<MeshVertex>& verts, int w, const Pose& pose, f
 		for (int m = 0; m < kCovCount[r]; ++m, ++f)
 		{
 			MeshVertex* out = base + f * kFeatherVerts;
-			if (vis < 0.02f)
+			if (vis < 0.02f || (reduced && r > 0))
 			{
 				Collapse(out, kFeatherVerts, k.j0);
 				continue;
@@ -822,6 +824,7 @@ bool Generate(const WingDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 		draw.tint[i] = d.tint[i];
 		draw.glow[i] = d.glow[i];
 	}
+	SetMeshOrigin(draw, verts);
 	return true;
 }
 

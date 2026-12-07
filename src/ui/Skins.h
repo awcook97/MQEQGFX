@@ -74,9 +74,9 @@ void FormatCooldown(uint32_t ms, char* out, size_t size);
 
 void DrawCooldownOverlay(ImDrawList* dl, ImVec2 min, ImVec2 max, uint32_t leftMs, uint32_t totalMs);
 
-uint32_t Countdown(const std::string& key, uint32_t readingMs, uint32_t& totalMs, uint32_t toleranceMs);
-
 uint32_t GemReading(int gem);
+
+uint32_t FastTimeLeft(const std::string& key, uint32_t untilSecond, uint32_t& totalMs);
 
 uint32_t GemCooldown(int gem, uint32_t& totalMs);
 

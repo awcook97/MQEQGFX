@@ -1,6 +1,8 @@
 #include <mq/Plugin.h>
 
 #include "MQEQGFX.h"
+#include "PerfOptions.h"
+#include "PerfStats.h"
 #include "SettingsFile.h"
 
 #include "eqlib/graphics/CameraInterface.h"
@@ -33,6 +35,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -423,6 +426,17 @@ void DrawPortraits(CRender* render)
 
 void RenderGpuEffects();
 
+bool SceneWillDraw()
+{
+	if (s_fxEnabled.load(std::memory_order_relaxed) || ParticleGpuEnabled())
+		return true;
+	std::scoped_lock lock(s_portraitMutex);
+	for (int slot = 0; slot < kPortraitSlots; ++slot)
+		if (s_portraits[slot].enabled || s_portraitEngine[slot].enabled)
+			return true;
+	return false;
+}
+
 } // namespace
 
 static double SteadySeconds()
@@ -451,7 +465,12 @@ void OnSceneRender()
 	if (!EqgfxActive())
 		return;
 
-	const eqgfx::gpu::StateGuard state(gbDeviceAcquired ? gpD3D11Device : nullptr);
+	std::optional<eqgfx::gpu::StateGuard> state;
+	if (SceneWillDraw())
+	{
+		eqgfx::perf::Scope perfScope(eqgfx::perf::Section::StateSave);
+		state.emplace(gbDeviceAcquired ? gpD3D11Device : nullptr);
+	}
 
 	DrawParticleGpu();
 	UiSweep();
@@ -1741,9 +1760,9 @@ float FxPhaseFor(int spawnId)
 struct SeenTimes { float first; float last; };
 static std::unordered_map<int, SeenTimes> s_classFxSeen;
 
-void PulseClassFx()
+void BuildHeavyFx(std::vector<eqgfx::gpu::FxInstance>& out)
 {
-	std::vector<eqgfx::gpu::FxInstance> out;
+	out.clear();
 
 	const FxDriverCfg cfg = s_fxDriver;
 	PlayerClient* me = pLocalPlayer.get();
@@ -1764,6 +1783,7 @@ void PulseClassFx()
 
 	if (cfg.enabled && me && !SpellFxBonesOnly())
 	{
+		eqgfx::perf::Scope perfScope(eqgfx::perf::Section::ClassFx);
 		const float r2 = cfg.radius * cfg.radius;
 		int taken = 0;
 		const float now = FxClockNow();
@@ -1773,12 +1793,12 @@ void PulseClassFx()
 			if (sp == me)
 				continue;
 
+			if (Get3DDistanceSquared(me->X, me->Y, me->Z, sp->X, sp->Y, sp->Z) > r2)
+				continue;
+
 			const eSpawnType type = GetSpawnType(sp);
 			const bool isPC = (type == PC || type == MERCENARY);
 			if (isPC ? !cfg.includePCs : (type != NPC || !cfg.npcs))
-				continue;
-
-			if (Get3DDistanceSquared(me->X, me->Y, me->Z, sp->X, sp->Y, sp->Z) > r2)
 				continue;
 
 			const eqgfx::gpu::ClassFx* fx = eqgfx::gpu::FindClassFxById(sp->GetClass());
@@ -1823,9 +1843,13 @@ void PulseClassFx()
 		}
 		s_fxDriverSpawns.store(static_cast<uint32_t>(taken), std::memory_order_relaxed);
 
-		if ((static_cast<int>(now) % 16) == 0)
+		static float s_seenSweep = 0.0f;
+		if (now - s_seenSweep >= 16.0f || now < s_seenSweep)
+		{
+			s_seenSweep = now;
 			for (auto it = s_classFxSeen.begin(); it != s_classFxSeen.end(); )
 				it = (now - it->second.last > 30.0f) ? s_classFxSeen.erase(it) : std::next(it);
+		}
 	}
 	else
 	{
@@ -1833,19 +1857,31 @@ void PulseClassFx()
 	}
 
 	PulseSpellFx(out);
-	BuildUnitMarkers(out);
 	{
 		const size_t attackFrom = out.size();
 		if (!SpellFxBonesOnly())
 			BuildAttackFx(out);
 		eqgfx::gpu::ApplyRealForms(out, attackFrom, FxClockNow());
 	}
-	BuildTargetRing(out);
 	eqgfx::gpu::PulseDemon(out);
 	eqgfx::gpu::PulseBoneFx(out);
 	eqgfx::gpu::PulseBlood();
 	eqgfx::gpu::PulseMusic(out);
 	eqgfx::gpu::PulseSummons(out);
+}
+
+void PulseClassFx(bool heavy)
+{
+	static std::vector<eqgfx::gpu::FxInstance> out;
+	static std::vector<eqgfx::gpu::FxInstance> heavyOut;
+	out.clear();
+	BuildUnitMarkers(out);
+	BuildTargetRing(out);
+	if (heavy)
+		BuildHeavyFx(heavyOut);
+	out.insert(out.end(), heavyOut.begin(), heavyOut.end());
+	if (out.size() > eqgfx::gpu::kMaxInstances)
+		out.resize(eqgfx::gpu::kMaxInstances);
 
 	std::scoped_lock lock(s_fxMutex);
 	s_fxSubmit.swap(out);
@@ -1900,7 +1936,13 @@ PLUGIN_API void OnPulse()
 	if (doHeavy)
 	{
 		PulseHighlights();
-		PulseClassFx();
+		static double s_lastFxPulse = -1.0;
+		const double fxEvery = eqgfx::perf::EffectRateSeconds();
+		const double fxNow = static_cast<double>(EQGetTime()) / 1000.0;
+		const bool heavy = fxEvery <= 0.0 || fxNow - s_lastFxPulse >= fxEvery || fxNow < s_lastFxPulse;
+		if (heavy)
+			s_lastFxPulse = fxNow;
+		PulseClassFx(heavy);
 	}
 
 	PulseUnits();
@@ -1992,6 +2034,7 @@ PLUGIN_API void InitializePlugin()
 	eqgfx::settings::Global().Open(configDir / "MQEQGFX.json", INIFileName);
 
 	InstallCastTap();
+	eqgfx::perf::Load();
 	LoadGfxSettings();
 	LoadAttackSettings();
 	LoadSpellFxSettings();

@@ -8,10 +8,13 @@
 #include "Layouts.h"
 #include "NativeUi.h"
 #include "../Detours.h"
+#include "../PerfOptions.h"
+#include "../PerfStats.h"
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace eqgfx::ui {
@@ -62,6 +65,13 @@ size_t s_hiddenCount = 0;
 
 bool s_mirror = false;
 std::unordered_set<const CXWnd*> s_mirrored;
+struct MirrorCheck
+{
+	const void* vtable = nullptr;
+	uint32_t    at = 0;
+	bool        covered = false;
+};
+std::unordered_map<const CXWnd*, MirrorCheck> s_mirrorChecks;
 
 bool s_hookInstalled = false;
 bool s_hookTried = false;
@@ -339,6 +349,7 @@ void ForgetWindows()
 	s_flagged.clear();
 	s_hiddenCount = 0;
 	s_mirrored.clear();
+	s_mirrorChecks.clear();
 	for (SkinnedWindow& w : s_windows)
 	{
 		w.wnd = nullptr;
@@ -369,11 +380,25 @@ void PulseMirror()
 {
 	if (!s_mirror || !s_hookInstalled || !pWndMgr)
 		return;
-	for (CXWnd* top : pWndMgr->pWindows)
+	const uint32_t now = static_cast<uint32_t>(EQGetTime());
+	const bool menus = perf::Get().mirrorMenus;
+	for (CXWnd* top : pWndMgr->ParentAndContextMenuWindows)
 	{
 		if (!top || top->GetParentWindow() || !top->IsVisible() || IsHidden(top))
 			continue;
-		if (!FirstUncovered(top))
+		if (!menus && (top == pContextMenuManager || HasOpenDropdown(top)))
+			continue;
+		if (const CXStr* name = top->GetWindowName(); name && !name->empty() && perf::KeepStock(name->c_str()))
+			continue;
+		MirrorCheck& check = s_mirrorChecks[top];
+		const void* vtable = top->GetVFTable();
+		if (check.vtable != vtable || now - check.at >= 1000)
+		{
+			check.vtable = vtable;
+			check.at = now;
+			check.covered = FirstUncovered(top) == nullptr;
+		}
+		if (check.covered)
 			s_mirrored.insert(top);
 	}
 }
@@ -404,7 +429,10 @@ void SetMirror(bool on)
 		return;
 	s_mirror = on;
 	if (!on)
+	{
 		s_mirrored.clear();
+		s_mirrorChecks.clear();
+	}
 	MarkUiSettingsDirty();
 }
 
@@ -413,7 +441,7 @@ std::vector<MirrorRow> MirrorReport()
 	std::vector<MirrorRow> rows;
 	if (!pWndMgr || GetGameState() != GAMESTATE_INGAME)
 		return rows;
-	for (CXWnd* top : pWndMgr->pWindows)
+	for (CXWnd* top : pWndMgr->ParentAndContextMenuWindows)
 	{
 		if (!top || top->GetParentWindow() || !top->IsVisible())
 			continue;
@@ -424,7 +452,11 @@ std::vector<MirrorRow> MirrorReport()
 		row.mirrored = IsMirrored(top);
 		if (!row.ours && !row.mirrored)
 		{
-			if (const char* uncovered = FirstUncovered(top))
+			if (name && !name->empty() && perf::KeepStock(name->c_str()))
+				row.reason = "kept stock";
+			else if (!perf::Get().mirrorMenus && top == pContextMenuManager)
+				row.reason = "menus kept stock";
+			else if (const char* uncovered = FirstUncovered(top))
 				row.reason = uncovered;
 			else if (!s_mirror)
 				row.reason = "mirror off";
@@ -511,6 +543,7 @@ void NativeUiReloadUI() { ForgetWindows(); }
 
 void PulseNativeUi()
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::NativeUiPulse);
 	PulseUiSettings();
 
 	s_hiddenCount = 0;
