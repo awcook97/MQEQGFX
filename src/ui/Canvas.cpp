@@ -4,6 +4,7 @@
 #include "NativeUi.h"
 #include "Skins.h"
 #include "Suppress.h"
+#include "Widgets.h"
 
 #include <algorithm>
 #include <chrono>
@@ -154,6 +155,10 @@ void DrawNativeUi()
 		w->drawUs = w->drawUs * 0.9f + us * 0.1f;
 		w->controls = ctx.controls;
 	}
+
+	const Palette& skin = Colors();
+	const ChromeScope chrome(skin.panel, skin.panelBorder, skin.title, skin.text, skin.textDim, skin.rounding,
+		SkinTextScale());
 
 	for (SkinnedWindow& w : windows)
 	{

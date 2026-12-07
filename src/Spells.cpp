@@ -1,5 +1,13 @@
 #include "MQEQGFX.h"
 
+#include "PatternScan.h"
+#include "Signatures.h"
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+
 std::mutex             s_castMutex;
 std::vector<CastEvent> s_castEvents;
 
@@ -13,6 +21,7 @@ void OnCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 
 	UnitsNoteCastStart(spellId, spawnId, castTimeMs);
 	SpellFxNoteCastStart(spellId, spawnId, castTimeMs);
+	WatchCastStart(spellId, spawnId, castTimeMs);
 
 	std::scoped_lock lock(s_castMutex);
 	if (s_castEvents.size() >= kMaxCastEvents)
@@ -21,8 +30,6 @@ void OnCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 }
 
 } // namespace
-
-#ifdef CEverQuest__StartCasting_x
 
 bool s_castTapInstalled  = false;
 bool s_castTapFailed     = false;
@@ -37,6 +44,7 @@ fRemoveStartCastingCallback s_fnRemoveCastCallback = nullptr;
 
 int       s_castCallbackId    = -1;
 uintptr_t s_castDetourAddr    = 0;
+bool      s_castScanned       = false;
 
 DETOUR_TRAMPOLINE_DEF(void, StartCasting_Trampoline, (void*, void*))
 void StartCasting_Detour(void* pThis, void* param2)
@@ -145,15 +153,17 @@ void InstallCastTap()
 		}
 	}
 
-	if (!CEverQuest__StartCasting)
+	if (s_castScanned || !eqlib::EQGameBaseAddress)
 		return;
+	s_castScanned = true;
 
-	if (!EzDetour(CEverQuest__StartCasting, StartCasting_Detour, StartCasting_Trampoline))
+	const uintptr_t startCasting = eqgfx::scan::Find(eqgfx::scan::Game(), eqgfx::sig::CEverQuest__StartCasting);
+	if (!startCasting || !EzDetour(startCasting, StartCasting_Detour, StartCasting_Trampoline))
 	{
 		s_castTapFailed = true;
 		return;
 	}
-	s_castDetourAddr = CEverQuest__StartCasting;
+	s_castDetourAddr = startCasting;
 
 	MQ2Type* spawnType = FindMQ2DataType("spawn");
 	if (spawnType && !spawnType->FindMember("CastTimeLeft"))
@@ -204,10 +214,220 @@ void PulseCastTap()
 		SweepExpiredCastingData();
 }
 
-#else
+std::mutex                  s_interruptMutex;
+std::vector<InterruptEvent> s_interruptEvents;
 
-void InstallCastTap() {}
-void RemoveCastTap() {}
-void PulseCastTap() {}
+namespace {
 
-#endif
+uint32_t NowMs()
+{
+	CDisplay* display = pDisplay.get();
+	return display ? display->TimeStamp : 0;
+}
+
+std::unordered_map<int, int> s_interruptSerials;
+
+void PushInterruptEvent(const InterruptEvent& ev)
+{
+	{
+		std::scoped_lock lock(s_interruptMutex);
+		if (!s_interruptEvents.empty())
+		{
+			const InterruptEvent& last = s_interruptEvents.back();
+			if (last.spawnId == ev.spawnId && last.spellId == ev.spellId && ev.timestampMs - last.timestampMs < 500)
+				return;
+		}
+		if (s_interruptEvents.size() >= kMaxInterruptEvents)
+			s_interruptEvents.erase(s_interruptEvents.begin());
+		s_interruptEvents.push_back(ev);
+		++s_interruptSerials[ev.spawnId];
+	}
+
+	if (ev.spawnId > 0)
+	{
+		UnitsNoteCastInterrupt(ev.spawnId);
+		SpellFxNoteCastInterrupt(ev.spawnId);
+	}
+}
+
+void ReportInterrupt(uint8_t kind, const std::string& name, const char* spellToken)
+{
+	InterruptEvent ev{};
+	ev.kind = kind;
+	ev.timestampMs = NowMs();
+
+	std::string spellName;
+	if (spellToken && *spellToken)
+		ev.spellId = ParseSpellToken(spellToken, spellName);
+	strncpy_s(ev.spellName, sizeof(ev.spellName), spellName.c_str(), _TRUNCATE);
+
+	if (!name.empty())
+	{
+		PlayerClient* spawn = pSpawnManager ? pSpawnManager->GetSpawnByName(name.c_str()) : nullptr;
+		ev.spawnId = spawn ? static_cast<int>(spawn->SpawnID) : 0;
+	}
+	else
+	{
+		ev.spawnId = pLocalPlayer ? static_cast<int>(pLocalPlayer->SpawnID) : 0;
+	}
+
+	if (s_dmgDebug.load(std::memory_order_relaxed))
+	{
+		WriteChatf("\ag[MQEQGFX]\ax \atINTERRUPT\ax kind=%d name='%s' spawn=%d spell=%d(%s)",
+			ev.kind, name.c_str(), ev.spawnId, ev.spellId, ev.spellName);
+	}
+
+	PushInterruptEvent(ev);
+}
+
+bool EndsWith(const std::string& text, const char* suffix)
+{
+	const size_t n = strlen(suffix);
+	return text.size() >= n && text.compare(text.size() - n, n, suffix) == 0;
+}
+
+} // namespace
+
+namespace {
+
+struct CastWatch
+{
+	int      spawnId;
+	int      spellId;
+	uint32_t eta;
+	bool     seen;
+};
+
+std::vector<CastWatch> s_castWatches;
+
+constexpr uint32_t kInterruptSlackMs = 250;
+
+void ReportCastInterrupt(int spawnId, int spellId, uint32_t eta, uint32_t now)
+{
+	if (s_dmgDebug.load(std::memory_order_relaxed))
+		WriteChatf("\ag[MQEQGFX]\ax \atCASTEND\ax spawn=%d spell=%d eta=%u now=%u early", spawnId, spellId, eta, now);
+
+	InterruptEvent ev{};
+	ev.spellId = spellId;
+	ev.spawnId = spawnId;
+	ev.kind = kInterruptSpell;
+	ev.timestampMs = NowMs();
+	if (EQ_Spell* sp = GetSpellByID(spellId))
+		strncpy_s(ev.spellName, sizeof(ev.spellName), sp->Name, _TRUNCATE);
+	PushInterruptEvent(ev);
+}
+
+} // namespace
+
+void WatchCastStart(int spellId, int spawnId, uint32_t castTimeMs)
+{
+	if (castTimeMs <= 100 || !pDisplay)
+		return;
+
+	const uint32_t now = pDisplay->TimeStamp;
+	auto it = std::find_if(s_castWatches.begin(), s_castWatches.end(),
+		[spawnId](const CastWatch& w) { return w.spawnId == spawnId; });
+	if (it != s_castWatches.end())
+	{
+		if (it->seen && now + kInterruptSlackMs < it->eta)
+			ReportCastInterrupt(spawnId, it->spellId, it->eta, now);
+		s_castWatches.erase(it);
+	}
+	s_castWatches.push_back({ spawnId, spellId, now + castTimeMs, false });
+}
+
+void PulseCastInterrupts()
+{
+	if (s_castWatches.empty() || !pDisplay)
+		return;
+
+	const uint32_t now = pDisplay->TimeStamp;
+	for (auto it = s_castWatches.begin(); it != s_castWatches.end();)
+	{
+		PlayerClient* spawn = GetSpawnByID(it->spawnId);
+		const bool live = spawn && spawn->CastingData.SpellID == it->spellId;
+
+		if (live)
+			it->seen = true;
+
+		if (!spawn || now >= it->eta + kInterruptSlackMs || (!live && !it->seen && now >= it->eta))
+		{
+			it = s_castWatches.erase(it);
+			continue;
+		}
+
+		if (!live && it->seen)
+		{
+			if (now + kInterruptSlackMs < it->eta)
+				ReportCastInterrupt(it->spawnId, it->spellId, it->eta, now);
+			it = s_castWatches.erase(it);
+			continue;
+		}
+		++it;
+	}
+}
+
+void NoteInterruptLine(const char* line)
+{
+	if (!line) return;
+	std::string text(line);
+
+	uint8_t kind = kInterruptSpell;
+	bool hasSpell = true;
+	if (EndsWith(text, " spell is interrupted."))
+		text.resize(text.size() - strlen(" spell is interrupted."));
+	else if (EndsWith(text, " spell fizzles!"))
+	{
+		kind = kInterruptFizzle;
+		text.resize(text.size() - strlen(" spell fizzles!"));
+	}
+	else if (EndsWith(text, " casting is interrupted."))
+	{
+		hasSpell = false;
+		text.resize(text.size() - strlen(" casting is interrupted."));
+	}
+	else if (EndsWith(text, " casting has been interrupted."))
+	{
+		hasSpell = false;
+		text.resize(text.size() - strlen(" casting has been interrupted."));
+	}
+	else
+	{
+		return;
+	}
+
+	std::string name;
+	std::string spellPart;
+	if (text == "Your")
+	{
+	}
+	else if (text.compare(0, 5, "Your ") == 0 && hasSpell)
+	{
+		spellPart = text.substr(5);
+	}
+	else if (hasSpell)
+	{
+		const size_t possessive = text.find("'s ");
+		if (possessive == std::string::npos)
+			return;
+		name = text.substr(0, possessive);
+		spellPart = text.substr(possessive + 3);
+	}
+	else if (EndsWith(text, "'s"))
+	{
+		name = text.substr(0, text.size() - 2);
+	}
+	else
+	{
+		return;
+	}
+
+	ReportInterrupt(kind, name, spellPart.c_str());
+}
+
+int InterruptSerial(int spawnId)
+{
+	std::scoped_lock lock(s_interruptMutex);
+	auto it = s_interruptSerials.find(spawnId);
+	return it == s_interruptSerials.end() ? 0 : it->second;
+}

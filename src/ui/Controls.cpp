@@ -1,6 +1,9 @@
 #include "Controls.h"
 #include "Skins.h"
 #include "Suppress.h"
+#include "../PatternScan.h"
+#include "../Detours.h"
+#include "../Signatures.h"
 
 #include <mq/imgui/Widgets.h>
 
@@ -54,8 +57,13 @@ std::unordered_map<const CXWnd*, CachedType> s_types;
 
 Widget Classify(UIType type, const CXWnd* wnd)
 {
+#if HAS_FOF_XPAC
+	if (pMapViewWnd && wnd == pMapViewWnd->MapView)
+		return Widget::Map;
+#else
 	if (pMapViewWnd && wnd == &pMapViewWnd->MapView)
 		return Widget::Map;
+#endif
 	switch (type)
 	{
 	case UI_Screen:
@@ -322,17 +330,17 @@ void DrawGauge(DrawContext& ctx, CGaugeWnd* g, uint8_t a)
 	if (value == -2.0f)
 	{
 		value = 1000.0f;
-		fill = FromARGB(0xff800000);
+		fill = Colors().gaugeSpecial[0];
 	}
 	else if (value <= -10.0f && value >= -110.0f)
 	{
 		value = (value + 110.0f) * 10.0f;
-		fill = FromARGB(0xff800080);
+		fill = Colors().gaugeSpecial[1];
 	}
 	else if (value <= -1000.0f && value >= -2000.0f)
 	{
 		value += 2000.0f;
-		fill = FromARGB(0xffc08080);
+		fill = Colors().gaugeSpecial[2];
 	}
 
 	const CXRect client = g->GetClientRect();
@@ -418,11 +426,6 @@ CXRect PieceRect(const CScreenPieceTemplate* piece, const CXRect& base)
 	return r;
 }
 
-uint16_t StaticTextFlags(const CScreenPieceTemplate* piece)
-{
-	return *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(piece) + 0xa8);
-}
-
 void DrawStaticPieces(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 {
 	CScreenTemplate* tmpl = static_cast<CSidlScreenWnd*>(wnd)->SidlPiece;
@@ -461,7 +464,7 @@ void DrawStaticPieces(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		}
 		else
 			ControlText(ctx, static_cast<int>(piece->nFont), piece->strText.c_str(), rect,
-				WithAlpha(TextColor(piece->colorText, p.text), a), StaticTextFlags(piece));
+				WithAlpha(TextColor(piece->colorText, p.text), a), static_cast<const CStaticTextTemplate*>(piece)->TextFlags);
 	}
 }
 
@@ -641,9 +644,9 @@ void DrawInvSlot(DrawContext& ctx, CInvSlotWnd* slot, uint8_t a, const CXRect& r
 
 	ImU32 edge = p.buttonEdge;
 	if (slot->bSelected)
-		edge = IM_COL32(255, 255, 0, 255);
+		edge = p.selected;
 	else if (slot->bFindSelected)
-		edge = IM_COL32(64, 192, 192, 255);
+		edge = p.findSelected;
 	ctx.dl->AddRect(mn, mx, WithAlpha(edge, a), p.rounding);
 }
 
@@ -665,20 +668,6 @@ void DrawSlider(DrawContext& ctx, CSliderWnd* slider, uint8_t a)
 	const CXRect knob(x - thumb / 2, cy - thumb / 2, x + thumb / 2, cy + thumb / 2);
 	ctx.dl->AddRectFilled(ctx.map.Min(knob), ctx.map.Max(knob), WithAlpha(slider->MouseOver ? p.buttonDown : p.buttonHover, a), p.rounding);
 	ctx.dl->AddRect(ctx.map.Min(knob), ctx.map.Max(knob), WithAlpha(p.buttonEdge, a), p.rounding);
-}
-
-struct Binned
-{
-	int       count;
-	int       pad;
-	uint32_t  mask;
-	uint32_t  shift;
-	uint8_t** chunks;
-};
-
-const uint8_t* BinnedAt(const Binned& b, int i, size_t stride)
-{
-	return b.chunks[i >> (b.shift & 0x3f)] + static_cast<size_t>(i & b.mask) * stride;
 }
 
 using StmlLines = CircularArrayClass2<STextLine>;
@@ -707,10 +696,10 @@ ImU32 StmlColor(const CStmlWnd* stml, const SFormattedText& piece)
 	const bool over = id == stml->MousedOverLinkID;
 	if (over)
 	{
-		if (type == 9)
-			return FromARGB(0xff8aa3ff);
-		if (type == 10)
-			return FromARGB(0xff00ff00);
+		if (type == STML_LINK_PLAYER)
+			return Colors().playerLinkHover;
+		if (type == STML_LINK_SPAM)
+			return Colors().spamLinkHover;
 		return FromARGB(id == stml->CapturedLinkID ? stml->ALinkColor : stml->MLinkColor);
 	}
 
@@ -719,8 +708,8 @@ ImU32 StmlColor(const CStmlWnd* stml, const SFormattedText& piece)
 	case 6:
 	case 12:
 	case 15:  return UserColor(USERCOLOR_LINK);
-	case 9:   return FromARGB(piece.Font.color);
-	case 10:  return FromARGB(0xff808000);
+	case STML_LINK_PLAYER: return FromARGB(piece.Font.color);
+	case STML_LINK_SPAM:   return Colors().spamLink;
 	case 11:  return UserColor(USERCOLOR_ACHIEVEMENT);
 	case 13:
 	case 14:  return UserColor(USERCOLOR_DIALOG_LINK);
@@ -735,23 +724,18 @@ void DrawStmlTable(DrawContext& ctx, CStmlWnd* stml, const STextLine* line, int 
 {
 	if (tableId < 0 || tableId >= stml->Tables.GetLength())
 		return;
-	const uint8_t* tables = *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(&stml->Tables) + 0x08);
-	if (!tables)
-		return;
-
-	const Binned& rows = *reinterpret_cast<const Binned*>(tables + static_cast<size_t>(tableId) * 0x48);
+	const STable& table = stml->Tables[tableId];
 	int y = line->yTop + origin.top;
-	for (int r = 0; r < rows.count; ++r)
+	for (int r = 0; r < table.Rows.GetLength(); ++r)
 	{
-		const Binned& cells = *reinterpret_cast<const Binned*>(BinnedAt(rows, r, 0x20));
+		const ArrayClass2<STableCell>& cells = table.Rows[r];
 		int x = origin.left;
 		int bottom = y;
-		for (int c = 0; c < cells.count; ++c)
+		for (int c = 0; c < cells.GetLength(); ++c)
 		{
-			const uint8_t* cell = BinnedAt(cells, c, 0x40);
-			const CXRect& rel = *reinterpret_cast<const CXRect*>(cell + 0x30);
-			const CXRect rect(rel.left + x, rel.top + y, rel.right + x, rel.bottom + y);
-			DrawStmlLines(ctx, stml, *reinterpret_cast<const StmlLines*>(cell), rect, a);
+			const STableCell& cell = cells[c];
+			const CXRect rect(cell.Rect.left + x, cell.Rect.top + y, cell.Rect.right + x, cell.Rect.bottom + y);
+			DrawStmlLines(ctx, stml, cell.Lines, rect, a);
 			x = rect.right;
 			bottom = rect.bottom;
 		}
@@ -958,7 +942,6 @@ struct MapSnapshot
 
 MapSnapshot s_mapSnapshot;
 bool        s_mapCapture = false;
-bool        s_mapHookTried = false;
 bool        s_mapHooked = false;
 uintptr_t   s_mapDrawAddress = 0;
 int         s_mapDraws = 0;
@@ -966,8 +949,8 @@ int         s_mapPostDraws = 0;
 int         s_mapCaptures = 0;
 CXRect      s_mapInner;
 bool        s_mapActive = false;
-
-uintptr_t Resolve(uintptr_t preferred);
+bool        s_mapDebug = false;
+uintptr_t   s_mapPanning = 0;
 
 template <typename T>
 T Field(const void* base, size_t offset);
@@ -979,9 +962,9 @@ void TakeMapSnapshot(const MapViewMap* map)
 	snap.labels.clear();
 
 	std::vector<const void*> marked;
-	for (const uint8_t* node = Field<const uint8_t*>(map, 0x348); node; node = Field<const uint8_t*>(node, 0))
-		marked.push_back(Field<const void*>(node, 8));
-	const void* selected = Field<const void*>(map, 0x350);
+	for (const MapViewLineNode* node = map->markedLines; node; node = node->pNext)
+		marked.push_back(node->pLine);
+	const void* selected = map->markedLabel;
 
 	for (const MapViewLine* line = map->pLines; line; line = line->pNext)
 		snap.lines.push_back({ line->Start.X, line->Start.Y, line->End.X, line->End.Y, line->Start.Z, line->End.Z,
@@ -996,26 +979,49 @@ void TakeMapSnapshot(const MapViewMap* map)
 class MapDrawHook
 {
 public:
-	DETOUR_TRAMPOLINE_DEF_MEMBER(MapDrawHook, void, Draw_Trampoline, (const int*))
-	void Draw_Detour(const int* rect)
+	DETOUR_TRAMPOLINE_DEF_MEMBER(MapDrawHook, int, PostDraw_Trampoline, ())
+	int PostDraw_Detour()
 	{
 		if (s_mapCapture)
 		{
 			++s_mapCaptures;
 			TakeMapSnapshot(reinterpret_cast<const MapViewMap*>(this));
-			return;
+			return 0;
 		}
-		Draw_Trampoline(rect);
+		return PostDraw_Trampoline();
 	}
 };
 
-void EnsureMapHook()
+constexpr size_t kPostDrawSlot = 0x28 / sizeof(void*);
+
+using PreCalcRenderValuesFn = void (*)(MapViewMap*);
+
+PreCalcRenderValuesFn s_preCalcRenderValues = nullptr;
+uintptr_t             s_currentMapLine = 0;
+
+// MapViewMap::TransformPoint (2026-11-12 live @ 0x14047CC10)
+ImVec2 MapPoint(const MapViewMap* map, float x, float y, const CXRect& client)
 {
-	if (s_mapHookTried)
-		return;
-	s_mapHookTried = true;
-	s_mapDrawAddress = Resolve(0x140476840);
-	s_mapHooked = EzDetour(s_mapDrawAddress, &MapDrawHook::Draw_Detour, &MapDrawHook::Draw_Trampoline);
+	x += map->mapViewMaxX;
+	y += map->mapViewMaxY;
+	if (map->zoom != 1.0f)
+	{
+		x = x * map->zoom - map->lineOffsetX;
+		y = y * map->zoom - map->lineOffsetY;
+	}
+	x *= map->mapViewScaleX;
+	y *= map->mapViewScaleY;
+	if (map->zoom == 1.0f)
+	{
+		x += map->scaleDiffX;
+		y += map->scaleDiffY;
+	}
+	else
+	{
+		x += static_cast<float>(client.right - client.left) * 0.5f;
+		y += static_cast<float>(client.bottom - client.top) * 0.5f;
+	}
+	return ImVec2(x + static_cast<float>(map->panOffsetX), y + static_cast<float>(map->panOffsetY));
 }
 
 template <typename T>
@@ -1026,11 +1032,6 @@ T Field(const void* base, size_t offset)
 	return value;
 }
 
-uintptr_t Resolve(uintptr_t preferred)
-{
-	return preferred - EQGamePreferredAddress + EQGameBaseAddress;
-}
-
 ImU32 Opaque(uint32_t argb)
 {
 	return FromARGB(argb | 0xff000000);
@@ -1038,17 +1039,19 @@ ImU32 Opaque(uint32_t argb)
 
 void DrawPlayerIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const bool attacking = Field<uint8_t>(wnd, 0x390) != 0;
-	if (!attacking && Field<uint8_t>(wnd, 0x391) == 0)
+	const auto* player = static_cast<const CPlayerWnd*>(wnd);
+	const bool attacking = player->bDrawAutoAttackRect;
+	if (!attacking && !player->bDrawAutoRangeAttackRect)
 		return;
-	const uint32_t pulse = Field<uint32_t>(wnd, 0x3d0);
+	const uint32_t pulse = static_cast<uint32_t>(player->AttackIndicatorPulseValue);
 	uint32_t tint = pulse << 8 | (pulse & 0xff);
-	tint = attacking ? (tint | 0xffff0000) : ((tint << 8) | 0xff0000ff);
+	tint = attacking ? (tint | ToARGB(Colors().autoAttack)) : ((tint << 8) | ToARGB(Colors().autoRange));
 
 	const CXRect base = wnd->GetClientRect();
-	for (size_t offset = 0x3a0; offset <= 0x3c0; offset += 8)
+	const CStaticAnimationTemplate* pieces[] = { player->pAttackIndicatorAnimTop, player->pAttackIndicatorAnimBottom,
+		player->pAttackIndicatorAnimLeft, player->pAttackIndicatorAnimRight, player->pAttackIndicatorAnimFill };
+	for (const auto* piece : pieces)
 	{
-		const auto* piece = Field<const CStaticAnimationTemplate*>(wnd, offset);
 		if (piece && piece->ptaTextureAnimation)
 			DrawTinted(ctx, piece->ptaTextureAnimation, PieceRect(piece, base), tint, a);
 	}
@@ -1056,13 +1059,15 @@ void DrawPlayerIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&
 
 void DrawTargetIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const uint32_t tint = Field<uint32_t>(wnd, 0x3c0);
+	const auto* targetWnd = static_cast<const CTargetWnd*>(wnd);
+	const uint32_t tint = targetWnd->conColorRgba;
 	if (!pTarget || tint == 0)
 		return;
 	const CXRect base = wnd->GetClientRect();
-	for (size_t offset = 0x390; offset <= 0x3b0; offset += 8)
+	const CStaticAnimationTemplate* pieces[] = { targetWnd->pTargetBoxAnimTop, targetWnd->pTargetBoxAnimBottom,
+		targetWnd->pTargetBoxAnimLeft, targetWnd->pTargetBoxAnimRight, targetWnd->pTargetBoxAnimFill };
+	for (const auto* piece : pieces)
 	{
-		const auto* piece = Field<const CStaticAnimationTemplate*>(wnd, offset);
 		if (piece && piece->ptaTextureAnimation)
 			DrawTinted(ctx, piece->ptaTextureAnimation, PieceRect(piece, base), tint, a);
 	}
@@ -1070,25 +1075,20 @@ void DrawTargetIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&
 
 void DrawCompassMarkers(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const int count = Field<int>(wnd, 0x348);
-	const auto* markers = Field<const uint8_t* const*>(wnd, 0x350);
-	if (!markers)
-		return;
+	auto* compass = static_cast<CCompassWnd*>(wnd);
 	const CXRect inner = wnd->GetInnerRect();
-	for (int i = 0; i < count; ++i)
+	for (int i = 0; i < compass->lineData.GetLength(); ++i)
 	{
-		const uint8_t* marker = markers[i];
+		CompassLineSource* marker = compass->lineData[i];
 		if (!marker)
 			continue;
-		using Probe = uint8_t (*)(void*);
-		if (const auto probe = Field<Probe>(marker, 0x28))
-			*const_cast<uint8_t*>(marker + 0x18) = probe(Field<void*>(marker, 0x30));
-		if (!Field<uint8_t>(marker, 0x18) || !Field<uint8_t>(marker, 0x20))
+		if (marker->ShowLineCallback)
+			marker->ShowLine = marker->ShowLineCallback(marker->ShowLineContext);
+		if (!marker->ShowLine || !marker->InView)
 			continue;
 
-		const int x = Field<int>(marker, 0x1c) + inner.left;
-		const ImU32 color = WithAlpha(IM_COL32(Field<int>(marker, 0) & 0xff, Field<int>(marker, 4) & 0xff,
-			Field<int>(marker, 8) & 0xff, 255), a);
+		const int x = marker->OffsetX + inner.left;
+		const ImU32 color = WithAlpha(IM_COL32(marker->Red & 0xff, marker->Green & 0xff, marker->Blue & 0xff, 255), a);
 		for (int dx = 0; dx < 2; ++dx)
 			ctx.dl->AddLine(ctx.map.Point(x + dx, inner.top + 4), ctx.map.Point(x + dx, inner.bottom), color);
 	}
@@ -1096,15 +1096,16 @@ void DrawCompassMarkers(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 
 void DrawExtendedTargetHighlight(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const int index = Field<int>(wnd, 0x8f8);
-	if (index < 0)
+	const auto* extended = static_cast<const CExtendedTargetWnd*>(wnd);
+	const int index = extended->SelectedIndex;
+	if (index < 0 || index >= MAX_EXTENDED_TARGET_SIZE)
 		return;
-	CXWnd* upper = Field<CXWnd*>(wnd, 0x2e0 + static_cast<size_t>(index) * 8);
-	CXWnd* lower = Field<CXWnd*>(wnd, 0x790 + static_cast<size_t>(index) * 8);
-	if (!upper || !lower)
+	CXWnd* upper = extended->pHPGauge[index];
+	CXWnd* lower = extended->pAggroPctLbl[index];
+	if (!upper || !upper->IsVisible())
 		return;
-	const CXRect top = upper->GetClientRect();
-	const CXRect bottom = lower->GetClientRect();
+	const CXRect top = upper->GetScreenRect();
+	const CXRect bottom = lower && lower->IsVisible() ? lower->GetScreenRect() : top;
 	const CXRect box(bottom.left - 1, top.top, top.right + 1, bottom.bottom + 1);
 	ctx.dl->AddRect(ctx.map.Min(box), ctx.map.Max(box), WithAlpha(Opaque(upper->CRNormal), a));
 }
@@ -1119,24 +1120,20 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 	if (inner.GetWidth() <= 0 || inner.GetHeight() <= 0)
 		return;
 
-	if (ctx.hosts)
+	if (ctx.hosts && s_mapHooked)
 	{
-		EnsureMapHook();
-		if (s_mapHooked)
-		{
-			s_mapCapture = true;
-			++s_mapPostDraws;
-			wnd->PostDraw();
-			s_mapCapture = false;
-		}
+		s_mapCapture = true;
+		++s_mapPostDraws;
+		wnd->PostDraw();
+		s_mapCapture = false;
 	}
-	reinterpret_cast<void (*)(void*)>(Resolve(0x14047B980))(map);
-	const auto transform = reinterpret_cast<void (*)(const void*, float*)>(Resolve(0x14047CC50));
+	if (s_preCalcRenderValues)
+		s_preCalcRenderValues(map);
+	const CXRect client = wnd->GetClientRect();
 	const auto eq = [&](float x, float y)
 	{
-		float p[3] = { x, y, 0.0f };
-		transform(map, p);
-		return ImVec2(inner.left + p[0], inner.top + p[1]);
+		const ImVec2 p = MapPoint(map, x, y, client);
+		return ImVec2(inner.left + p.x, inner.top + p.y);
 	};
 	const auto project = [&](float x, float y)
 	{
@@ -1144,12 +1141,38 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		return ImVec2(at.x * ctx.map.scale, at.y * ctx.map.scale);
 	};
 
+	if (s_mapDebug && ctx.hosts)
+	{
+		const CXPoint mp = pWndMgr ? pWndMgr->MousePoint : CXPoint();
+		const ImVec2 origin = eq(0.0f, 0.0f);
+		char text[512];
+		std::snprintf(text, sizeof(text),
+			"map %p active %d panning %s\n"
+			"zoom %.3f  pan %d,%d  lineOff %.1f,%.1f\n"
+			"maxXY %.1f,%.1f  scaleDiff %.1f,%.1f  scale %.4f,%.4f\n"
+			"inner %d,%d %dx%d  client %dx%d\n"
+			"mouse %d,%d  world origin -> %.0f,%.0f  precalc %s  hooked %d  captures %d",
+			static_cast<const void*>(map), wnd->IsActive() ? 1 : 0,
+			s_mapPanning ? (*reinterpret_cast<const uint8_t*>(s_mapPanning) ? "YES" : "no") : "?",
+			map->zoom, map->panOffsetX, map->panOffsetY, map->lineOffsetX, map->lineOffsetY,
+			map->mapViewMaxX, map->mapViewMaxY, map->scaleDiffX, map->scaleDiffY, map->mapViewScaleX, map->mapViewScaleY,
+			inner.left, inner.top, inner.GetWidth(), inner.GetHeight(), client.GetWidth(), client.GetHeight(),
+			mp.x, mp.y, origin.x, origin.y, s_preCalcRenderValues ? "ok" : "MISSING", s_mapHooked ? 1 : 0, s_mapCaptures);
+		ImDrawList* fg = ImGui::GetForegroundDrawList();
+		const ImVec2 at = ctx.map.Point(inner.left + 4, inner.top + 4);
+		const ImVec2 size = ImGui::CalcTextSize(text);
+		fg->AddRectFilled(ImVec2(at.x - 2, at.y - 2), ImVec2(at.x + size.x + 2, at.y + size.y + 2), IM_COL32(0, 0, 0, 200));
+		fg->AddText(at, IM_COL32(255, 255, 0, 255), text);
+		const ImVec2 o(origin.x * ctx.map.scale, origin.y * ctx.map.scale);
+		fg->AddCircle(o, 6.0f, IM_COL32(255, 0, 255, 255), 12, 2.0f);
+	}
+
 	const PlayerClient* me = pLocalPlayer.get();
-	const bool zoneMatches = me && Field<int>(me, 0x2ec) == static_cast<int>(map->zoneId);
+	const bool zoneMatches = me && static_cast<int>(me->Zone) == static_cast<int>(map->zoneId);
 	float zLow = 0.0f, zHigh = 0.0f;
 	if (me)
 	{
-		const float feet = Field<float>(me, 0x7c) - Field<float>(me, 0x154) * 0.625f;
+		const float feet = me->Z - me->Height * 0.625f;
 		zLow = feet - static_cast<float>(map->minZ);
 		zHigh = feet + static_cast<float>(map->maxZ);
 	}
@@ -1218,7 +1241,8 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 	{
 		if (__CurrentMapLabel)
 			*reinterpret_cast<const void**>(__CurrentMapLabel) = hoverLabel ? hoverLabel->live : nullptr;
-		*reinterpret_cast<const void**>(Resolve(0x140F5AA38)) = hoverLine ? hoverLine->live : nullptr;
+		if (s_currentMapLine)
+			*reinterpret_cast<const void**>(s_currentMapLine) = hoverLine ? hoverLine->live : nullptr;
 	}
 
 	ctx.dl->PushClipRect(ctx.map.Min(inner), ctx.map.Max(inner), true);
@@ -1229,13 +1253,13 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 			continue;
 		if (zFilter && ((line.z1 < zLow && line.z2 < zLow) || (line.z1 > zHigh && line.z2 > zHigh)))
 			continue;
-		const ImU32 color = (line.marked || &line == hoverLine) ? IM_COL32(255, 255, 0, 255) : WithAlpha(Opaque(line.color), a);
+		const ImU32 color = (line.marked || &line == hoverLine) ? Colors().selected : WithAlpha(Opaque(line.color), a);
 		ctx.dl->AddLine(project(line.x1, line.y1), project(line.x2, line.y2), color);
 	}
 
 	if (map->lineActive && me)
-		ctx.dl->AddLine(project(map->currentPoint.X, map->currentPoint.Y), project(-Field<float>(me, 0x78), -Field<float>(me, 0x74)),
-			WithAlpha(Opaque(Field<uint32_t>(map, 0x324)), a));
+		ctx.dl->AddLine(project(map->currentPoint.X, map->currentPoint.Y), project(-me->X, -me->Y),
+			WithAlpha(Opaque(Field<uint32_t>(&map->currentColor, 0)), a));
 
 	for (const MapSnapshot::Label& label : s_mapSnapshot.labels)
 	{
@@ -1244,7 +1268,7 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		if (zFilter && (label.z < zLow || label.z > zHigh))
 			continue;
 		const bool highlighted = label.selected || &label == hoverLabel;
-		const ImU32 color = highlighted ? IM_COL32(255, 255, 0, 255) : WithAlpha(Opaque(label.color), a);
+		const ImU32 color = highlighted ? Colors().selected : WithAlpha(Opaque(label.color), a);
 		const ImVec2 at = project(label.x, label.y);
 		const float s = ctx.map.scale;
 		ctx.dl->AddLine(ImVec2(at.x - s, at.y), ImVec2(at.x + 2.0f * s, at.y), color);
@@ -1268,22 +1292,21 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		ControlText(ctx, style, label.text.c_str(), CXRect(x, y, x + 300, y + label.height), color, DrawText_NoWrap);
 	}
 
-	if (map->showGroup && zoneMatches)
+	const CGroup* group = pLocalPC ? pLocalPC->Group : nullptr;
+	if (map->showGroup && zoneMatches && group)
 	{
-		const auto* pc = Field<const uint8_t*>(pLocalPC.get(), 0x2eb0);
-		for (int i = 0; pc && i < 6; ++i)
+		for (const CGroupMember* member : *group)
 		{
-			const auto* member = Field<const uint8_t*>(pc, 8 + static_cast<size_t>(i) * 8);
-			const auto* spawn = member ? Field<const uint8_t*>(member, 0x58) : nullptr;
-			if (!spawn || spawn == reinterpret_cast<const uint8_t*>(me))
+			const PlayerClient* spawn = member ? member->pPlayer : nullptr;
+			if (!spawn || spawn == me)
 				continue;
-			const ImVec2 at = project(-Field<float>(spawn, 0x78), -Field<float>(spawn, 0x74));
+			const ImVec2 at = project(-spawn->X, -spawn->Y);
 			const float s = 4.0f * ctx.map.scale;
-			const ImU32 color = WithAlpha(Opaque(Field<uint32_t>(map, 0x32c)), a);
+			const ImU32 color = WithAlpha(Opaque(Field<uint32_t>(&map->groupColor, 0)), a);
 			ctx.dl->AddQuad(ImVec2(at.x, at.y - s), ImVec2(at.x + s, at.y), ImVec2(at.x, at.y + s), ImVec2(at.x - s, at.y), color);
 			if (map->showNames)
 			{
-				const char* name = reinterpret_cast<const char*>(spawn + 0xb4);
+				const char* name = spawn->Name;
 				ControlText(ctx, 1, name, CXRect(static_cast<int>(at.x / ctx.map.scale) - 50, static_cast<int>(at.y / ctx.map.scale) - 16,
 					static_cast<int>(at.x / ctx.map.scale) + 50, static_cast<int>(at.y / ctx.map.scale)), color, DrawText_NoWrap | DrawText_HCenter);
 			}
@@ -1292,15 +1315,15 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 
 	if (map->canAddToMap && me)
 	{
-		const ImVec2 at = project(-Field<float>(me, 0x78), -Field<float>(me, 0x74));
-		const float angle = Field<float>(me, 0x90) * (6.2831853f / 512.0f);
-		const ImVec2 forward(std::sin(angle), -std::cos(angle));
+		const ImVec2 at = project(-me->X, -me->Y);
+		const float angle = me->Heading * (6.2831853f / 512.0f);
+		const ImVec2 forward(-std::sin(angle), -std::cos(angle));
 		const ImVec2 side(-forward.y, forward.x);
 		const float s = ctx.map.scale;
 		const ImVec2 tip(at.x + forward.x * 7.0f * s, at.y + forward.y * 7.0f * s);
 		const ImVec2 left(at.x - forward.x * 4.0f * s + side.x * 4.0f * s, at.y - forward.y * 4.0f * s + side.y * 4.0f * s);
 		const ImVec2 right(at.x - forward.x * 4.0f * s - side.x * 4.0f * s, at.y - forward.y * 4.0f * s - side.y * 4.0f * s);
-		ctx.dl->AddTriangleFilled(tip, left, right, WithAlpha(Opaque(Field<uint32_t>(map, 0x328)), a));
+		ctx.dl->AddTriangleFilled(tip, left, right, WithAlpha(Opaque(Field<uint32_t>(&map->myColor, 0)), a));
 	}
 
 	ctx.dl->PopClipRect();
@@ -1314,7 +1337,7 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 	else
 		text = range;
 	ControlText(ctx, 1, text.c_str(), CXRect(inner.left, inner.bottom - 14, inner.right - 2, inner.bottom),
-		WithAlpha(IM_COL32(255, 255, 255, 255), a), DrawText_NoWrap | DrawText_RightJustify);
+		WithAlpha(TextColor(wnd->CRNormal, Colors().text), a), DrawText_NoWrap | DrawText_RightJustify);
 }
 
 void DrawTabs(DrawContext& ctx, CTabWnd* tabs, uint8_t a)
@@ -1335,9 +1358,22 @@ void DrawTabs(DrawContext& ctx, CTabWnd* tabs, uint8_t a)
 		ctx.dl->AddRectFilled(ctx.map.Min(tab), ctx.map.Max(tab), WithAlpha(current ? p.buttonOn : p.button, a), p.rounding,
 			ImDrawFlags_RoundCornersTop);
 		ctx.dl->AddRect(ctx.map.Min(tab), ctx.map.Max(tab), WithAlpha(p.buttonEdge, a), p.rounding, ImDrawFlags_RoundCornersTop);
+		CXRect textRect = tab;
+		const CTextureAnimation* icon = current && tabPage->pTATabIconActive ? tabPage->pTATabIconActive : tabPage->pTATabIcon;
 		const CXStr label = tabPage->GetTabText();
-		ControlText(ctx, FontOf(tabs), label.c_str(), tab, WithAlpha(p.text, a),
-			DrawText_NoWrap | DrawText_VCenter | DrawText_HCenter | DrawText_Elide);
+		if (icon)
+		{
+			CTextureAnimation* ta = const_cast<CTextureAnimation*>(icon);
+			const int w = std::min(ta->GetWidth(), tab.GetWidth());
+			const int h = std::min(ta->GetHeight(), tab.GetHeight());
+			const int left = label.empty() ? tab.left + (tab.GetWidth() - w) / 2 : tab.left + 2;
+			const int top = tab.top + (tab.GetHeight() - h) / 2;
+			DrawAnimation(ctx, ta, CXRect(left, top, left + w, top + h), a);
+			textRect.left = left + w + 2;
+		}
+		if (!label.empty())
+			ControlText(ctx, FontOf(tabs), label.c_str(), textRect, WithAlpha(p.text, a),
+				static_cast<uint16_t>(DrawText_NoWrap | DrawText_VCenter | (icon ? 0 : DrawText_HCenter) | DrawText_Elide));
 	}
 }
 
@@ -1357,6 +1393,9 @@ void ForgetControlCache()
 	s_types.clear();
 }
 
+bool MapDebug()          { return s_mapDebug; }
+void SetMapDebug(bool on) { s_mapDebug = on; }
+
 std::string MapStatus()
 {
 	char buffer[200];
@@ -1366,12 +1405,32 @@ std::string MapStatus()
 	return buffer;
 }
 
+void InitControls()
+{
+	const scan::Module game = scan::Game();
+	s_preCalcRenderValues = reinterpret_cast<PreCalcRenderValuesFn>(MapViewMap__PreCalcRenderValues
+		? MapViewMap__PreCalcRenderValues : scan::Find(game, sig::MapViewMap__PreCalcRenderValues));
+	if (const uintptr_t hit = scan::Find(game, sig::pinstCurrentMapLine))
+	{
+		const sig::RipRef& ref = sig::pinstCurrentMapLineRef;
+		s_currentMapLine = scan::Rip(game, hit + ref.insn, ref.disp, ref.len);
+	}
+	if (const uintptr_t hit = scan::Find(game, sig::pinstMapPanning))
+	{
+		const sig::RipRef& ref = sig::pinstMapPanningRef;
+		s_mapPanning = scan::Rip(game, hit + ref.insn, ref.disp, ref.len);
+	}
+
+	void* const* vtable = reinterpret_cast<void* const*>(MapViewMap__vftable);
+	s_mapDrawAddress = reinterpret_cast<uintptr_t>(vtable[kPostDrawSlot]);
+	s_mapHooked = EzDetour(s_mapDrawAddress, &MapDrawHook::PostDraw_Detour, &MapDrawHook::PostDraw_Trampoline);
+}
+
 void ShutdownControls()
 {
 	if (s_mapHooked)
 		RemoveDetour(s_mapDrawAddress);
 	s_mapHooked = false;
-	s_mapHookTried = false;
 }
 
 void PulseSideEffectGauges()
@@ -1391,21 +1450,31 @@ void PulseSideEffectGauges()
 
 using CustomDrawFn = void (*)(DrawContext&, CXWnd*, uint8_t, const CXRect&);
 
+using VTableFn = void* const* (*)();
+
 struct CustomDraw
 {
 	const char*  name;
-	uintptr_t    address;
+	VTableFn     vtable;
+	size_t       slot;
 	CustomDrawFn draw;
 };
 
-constexpr CustomDraw kCustomDraws[] = {
-	{ "CBuffWindow::PostDraw",     0x1403aa120, nullptr },
-	{ "CCastSpellWnd::PostDraw",   0x1403b1180, nullptr },
-	{ "CContainerWnd::PostDraw",   0x1403d7ae0, nullptr },
-	{ "CPlayerWnd::Draw",          0x1404d7180, DrawPlayerIndicators },
-	{ "CTargetWnd::Draw",          0x14053c6d0, DrawTargetIndicators },
-	{ "CCompassWnd::PostDraw",     0x1403d4660, DrawCompassMarkers },
-	{ "CExtendedTargetWnd::Draw",  0x1402bcc00, DrawExtendedTargetHighlight },
+template <typename T>
+void* const* VTableOf(const T& pointer)
+{
+	const auto* wnd = pointer.get();
+	return wnd ? *reinterpret_cast<void* const* const*>(wnd) : nullptr;
+}
+
+const CustomDraw kCustomDraws[] = {
+	{ "CBuffWindow::PostDraw",     [] { return VTableOf(pBuffWnd); },                                          0x28, nullptr },
+	{ "CCastSpellWnd::PostDraw",   [] { return VTableOf(pCastSpellWnd); },                                     0x28, nullptr },
+	{ "CContainerWnd::PostDraw",   [] { return reinterpret_cast<void* const*>(CContainerWnd__vftable); },      0x28, nullptr },
+	{ "CPlayerWnd::Draw",          [] { return VTableOf(pPlayerWnd); },                                        0x20, DrawPlayerIndicators },
+	{ "CTargetWnd::Draw",          [] { return VTableOf(pTargetWnd); },                                        0x20, DrawTargetIndicators },
+	{ "CCompassWnd::PostDraw",     [] { return VTableOf(pCompassWnd); },                                       0x28, DrawCompassMarkers },
+	{ "CExtendedTargetWnd::Draw",  [] { return VTableOf(pExtendedTargetWnd); },                                0x20, DrawExtendedTargetHighlight },
 };
 
 constexpr size_t kDrawSlots[] = { 0x18, 0x20, 0x28, 0x48 };
@@ -1421,9 +1490,8 @@ void* const* BaseVTable(Widget widget)
 
 const CustomDraw* FindCustomDraw(const void* function)
 {
-	const uintptr_t preferred = reinterpret_cast<uintptr_t>(function) - EQGameBaseAddress + EQGamePreferredAddress;
 	for (const CustomDraw& custom : kCustomDraws)
-		if (custom.address == preferred)
+		if (void* const* vtable = custom.vtable(); vtable && vtable[custom.slot / 8] == function)
 			return &custom;
 	return nullptr;
 }

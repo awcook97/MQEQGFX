@@ -2,6 +2,7 @@
 
 #include "../MQEQGFX.h"
 
+#include <algorithm>
 #include <imgui.h>
 
 #include <cstdio>
@@ -24,6 +25,8 @@ constexpr RoleEntry kRoles[] = {
 	{ GroupRoleMarkNPC,      "Mark NPC",      'M' },
 	{ GroupRoleMasterLooter, "Master Looter", 'L' },
 };
+
+const char* const kAssistSideLabels[] = { "right of the main assist", "left of the main assist", "under the main assist" };
 
 class GroupWindow : public UnitWindow
 {
@@ -55,6 +58,29 @@ protected:
 			return;
 		}
 
+		PlayerClient* assist = nullptr;
+		if (m_assistTarget)
+		{
+			assist = GetSpawnByID(GetGroupMainAssistTargetID());
+			if (assist && m_assistOnlyDifferent && pTarget && assist == pTarget.get())
+				assist = nullptr;
+		}
+		const int side = std::clamp(m_assistSide, 0, 2);
+		bool assistDrawn = false;
+		auto drawAssist = [&]() {
+			assistDrawn = true;
+			RowOptions sub = DefaultRowOptions();
+			sub.buffs = false;
+			sub.castBar = m_assistCastBar;
+			sub.nameOnly = !m_assistCastBar;
+			sub.height = m_assistHeight;
+			sub.role = "group assist's target";
+			ImGui::PushID("assisttarget");
+			ImGui::BeginGroup();
+			Row(assist, sub, width * m_assistWidth);
+			ImGui::EndGroup();
+			ImGui::PopID();
+		};
 		auto* group = pLocalPC->Group;
 		const uint32_t maxSize = group->GetMaxGroupSize();
 
@@ -84,10 +110,32 @@ protected:
 			RowOptions opts = RowOptionsFor(static_cast<int>(i), role[0] ? role : nullptr);
 			opts.tag = letters[0] ? letters : nullptr;
 
+			const bool ma = assist && member->GetRole(GroupRoleAssist);
+			if (ma && side == 1)
+			{
+				drawAssist();
+				ImGui::SameLine();
+			}
 			m_menuMember = member;
+			ImGui::BeginGroup();
 			Row(sp, opts, width);
+			ImGui::EndGroup();
 			m_menuMember = nullptr;
+			if (ma && side == 0)
+			{
+				ImGui::SameLine();
+				drawAssist();
+			}
+			else if (ma && side == 2)
+			{
+				ImGui::Indent(width * 0.08f);
+				drawAssist();
+				ImGui::Unindent(width * 0.08f);
+			}
 		}
+
+		if (assist && !assistDrawn)
+			drawAssist();
 	}
 
 	void OnBuildPanel(SettingsPanel& p) override
@@ -99,6 +147,13 @@ protected:
 		p.Bool("Aggro", "aggro percent", &m_aggro, nullptr, true);
 		p.Bool("ShowSelf", "include me", &m_showSelf);
 		p.Bool("Offline", "members out of zone", &m_showOffline, nullptr, true);
+		p.Header("group assist's target");
+		p.Bool("AssistTarget", "main assist's target, as a bar", &m_assistTarget);
+		p.Bool("AssistOnlyDifferent", "only when it isn't my target", &m_assistOnlyDifferent, nullptr, true);
+		p.Enum("AssistSide", "its bar goes", &m_assistSide, kAssistSideLabels, 3);
+		p.Float("AssistHeight", "its bar height", &m_assistHeight, 8.0f, 32.0f, nullptr, "%.0f px");
+		p.Float("AssistWidth", "its bar width", &m_assistWidth, 0.2f, 1.0f, "as a fraction of the window", "%.2f");
+		p.Bool("AssistCastBar", "cast bar on it", &m_assistCastBar, nullptr, true);
 	}
 
 	void OnRowMenu(PlayerClient* sp) override
@@ -115,6 +170,12 @@ protected:
 		m_mana = m_endurance = m_pet = m_aggro = true;
 		m_showSelf = true;
 		m_showOffline = true;
+		m_assistTarget = true;
+		m_assistOnlyDifferent = false;
+		m_assistSide = 0;
+		m_assistHeight = 14.0f;
+		m_assistWidth = 0.6f;
+		m_assistCastBar = true;
 	}
 
 private:
@@ -169,6 +230,12 @@ private:
 	bool m_aggro = true;
 	bool m_showSelf = true;
 	bool m_showOffline = true;
+	bool  m_assistTarget = true;
+	bool  m_assistOnlyDifferent = false;
+	int   m_assistSide = 0;
+	float m_assistHeight = 14.0f;
+	float m_assistWidth = 0.6f;
+	bool  m_assistCastBar = true;
 };
 
 } // namespace

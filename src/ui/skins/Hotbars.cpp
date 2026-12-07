@@ -67,12 +67,15 @@ void OpenEditor(const Slot& at)
 		});
 }
 
-void DrawIcon(ImDrawList* dl, const HotButton& b, ImVec2 mn, ImVec2 mx)
+ButtonIcon DrawIcon(ImDrawList* dl, const HotButton& b, ImVec2 mn, ImVec2 mx)
 {
-	if (b.iconType == ButtonIcon::Spell)
-		Icon(dl, SpellIconSheet(), b.icon, mn, mx);
-	else if (b.iconType == ButtonIcon::Item)
-		Icon(dl, ItemIconSheet(), b.icon, mn, mx);
+	int icon = 0;
+	const ButtonIcon type = ResolvedIcon(b, icon);
+	if (type == ButtonIcon::Spell)
+		Icon(dl, SpellIconSheet(), icon, mn, mx);
+	else if (type == ButtonIcon::Item)
+		Icon(dl, ItemIconSheet(), icon, mn, mx);
+	return type;
 }
 
 void Take(const Slot& at)
@@ -162,20 +165,14 @@ void DrawHotbar(SkinnedWindow& w)
 		{
 			const ImVec2 imn(mn.x + 2.0f, mn.y + 2.0f);
 			const ImVec2 imx(mx.x - 2.0f, mx.y - 2.0f);
-			DrawIcon(dl, button, imn, imx);
+			const ButtonIcon shown = DrawIcon(dl, button, imn, imx);
 
 			uint32_t total = 0;
 			const uint32_t left = ButtonCooldown(button, total);
 			DrawCooldownOverlay(dl, imn, imx, left, total);
 
-			if (layout.labels && !button.label.empty())
-			{
-				dl->PushClipRect(mn, mx, true);
-				const ImVec2 size = ImGui::CalcTextSize(button.label.c_str());
-				const float y = button.iconType == ButtonIcon::None ? (mn.y + mx.y) * 0.5f : mx.y - size.y * 0.5f - 1.0f;
-				IconText(dl, ImVec2((mn.x + mx.x) * 0.5f, y), button.label.c_str(), p.text);
-				dl->PopClipRect();
-			}
+			if ((layout.labels || shown == ButtonIcon::None) && !button.label.empty())
+				ButtonLabel(dl, mn, mx, button.label.c_str(), shown != ButtonIcon::None, p.text);
 
 			if (hovered && !carrying && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 			{

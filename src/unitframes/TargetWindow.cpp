@@ -4,9 +4,23 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+
 namespace eqgfx::unitframes {
 
 namespace {
+
+enum SubSide : int { Side_Below = 0, Side_Above, Side_Left, Side_Right, Side_Count };
+const char* const kSubSideLabels[] = { "below", "above", "left", "right" };
+
+struct SubBar
+{
+	PlayerClient* who = nullptr;
+	int           side = Side_Below;
+	float         width = 0.7f;
+	float         height = 12.0f;
+	bool          cast = false;
+};
 
 class TargetWindow : public UnitWindow
 {
@@ -32,21 +46,49 @@ protected:
 		opts.aggro = m_aggro;
 		opts.aggroPct = MyAggroOn(sp);
 
-		Row(sp, opts, width);
-
+		SubBar bars[1];
+		int count = 0;
 		if (m_targetOfTarget && pLocalPlayer)
 		{
 			PlayerClient* tot = GetSpawnByID(pLocalPlayer->TargetOfTarget);
 			if (tot && tot != sp)
-			{
-				RowOptions sub = DefaultRowOptions();
-				sub.buffs = false;
-				sub.castBar = m_totCastBar;
-				sub.nameOnly = !m_totCastBar;
-				sub.height = m_totHeight;
-				Row(tot, sub, width * m_totWidth);
-			}
+				bars[count++] = { tot, std::clamp(m_totSide, 0, Side_Count - 1), m_totWidth, m_totHeight, m_totCastBar };
 		}
+
+		auto drawSub = [&](const SubBar& b) {
+			RowOptions sub = DefaultRowOptions();
+			sub.buffs = false;
+			sub.castBar = b.cast;
+			sub.nameOnly = !b.cast;
+			sub.height = b.height;
+			ImGui::PushID(static_cast<int>(b.who->SpawnID));
+			ImGui::BeginGroup();
+			Row(b.who, sub, width * b.width);
+			ImGui::EndGroup();
+			ImGui::PopID();
+		};
+
+		for (int i = 0; i < count; ++i)
+			if (bars[i].side == Side_Above)
+				drawSub(bars[i]);
+		for (int i = 0; i < count; ++i)
+			if (bars[i].side == Side_Left)
+			{
+				drawSub(bars[i]);
+				ImGui::SameLine();
+			}
+		ImGui::BeginGroup();
+		Row(sp, opts, width);
+		ImGui::EndGroup();
+		for (int i = 0; i < count; ++i)
+			if (bars[i].side == Side_Right)
+			{
+				ImGui::SameLine();
+				drawSub(bars[i]);
+			}
+		for (int i = 0; i < count; ++i)
+			if (bars[i].side == Side_Below)
+				drawSub(bars[i]);
 
 		if (m_focusButton)
 		{
@@ -69,6 +111,7 @@ protected:
 		p.Float("TotWidth", "its target's bar width", &m_totWidth, 0.2f, 1.0f,
 			"as a fraction of the window", "%.2f");
 		p.Bool("TotCastBar", "cast bar on its target", &m_totCastBar);
+		p.Enum("TotSide", "its target's bar goes", &m_totSide, kSubSideLabels, Side_Count);
 	}
 
 	void OnReset() override
@@ -80,6 +123,7 @@ protected:
 		m_totCastBar = false;
 		m_totHeight = 12.0f;
 		m_totWidth = 0.7f;
+		m_totSide = Side_Below;
 	}
 
 private:
@@ -97,6 +141,7 @@ private:
 	bool  m_totCastBar = false;
 	float m_totHeight = 12.0f;
 	float m_totWidth = 0.7f;
+	int   m_totSide = Side_Below;
 };
 
 } // namespace

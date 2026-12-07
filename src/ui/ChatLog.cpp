@@ -1,4 +1,5 @@
 #include "ChatLog.h"
+#include "Widgets.h"
 
 #include <mq/Plugin.h>
 
@@ -196,7 +197,7 @@ uint32_t RgbaOf(int color)
 		const uint32_t argb = pChatManager->GetRGBAFromIndex(color);
 		return IM_COL32((argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff, 255);
 	}
-	return IM_COL32(230, 230, 230, 255);
+	return Colors().text;
 }
 
 void Push(ChatLine&& line)

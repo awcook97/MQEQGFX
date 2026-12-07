@@ -55,6 +55,19 @@ inline uintptr_t Find(const Module& m, const char* sig)
 	return hit;
 }
 
+struct SigList
+{
+	const char* first;
+	const char* second = nullptr;
+};
+
+inline uintptr_t Find(const Module& m, const SigList& sigs)
+{
+	if (const uintptr_t hit = Find(m, sigs.first))
+		return hit;
+	return sigs.second ? Find(m, sigs.second) : 0;
+}
+
 inline uintptr_t Rip(uintptr_t insn, uint32_t dispOff, uint32_t len)
 {
 	return insn + len + *reinterpret_cast<const int32_t*>(insn + dispOff);

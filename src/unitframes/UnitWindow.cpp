@@ -1,5 +1,6 @@
 #include "UnitWindow.h"
 #include "../ui/ClassProfile.h"
+#include "../ui/Widgets.h"
 
 #include <imgui.h>
 
@@ -145,6 +146,13 @@ void UnitWindow::Draw()
 	}
 
 	m_frameOpen = true;
+
+	const FrameColors& chromeCol = m_config.colors;
+	const ImVec4 dimText(chromeCol.name.x * 0.65f, chromeCol.name.y * 0.65f, chromeCol.name.z * 0.65f,
+		chromeCol.name.w);
+	const ui::ChromeScope chrome(ImGui::GetColorU32(chromeCol.windowBg), ImGui::GetColorU32(chromeCol.windowBorder),
+		ImGui::GetColorU32(chromeCol.titleBg), ImGui::GetColorU32(chromeCol.name), ImGui::GetColorU32(dimText),
+		m_config.bar.rounding, m_config.text.scale);
 
 	ImGuiWindowFlags flags = m_flags;
 	if (!m_config.scrollbar)

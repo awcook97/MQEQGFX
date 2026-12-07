@@ -1,3 +1,4 @@
+#include "BuffTypes.h"
 #include "UnitWindow.h"
 
 #include "../MQEQGFX.h"
@@ -476,6 +477,40 @@ const std::vector<RowBuff>& BuffsFor(PlayerClient* sp, const BuffStyle& bs)
 	return c.list;
 }
 
+struct MissingCache
+{
+	std::vector<MissingLine> lines;
+	uint32_t                 built = 0;
+	uint32_t                 seen = 0;
+};
+
+std::unordered_map<int, MissingCache> s_missingCache;
+
+const std::vector<MissingLine>& MissingLinesFor(PlayerClient* sp, const BuffStyle& bs)
+{
+	const uint32_t now = static_cast<uint32_t>(EQGetTime());
+	for (auto it = s_missingCache.begin(); it != s_missingCache.end(); )
+		it = (now - it->second.seen > 30000) ? s_missingCache.erase(it) : std::next(it);
+	MissingCache& c = s_missingCache[sp->SpawnID];
+	c.seen = now;
+	if (c.built == 0 || now - c.built >= static_cast<uint32_t>(std::max(bs.refreshMs, 250)))
+	{
+		BuffStyle all = bs;
+		all.mineOnly = false;
+		all.filter = BuffFilter::All;
+		all.maxIcons = 200;
+		std::vector<RowBuff> list;
+		BuildBuffs(sp, all, list);
+		std::vector<int> ids;
+		ids.reserve(list.size());
+		for (const RowBuff& b : list)
+			ids.push_back(b.spellId);
+		MissingFor(sp, ids, c.lines);
+		c.built = now;
+	}
+	return c.lines;
+}
+
 std::string Scramble(const char* name)
 {
 	std::string s(name ? name : "");
@@ -506,6 +541,14 @@ float PctMana(const PlayerClient* sp)
 float PctEndurance(const PlayerClient* sp)
 {
 	return sp ? Ratio(sp->EnduranceCurrent, sp->EnduranceMax) : 0.0f;
+}
+
+float DistanceTo(const PlayerClient* sp)
+{
+	const PlayerClient* me = pLocalPlayer.get();
+	if (!me || !sp)
+		return 0.0f;
+	return Distance3DToSpawn(me, sp);
 }
 
 ImU32 ClassColor(const PlayerClient* sp, float alpha)
@@ -779,12 +822,43 @@ bool FireRotation(const Rotation& r, int spawnId)
 	return CastAtSpawn(spawnId, gem);
 }
 
-void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg)
+void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg, Window src)
 {
 	if (!sp || !cfg.buffs.show)
 		return;
 
 	const BuffStyle& bs = cfg.buffs;
+
+	if (bs.mode == BuffMode::Missing)
+	{
+		const std::vector<MissingLine>& lines = MissingLinesFor(sp, bs);
+		CTextureAnimation* sheet = ui::SpellIconSheet();
+		const float sz = bs.iconSize;
+		const float textSize = SnapSize(std::max(9.0f, sz * 0.62f), cfg.text);
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		int shown = 0;
+		for (const MissingLine& m : lines)
+		{
+			if (shown >= bs.maxIcons)
+				break;
+			const ImVec2 lo = ImGui::GetCursorScreenPos();
+			ImGui::Dummy(ImVec2(sz, sz));
+			NoteHotItem(src);
+			if (m.icon >= 0)
+				ui::Icon(dl, sheet, m.icon, lo, ImVec2(lo.x + sz, lo.y + sz));
+			else
+				dl->AddRectFilled(lo, ImVec2(lo.x + sz, lo.y + sz), ImGui::GetColorU32(
+					m.debuff ? cfg.colors.buffBorderDet : cfg.colors.buffBorderBen), 2.0f);
+			char text[96];
+			std::snprintf(text, sizeof(text), "%s %s", m.debuff ? "Needs" : "Missing", m.label.c_str());
+			const ImVec4 col = m.debuff ? cfg.colors.needsText : cfg.colors.missingText;
+			DrawLabel(dl, ImVec2(lo.x + sz + 4.0f, lo.y + (sz - textSize) * 0.5f), ImGui::GetColorU32(col), text, textSize,
+				cfg.text, ImGui::GetColorU32(cfg.colors.nameShadow));
+			++shown;
+		}
+		return;
+	}
+
 	const std::vector<RowBuff>& buffs = BuffsFor(sp, bs);
 	if (buffs.empty())
 		return;
@@ -829,10 +903,11 @@ void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg)
 				ImVec2(bs.iconSize, bs.iconSize));
 		}
 
+		NoteHotItem(src);
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 
 		if (bs.dimOthers && !b.mine)
-			dl->AddRectFilled(lo, hi, ImGui::GetColorU32(ImVec4(0, 0, 0, 0.45f)));
+			dl->AddRectFilled(lo, hi, ImGui::GetColorU32(cfg.colors.buffDim));
 
 		if (bs.borders)
 		{
@@ -1019,7 +1094,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 		const float t = 1.0f - static_cast<float>((now - anim.flashAt) / cfg.anim.flashDur);
 		ImVec4 flash = col.flash;
 		if (anim.flashHeal)
-			flash = ImVec4(0.4f, 1.0f, 0.5f, flash.w);
+			flash = ImVec4(col.healFlash.x, col.healFlash.y, col.healFlash.z, flash.w);
 		flash.w *= t;
 		dl->AddRectFilled(start, bandEnd, ImGui::GetColorU32(flash), bar.rounding);
 	}
@@ -1109,7 +1184,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 		if (cfg.text.showClass && !opts.nameOnly)
 			n += std::snprintf(nameLine + n, sizeof(nameLine) - n, " %s", ClassShort(sp));
 		if (cfg.text.showDistance && !opts.nameOnly)
-			n += std::snprintf(nameLine + n, sizeof(nameLine) - n, " %.0fm", GetDistance3D(pLocalPlayer.get(), sp));
+			n += std::snprintf(nameLine + n, sizeof(nameLine) - n, " %.0fm", DistanceTo(sp));
 		if (cfg.text.showGuild && !opts.nameOnly
 			&& sp->GuildID != 0 && sp->GuildID != static_cast<uint64_t>(-1))
 		{
@@ -1302,7 +1377,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 			}
 			if (t.distance)
 			{
-				std::snprintf(buf, sizeof(buf), "%.0f away", GetDistance3D(pLocalPlayer.get(), sp));
+				std::snprintf(buf, sizeof(buf), "%.0f away", DistanceTo(sp));
 				line(buf);
 			}
 			if (t.guild && sp->GuildID != 0 && sp->GuildID != static_cast<uint64_t>(-1))
@@ -1414,11 +1489,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 
 	if (opts.buffs)
 	{
-		const ImVec2 top = ImGui::GetCursorScreenPos();
-		DrawBuffIcons(sp, cfg);
-		const float bottom = ImGui::GetCursorScreenPos().y;
-		if (bottom > top.y)
-			NoteHotRect(src, top, ImVec2(top.x + width, bottom));
+		DrawBuffIcons(sp, cfg, src);
 	}
 
 	if (bar.rowSpacing > 0.0f)

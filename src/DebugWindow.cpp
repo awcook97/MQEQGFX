@@ -16,13 +16,6 @@ int  s_spellInput = 0;
 char s_spellName[64] = {};
 bool s_onTarget = true;
 
-constexpr const char* kFormNames[] = {
-	"ring", "helix", "orbit", "polygon", "bloom", "spire", "lattice", "segment", "rect",
-	"flame", "vines", "thorns", "glyph", "wings", "lightning", "bolt", "rain", "sparkle",
-	"rune", "vortex", "dome", "crystal", "drain", "bubbles", "wind", "burst", "cracks",
-};
-static_assert(sizeof(kFormNames) / sizeof(kFormNames[0]) == eqgfx::gpu::FxForm_Count);
-
 int Me()     { return pLocalPlayer ? pLocalPlayer->SpawnID : 0; }
 int Target() { return s_onTarget && pTarget ? pTarget->SpawnID : Me(); }
 
@@ -44,6 +37,9 @@ void DrawPerformance()
 	const TextBatchStats t = GetTextBatchStats();
 	ImGui::Text("client draws last pulse: %u", EqDrawsLastPulse());
 	ImGui::Text("gpu effects: %u instances, %u segments", fx.instances, fx.segments);
+	if (fx.rejectedTotal)
+		ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "bad effect geometry dropped: %u now, %llu total (%s)",
+			fx.rejected, static_cast<unsigned long long>(fx.rejectedTotal), fx.rejectDetail);
 	ImGui::Text("nametags: %u tags in %u draws, %u rebuilds", t.tags, t.tagDraws, t.tagRebuilds);
 	ImGui::Text("ui text: %u merges planned, %u strings merged, %u draws saved, %u cached",
 		t.uiMergesPlanned, t.uiMerged, t.uiDrawsSaved, t.uiCached);
@@ -53,6 +49,9 @@ void DrawPerformance()
 	const ParticleGpuStats pg = GetParticleGpuStats();
 	ImGui::Text("gpu particles: %u in %u emitters, %u draws, %u frames%s%s", pg.particles, pg.emitters, pg.draws,
 		pg.gatedFrames, *pg.ungatedReason ? "; drawn by EQ: " : "", pg.ungatedReason);
+	if (pg.rejectedTotal)
+		ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "bad particles dropped: %u now, %llu total",
+			pg.rejected, static_cast<unsigned long long>(pg.rejectedTotal));
 }
 
 void DrawTextBatching()
@@ -82,8 +81,13 @@ void DrawWorldEffects()
 	changed |= ImGui::Checkbox("class animations", &o.classFx);
 	ImGui::SameLine();
 	changed |= ImGui::Checkbox("test ring", &o.testRing);
+	ImGui::SameLine();
+	changed |= ImGui::Checkbox("damage debug", &o.damageDebug);
 	if (changed)
 		SetGfxOptions(o);
+	ImGui::Checkbox("appearance capture logging", &s_captureVerbose);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("chat-log every material swap the appearance capture records");
 }
 
 void DrawSpellLooks()
@@ -179,7 +183,7 @@ void DrawForms()
 		{
 			ImGui::TableNextColumn();
 			ImGui::PushID(static_cast<int>(f));
-			if (ImGui::SmallButton(kFormNames[f]))
+			if (ImGui::SmallButton(eqgfx::gpu::FxFormName(f)))
 				SpellFxDemoForm(f, Me(), Target());
 			ImGui::PopID();
 		}
@@ -190,12 +194,10 @@ void DrawForms()
 void DrawHooks()
 {
 	const TextBatchStats t = GetTextBatchStats();
-	Status("nametag batching", t.nametagsInstalled, t.nametagsInstalled ? "" : t.failReason);
-	Status("ui text batching", t.uiInstalled);
+	Status("nametag vtable", t.nametagsInstalled, t.nametagsInstalled ? "" : t.failReason);
+	Status("ui text vtable", t.uiInstalled);
 	Status("nametag sort", t.sortInstalled);
-#ifdef CEverQuest__StartCasting_x
 	Status("cast-start tap", s_castTapInstalled);
-#endif
 	Status("hit/heal tap", s_dmgTapInstalled);
 	Status("own cast hook", SelfCastHookInstalled());
 	Status("actor update hook", AnimationLodInstalled());

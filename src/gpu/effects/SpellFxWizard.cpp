@@ -309,20 +309,24 @@ LOOK(kWizSpiral, "spiral",
 	F(IM, FxForm_Helix, 1.2f, 7.0f, 96, 2, 2.5f, 0, 0.6f, PRI, kWhite, 1.4f, 0.07f, COMET),
 	F(IM, FxForm_Burst, 1.0f, 0.4f, 96, 2, 0.8f, 16, 0, PRI, kWhite, 1.0f, 0.09f, ADD, 1, 0.2f, AE));
 
-LOOK(kWizCrystalShield, "crystalwing shield",
-	F(IM, FxForm_Dome, 1.7f, 6.6f, 96, 8, 3, 0, 0, FIX, kCrystal, 2.4f, 0.04f),
-	G(IM, Glyph_Snowflake, 0.35f, 4.0f, 0, 4, GA_Orbit, 1.5f, FIX, kCrystal, 2.4f),
-	F(IM, FxForm_Crystal, 1.3f, 2.5f, 40, 8, 1, 0.6f, 0, FIX, kRime, 2.2f, 0.05f));
+LOOK(kWizCrystalShield, "rune ward",
+	F(IM, FxForm_Rune, 1.9f, 0, 80, 7, 3, 21, 0, FIX, kArcane, 2.8f, 0.05f),
+	F(IM, FxForm_Rune, 1.5f, 3.4f, 60, 6, 1, 12, 1, FIX, kEther, 2.8f, 0.05f),
+	F(IM, FxForm_Rune, 1.3f, 5.2f, 60, 5, 2, 10, 1, FIX, kArcane, 2.8f, 0.05f, ADD, -1.0f),
+	F(IM, FxForm_Dome, 1.8f, 7.0f, 112, 8, 3, 0, 0, FIX, kArcane, 2.8f, 0.04f),
+	G(IM, Glyph_Gem, 0.35f, 4.2f, 0, 4, GA_Orbit, 1.6f, FIX, kEther, 2.8f));
 
-LOOK(kWizArmor, "crystalwing armor",
-	G(IM, Glyph_Helm, 0.8f, 7.6f, 4, 1, GA_PopAscend, 0, FIX, kCrystal, 2.4f),
-	F(IM, FxForm_Crystal, 1.1f, 5.5f, 60, 12, 0, 0.6f, 0, FIX, kCrystal, 2.4f, 0.05f),
-	F(IM, FxForm_Ring, 1.3f, 3.0f, 48, 0, 1.4f, 1.0f, 0.5f, FIX, kRime, 2.4f, 0.05f, COMET));
+LOOK(kWizArmor, "rune armor",
+	G(IM, Glyph_Helm, 0.8f, 7.6f, 4, 1, GA_PopAscend, 0, FIX, kEther, 2.4f),
+	F(IM, FxForm_Rune, 1.6f, 0, 70, 6, 1, 12, 0, FIX, kArcane, 2.4f, 0.05f),
+	F(IM, FxForm_Rune, 1.4f, 3.6f, 60, 6, 1, 12, 1, FIX, kEther, 2.4f, 0.05f, ADD, -1.0f),
+	F(IM, FxForm_Ring, 1.3f, 3.0f, 48, 0, 1.4f, 1.0f, 0.5f, FIX, kArcane, 2.4f, 0.05f, COMET));
 
-LOOK(kWizHusk, "husk",
-	Persist(F(AU, FxForm_Ring, 1.2f, 3.0f, 48, 0, 1.2f, 1.0f, 0.4f, FIX, kCrystal, 0, 0.04f, COMET)),
-	F(IM, FxForm_Dome, 1.6f, 6.4f, 88, 6, 2, 0, 0, FIX, kCrystal, 2.4f, 0.04f),
-	G(IM, Glyph_Gem, 0.35f, 5.0f, 0, 3, GA_Orbit, 1.3f, FIX, kCrystal, 2.4f));
+LOOK(kWizHusk, "rune husk",
+	Persist(F(AU, FxForm_Ring, 1.2f, 3.0f, 48, 0, 1.2f, 1.0f, 0.4f, FIX, kEther, 0, 0.04f, COMET)),
+	F(IM, FxForm_Rune, 1.6f, 3.4f, 60, 6, 1, 12, 1, FIX, kArcane, 2.4f, 0.05f),
+	F(IM, FxForm_Dome, 1.6f, 6.4f, 88, 6, 2, 0, 0, FIX, kEther, 2.4f, 0.04f),
+	G(IM, Glyph_Gem, 0.35f, 5.0f, 0, 3, GA_Orbit, 1.3f, FIX, kArcane, 2.4f));
 
 LOOK(kWizAegis, "calrena's aegis",
 	F(IM, FxForm_Dome, 1.8f, 7.0f, 112, 8, 3, 0, 0, FIX, kSilver, 2.6f, 0.04f),

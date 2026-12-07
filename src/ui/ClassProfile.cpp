@@ -245,7 +245,7 @@ void PlaceWindow(const char* id, bool withSize)
 	if (it != s_windows.end() && it->second.pending)
 	{
 		const ImVec2 size = it->second.size;
-		ImGui::SetNextWindowPos(OnScreen(it->second.pos, withSize ? size : ImVec2(0.0f, 0.0f)), ImGuiCond_Always);
+		ImGui::SetNextWindowPos(OnScreen(it->second.pos, size), ImGuiCond_Always);
 		if (withSize && size.x > 0.0f && size.y > 0.0f)
 			ImGui::SetNextWindowSize(size, ImGuiCond_Always);
 		it->second.pending = false;

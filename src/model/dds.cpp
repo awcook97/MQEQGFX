@@ -62,7 +62,7 @@ bool ParseDDS(const uint8_t* data, size_t size, Image& out)
 	return true;
 }
 
-bool ParseBMP(const uint8_t* data, size_t size, Image& out)
+bool ParseBMP(const uint8_t* data, size_t size, Image& out, bool keyIndexZero)
 {
 	out = Image{};
 	if (size < 54 || data[0] != 'B' || data[1] != 'M') return false;
@@ -101,7 +101,7 @@ bool ParseBMP(const uint8_t* data, size_t size, Image& out)
 			dst[x * 4 + 0] = pal[2];
 			dst[x * 4 + 1] = pal[1];
 			dst[x * 4 + 2] = pal[0];
-			dst[x * 4 + 3] = 255;
+			dst[x * 4 + 3] = keyIndexZero && idx == 0 ? 0 : 255;
 		}
 	}
 	out.width = w;
@@ -110,10 +110,10 @@ bool ParseBMP(const uint8_t* data, size_t size, Image& out)
 	return true;
 }
 
-bool ParseTexture(const uint8_t* data, size_t size, Image& out)
+bool ParseTexture(const uint8_t* data, size_t size, Image& out, bool keyIndexZero)
 {
 	if (size >= 4 && std::memcmp(data, "DDS ", 4) == 0) return ParseDDS(data, size, out);
-	if (size >= 2 && data[0] == 'B' && data[1] == 'M')  return ParseBMP(data, size, out);
+	if (size >= 2 && data[0] == 'B' && data[1] == 'M')  return ParseBMP(data, size, out, keyIndexZero);
 	return false;
 }
 

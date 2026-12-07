@@ -150,7 +150,7 @@ void DrawLine(const ChatLine& line)
 		return;
 	}
 
-	constexpr uint32_t kLink = IM_COL32(120, 180, 255, 255);
+	const uint32_t kLink = Colors().link;
 	std::vector<Piece> pieces;
 	for (size_t pos = 0; pos < t.size(); )
 	{

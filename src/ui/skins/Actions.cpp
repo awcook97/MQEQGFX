@@ -3,6 +3,8 @@
 #include "../Skins.h"
 #include "../Widgets.h"
 
+#include <mq/api/Abilities.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -70,21 +72,17 @@ void DrawButtonFace(const HotButton& b, bool labels)
 	{
 		const ImVec2 imn(mn.x + 2.0f, mn.y + 2.0f);
 		const ImVec2 imx(mx.x - 2.0f, mx.y - 2.0f);
-		if (b.iconType == ButtonIcon::Spell)
-			Icon(dl, SpellIconSheet(), b.icon, imn, imx);
-		else if (b.iconType == ButtonIcon::Item)
-			Icon(dl, ItemIconSheet(), b.icon, imn, imx);
+		int icon = 0;
+		const ButtonIcon shown = ResolvedIcon(b, icon);
+		if (shown == ButtonIcon::Spell)
+			Icon(dl, SpellIconSheet(), icon, imn, imx);
+		else if (shown == ButtonIcon::Item)
+			Icon(dl, ItemIconSheet(), icon, imn, imx);
 		uint32_t total = 0;
 		const uint32_t left = ButtonCooldown(b, total);
 		DrawCooldownOverlay(dl, imn, imx, left, total);
-		if (labels || b.iconType == ButtonIcon::None)
-		{
-			dl->PushClipRect(mn, mx, true);
-			const ImVec2 ts = ImGui::CalcTextSize(b.label.c_str());
-			const float y = b.iconType == ButtonIcon::None ? (mn.y + mx.y) * 0.5f : mx.y - ts.y * 0.5f - 1.0f;
-			IconText(dl, ImVec2((mn.x + mx.x) * 0.5f, y), b.label.c_str(), p.text);
-			dl->PopClipRect();
-		}
+		if (labels || shown == ButtonIcon::None)
+			ButtonLabel(dl, mn, mx, b.label.c_str(), shown != ButtonIcon::None, p.text);
 	}
 	dl->AddRect(mn, mx, p.buttonEdge, p.rounding);
 }
@@ -154,6 +152,85 @@ void Seed(size_t tab, std::vector<HotButton>& out)
 				out.push_back(Make(social.Name, std::move(cmd)));
 			}
 		break;
+	}
+}
+
+bool HasButton(const std::vector<HotButton>& buttons, const char* name)
+{
+	for (const HotButton& b : buttons)
+		if (ci_equals(b.label, name))
+			return true;
+	return false;
+}
+
+HotButton SkillButton(const char* name)
+{
+	return Make(name, std::string("/doability \"") + name + "\"");
+}
+
+bool AddMissing(std::vector<HotButton>& buttons, const int* skills, int count)
+{
+	bool added = false;
+	for (int i = 0; i < count; ++i)
+	{
+		const char* name = skills[i] >= 0 && skills[i] < NUM_SKILLS ? GetSkillName(skills[i]) : nullptr;
+		if (name && *name && !HasButton(buttons, name))
+		{
+			buttons.push_back(SkillButton(name));
+			added = true;
+		}
+	}
+	return added;
+}
+
+void SkillPicker(size_t tab, std::vector<HotButton>& buttons, const std::string& set)
+{
+	if (ImGui::BeginPopup("##skills"))
+	{
+		static char s_filter[64] = {};
+		ImGui::SetNextItemWidth(200.0f);
+		if (ImGui::IsWindowAppearing())
+		{
+			s_filter[0] = 0;
+			ImGui::SetKeyboardFocusHere();
+		}
+		ImGui::InputTextWithHint("##filter", "search", s_filter, sizeof(s_filter));
+
+		if (pEverQuestInfo && (tab == 1 || tab == 2))
+		{
+			const bool combat = tab == 2;
+			if (ImGui::MenuItem(combat ? "add everything on EQ's combat tab" : "add everything on EQ's abilities tab"))
+			{
+				const bool added = combat
+					? AddMissing(buttons, pEverQuestInfo->combatSkill, static_cast<int>(std::size(pEverQuestInfo->combatSkill)))
+					: AddMissing(buttons, pEverQuestInfo->abilities, static_cast<int>(std::size(pEverQuestInfo->abilities)));
+				if (added)
+					SaveButtonSet(set);
+			}
+			ImGui::Separator();
+		}
+
+		std::vector<std::pair<std::string, bool>> skills;
+		for (int id = 0; id < NUM_SKILLS + NUM_INNATE; ++id)
+		{
+			if (!HasSkillOrInnate(id) || !SkillOrInnateIsActivatable(id))
+				continue;
+			const char* name = GetSkillName(id);
+			if (!name || !*name || (s_filter[0] && ci_find_substr(name, s_filter) == -1))
+				continue;
+			skills.emplace_back(name, HasButton(buttons, name));
+		}
+		std::sort(skills.begin(), skills.end(), [](const auto& a, const auto& b) { return ci_less()(a.first, b.first); });
+
+		if (skills.empty())
+			ImGui::TextDisabled("no skills you can activate");
+		for (const auto& [name, present] : skills)
+			if (ImGui::MenuItem(name.c_str(), present ? "added" : nullptr, false, !present))
+			{
+				buttons.push_back(SkillButton(name.c_str()));
+				SaveButtonSet(set);
+			}
+		ImGui::EndPopup();
 	}
 }
 
@@ -243,6 +320,14 @@ void ActionsTab(size_t tab)
 				ButtonSet(set).push_back(made);
 				SaveButtonSet(set);
 			});
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("a custom button");
+	ImGui::SameLine();
+	if (ImGui::Button("+ skill", ImVec2(std::max(size.x, ImGui::CalcTextSize("+ skill").x + 8.0f), size.y)))
+		ImGui::OpenPopup("##skills");
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("add a skill or ability you can activate, like Kick, Tracking, Forage or Hide");
+	SkillPicker(tab, buttons, set);
 	if (ImGui::BeginDragDropTarget())
 	{
 		HotButton dropped;
@@ -332,7 +417,7 @@ void CombatOptions()
 	int rows = ClassInt(kCombat, "Rows", 2, 1, 12);
 	int cols = ClassInt(kCombat, "Cols", 4, 1, 12);
 	int pages = ClassInt(kCombat, "Pages", 1, 1, 10);
-	float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 96.0f);
+	float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 128.0f);
 	ImGui::SeparatorText("panels");
 	ImGui::SetNextItemWidth(140.0f);
 	if (ImGui::SliderInt("rows", &rows, 1, 12))
@@ -344,7 +429,7 @@ void CombatOptions()
 	if (ImGui::SliderInt("pages", &pages, 1, 10))
 		SetClassValue(kCombat, "Pages", static_cast<float>(pages));
 	ImGui::SetNextItemWidth(140.0f);
-	if (ImGui::SliderFloat("button size", &size, 20.0f, 96.0f, "%.0f px"))
+	if (ImGui::SliderFloat("button size", &size, 20.0f, 128.0f, "%.0f px"))
 		SetClassValue(kCombat, "Size", size);
 	bool labels = ClassBool(kCombat, "Labels", true);
 	if (ImGui::Checkbox("labels", &labels))
@@ -371,7 +456,7 @@ void Panels()
 	const int rows = ClassInt(kCombat, "Rows", 2, 1, 12);
 	const int cols = ClassInt(kCombat, "Cols", 4, 1, 12);
 	const int pages = ClassInt(kCombat, "Pages", 1, 1, 10);
-	const float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 96.0f);
+	const float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 128.0f);
 	const bool labels = ClassBool(kCombat, "Labels", true);
 	const size_t perPage = static_cast<size_t>(rows * cols);
 
@@ -536,7 +621,7 @@ void DrawCombatAbilities(SkinnedWindow& w)
 			Icon(ImGui::GetWindowDrawList(), SpellIconSheet(), active->SpellIcon, at, ImVec2(at.x + s, at.y + s));
 			ImGui::Dummy(ImVec2(s, s));
 			ImGui::SameLine();
-			ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "active: %s", active->Name);
+			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Colors().accentText), "active: %s", active->Name);
 			if (ImGui::IsItemHovered())
 				SpellTooltip(active, -1, true);
 		}

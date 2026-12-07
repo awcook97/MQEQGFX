@@ -18,8 +18,8 @@ struct Image
 
 bool ParseDDS(const uint8_t* data, size_t size, Image& out);
 
-bool ParseBMP(const uint8_t* data, size_t size, Image& out);
+bool ParseBMP(const uint8_t* data, size_t size, Image& out, bool keyIndexZero = false);
 
-bool ParseTexture(const uint8_t* data, size_t size, Image& out);
+bool ParseTexture(const uint8_t* data, size_t size, Image& out, bool keyIndexZero = false);
 
 } // namespace eqgfx::dds

@@ -8,9 +8,18 @@
 #include "eqlib/graphics/Actors.h"
 
 #include "gpu/LineFX.h"
+#include "gpu/effects/Summons.h"
+#include "gpu/effects/RealForms.h"
+#include "gpu/effects/Demon.h"
+#include "gpu/effects/BoneFX.h"
+#include "gpu/Bones.h"
+#include "gpu/effects/Blood.h"
+#include "gpu/effects/Music.h"
 #include "gpu/FxCatalog.h"
 #include "gpu/FxCamera.h"
 #include "gpu/Glyphs.h"
+#include "gpu/StateGuard.h"
+#include "unitframes/BuffTypes.h"
 #include "unitframes/UnitFrames.h"
 #include "ui/NativeUi.h"
 
@@ -439,6 +448,10 @@ void OnSceneRender()
 
 	if (GetGameState() != GAMESTATE_INGAME)
 		return;
+	if (!EqgfxActive())
+		return;
+
+	const eqgfx::gpu::StateGuard state(gbDeviceAcquired ? gpD3D11Device : nullptr);
 
 	DrawParticleGpu();
 	UiSweep();
@@ -529,6 +542,13 @@ void RenderGpuEffects()
 		}
 	}
 
+	{
+		int sw = 0, sh = 0;
+		GetScreenSize(sw, sh);
+		eqgfx::gpu::RenderSummons(gpD3D11Device, viewProj, camPos, camRight, camUp,
+			static_cast<float>(sw), static_cast<float>(sh));
+	}
+
 	if (s_fxDraw.empty())
 	{
 		s_fxLastInstances.store(0, std::memory_order_relaxed);
@@ -569,7 +589,7 @@ void PrintEqgfxHelp()
 		"at 2Tar | Group1-6 | Raid1-72 | XTar1-20 | MouseHover | Me | Target | <id> | <name>");
 	WriteChatf("\ag[MQEQGFX]\ax   e.g. \ay/attarget MouseHover /cast 3\ax - your own target never changes");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx focus [clear|target|marker|window|<name>]\ax - the secondary target");
-	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx frames [on|off|raid|worldhover|fallback]\ax");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx frames [on|off|raid|worldhover|fallback|probe]\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx xtarget [on|off]\ax, \ay/eqgfx units\ax - status");
 
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- spell animations ---\ax");
@@ -596,7 +616,7 @@ void PrintEqgfxHelp()
 		" - recolour your target's model");
 
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- models and capture ---\ax");
-	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx showmodel [<armor>|off]\ax, \ay/eqgfx portrait self|target [on|off]\ax \ao(in development)\ax");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx showmodel [<armor>|off]\ax, \ay/eqgfx portrait self|target [on|off]\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx dumpchar\ax, \ay/eqgfx dumpmodel\ax - what the client says you are wearing");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx capture [off|save|clear|status]\ax - record the appearance calls");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx dmgdebug [on|off]\ax - log raw damage events");
@@ -654,6 +674,28 @@ void EqgfxCommand(PlayerClient*, const char* szLine)
 	if (ci_equals(szCmd, "nametags") || ci_equals(szCmd, "perf"))
 	{
 		NametagBatchCommand(szLine);
+		return;
+	}
+
+	if (ci_equals(szCmd, "blood"))
+	{
+		eqgfx::gpu::BloodCommand(GetNextArg(szLine, 1));
+		return;
+	}
+
+	if (ci_equals(szCmd, "bones"))
+	{
+		PlayerClient* who = pTarget ? pTarget.get() : pLocalPlayer.get();
+		std::vector<std::string> lines;
+		eqgfx::gpu::DescribeSpawnBones(who, lines);
+		for (const std::string& l : lines)
+			WriteChatf("\ag[MQEQGFX]\ax %s", l.c_str());
+		return;
+	}
+
+	if (ci_equals(szCmd, "demon"))
+	{
+		eqgfx::gpu::DemonCommand(GetNextArg(szLine, 1));
 		return;
 	}
 
@@ -858,7 +900,7 @@ void EqgfxCommand(PlayerClient*, const char* szLine)
 			cfg.x0 = cfg.y0 = cfg.x1 = cfg.y1 = 0;
 			cfg.color = 0xFFFFFFFF;
 		}
-		WriteChatf("\ag[MQEQGFX]\ax %s portrait %s \ao(in development)\ax", szWho, on ? "\agon\ax" : "\ayoff\ax");
+		WriteChatf("\ag[MQEQGFX]\ax %s portrait %s", szWho, on ? "\agon\ax" : "\ayoff\ax");
 		return;
 	}
 
@@ -895,20 +937,34 @@ void EqgfxCommand(PlayerClient*, const char* szLine)
 		s_fxLastInstances.load(), s_fxLastSegments.load(),
 		eqgfx::gpu::TotalFxCount(),
 		*s_lineFX.LastError() ? " | " : "", s_lineFX.LastError());
+	if (s_lineFX.RejectedTotal())
+	{
+		WriteChatf("\ag[MQEQGFX]\ax \aybad effect geometry dropped\ax: %u this frame, %llu since load | last: %s",
+			s_lineFX.LastRejectedCount(), static_cast<unsigned long long>(s_lineFX.RejectedTotal()),
+			s_lineFX.LastRejectDetail());
+		const uint32_t* byForm = s_lineFX.RejectsByForm();
+		std::string forms;
+		for (uint32_t f = 0; f <= eqgfx::gpu::FxForm_Count; ++f)
+			if (byForm[f])
+				forms += (forms.empty() ? "" : ", ") + std::string(eqgfx::gpu::FxFormName(f))
+					+ "=" + std::to_string(byForm[f]);
+		if (!forms.empty())
+			WriteChatf("\ag[MQEQGFX]\ax dropped by form: %s", forms.c_str());
+	}
+	const ParticleGpuStats pgs = GetParticleGpuStats();
+	if (pgs.rejectedTotal)
+		WriteChatf("\ag[MQEQGFX]\ax \aybad particles dropped\ax: %u last frame, %llu since load",
+			pgs.rejected, static_cast<unsigned long long>(pgs.rejectedTotal));
 	for (int slot = 0; slot < kPortraitSlots; ++slot)
 	{
 		const PortraitEngineState& es = s_portraitEngine[slot];
 		WriteChatf("\ag[MQEQGFX]\ax portrait slot %d: enabled=%d actor=%s tag='%s'",
 			slot, es.enabled ? 1 : 0, es.actor ? "yes" : "no", es.tag.c_str());
 	}
-#ifdef CEverQuest__StartCasting_x
 	const char* castMode = !s_castTapInstalled ? (s_castTapFailed ? "failed" : "inactive")
-		: (s_castTrackerOwned ? "plugin-owned tracker" : "MacroQuest");
-	WriteChatf("\ag[MQEQGFX]\ax cast tracking: %s, %d cast events queued",
+		: (s_castTrackerOwned ? "plugin-owned tracker" : "MQ2Main tap");
+	WriteChatf("\ag[MQEQGFX]\ax StartCasting tap (%s), %d cast events queued",
 		castMode, static_cast<int>(castQueued));
-#else
-	WriteChatf("\ag[MQEQGFX]\ax cast tracking unavailable on this client");
-#endif
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx help\ax lists every command");
 }
 
@@ -976,6 +1032,18 @@ sol::table BuildModuleTable(sol::state_view sv)
 	sol::table m = sv.create_table();
 	const void* owner = sol::main_thread(sv.lua_state(), sv.lua_state());
 	m["__owner"] = LuaStateGuard(owner);
+
+	{
+		sol::table hitFlags = sv.create_table();
+		for (size_t i = 0; i < kHitFlagNameCount; ++i)
+			hitFlags[kHitFlagNames[i].name] = kHitFlagNames[i].bit;
+		m["hit_flags"] = hitFlags;
+
+		sol::table healFlags = sv.create_table();
+		for (size_t i = 0; i < kHealFlagNameCount; ++i)
+			healFlags[kHealFlagNames[i].name] = kHealFlagNames[i].bit;
+		m["heal_flags"] = healFlags;
+	}
 
 
 	m.set_function("init", []() {
@@ -1343,7 +1411,7 @@ sol::table BuildModuleTable(sol::state_view sv)
 		for (PlayerClient* sp = pSpawnList; sp; sp = sp->pNext)
 		{
 			if (SpawnMatchesSearch(&search, me, sp))
-				found.emplace_back(GetDistanceSquared3D(me, sp), static_cast<int>(sp->SpawnID));
+				found.emplace_back(Get3DDistanceSquared(me->X, me->Y, me->Z, sp->X, sp->Y, sp->Z), static_cast<int>(sp->SpawnID));
 		}
 		std::sort(found.begin(), found.end());
 
@@ -1496,11 +1564,7 @@ sol::table BuildModuleTable(sol::state_view sv)
 	});
 
 	m.set_function("cast_feed_live", []() -> bool {
-#ifdef CEverQuest__StartCasting_x
 		return s_castTapInstalled;
-#else
-		return false;
-#endif
 	});
 
 	m.set_function("poll_casts", [](sol::this_state L) {
@@ -1525,6 +1589,33 @@ sol::table BuildModuleTable(sol::state_view sv)
 		return t;
 	});
 
+	m.set_function("interrupt_serial", [](int spawnId) {
+		return InterruptSerial(spawnId);
+	});
+
+	m.set_function("poll_interrupts", [](sol::this_state L) {
+		std::vector<InterruptEvent> events;
+		{
+			std::scoped_lock lock(s_interruptMutex);
+			events.swap(s_interruptEvents);
+		}
+
+		sol::state_view sv(L);
+		sol::table t = sv.create_table(static_cast<int>(events.size()), 0);
+		int i = 1;
+		for (const InterruptEvent& event : events)
+		{
+			sol::table et = sv.create_table(0, 5);
+			et["spellID"] = event.spellId;
+			et["spawnID"] = event.spawnId;
+			et["spellName"] = event.spellName;
+			et["kind"] = event.kind == kInterruptFizzle ? "fizzle" : "interrupt";
+			et["timestamp"] = event.timestampMs;
+			t[i++] = et;
+		}
+		return t;
+	});
+
 	m.set_function("poll_damage", [](sol::this_state L) {
 		std::vector<DamageEvent> events;
 		{
@@ -1537,11 +1628,13 @@ sol::table BuildModuleTable(sol::state_view sv)
 		int i = 1;
 		for (const DamageEvent& event : events)
 		{
-			sol::table et = sv.create_table(0, 9);
+			sol::table et = sv.create_table(0, 11);
 			et["attackerID"] = event.attackerId;
 			et["targetID"] = event.targetId;
 			et["damage"] = event.damage;
 			et["spellID"] = event.spellId;
+			et["spellName"] = std::string(event.spellName);
+			et["source"] = event.source == kDamageSourceToken ? "message" : "hit";
 			et["skill"] = event.skill;
 			et["heal"] = event.heal;
 			et["totalHeal"] = event.totalHeal;
@@ -1587,8 +1680,11 @@ sol::table BuildModuleTable(sol::state_view sv)
 FxStats GetFxStats()
 {
 	return { s_fxLastInstances.load(std::memory_order_relaxed), s_fxLastSegments.load(std::memory_order_relaxed),
-		s_lineFX.Ready(), s_lineFX.LastError() };
+		s_lineFX.Ready(), s_lineFX.LastError(), s_lineFX.LastRejectedCount(), s_lineFX.RejectedTotal(),
+		s_lineFX.LastRejectDetail() };
 }
+
+std::atomic<bool> s_renderInBackground{ false };
 
 GfxOptions GetGfxOptions()
 {
@@ -1603,7 +1699,13 @@ GfxOptions GetGfxOptions()
 	o.testRing         = s_fxTest.load(std::memory_order_relaxed);
 	o.gpuEffects       = s_fxEnabled.load(std::memory_order_relaxed);
 	o.damageDebug      = s_dmgDebug.load(std::memory_order_relaxed);
+	o.renderInBackground = s_renderInBackground.load(std::memory_order_relaxed);
 	return o;
+}
+
+bool EqgfxActive()
+{
+	return gbInForeground || s_renderInBackground.load(std::memory_order_relaxed);
 }
 
 void SetGfxOptions(const GfxOptions& opts)
@@ -1618,6 +1720,7 @@ void SetGfxOptions(const GfxOptions& opts)
 	s_fxTest.store(opts.testRing, std::memory_order_relaxed);
 	s_fxEnabled.store(opts.gpuEffects, std::memory_order_relaxed);
 	s_dmgDebug.store(opts.damageDebug, std::memory_order_relaxed);
+	s_renderInBackground.store(opts.renderInBackground, std::memory_order_relaxed);
 }
 
 PLUGIN_API bool CreateLuaModule(sol::this_state L, sol::object& outModule)
@@ -1659,7 +1762,7 @@ void PulseClassFx()
 		out.push_back(ix);
 	}
 
-	if (cfg.enabled && me)
+	if (cfg.enabled && me && !SpellFxBonesOnly())
 	{
 		const float r2 = cfg.radius * cfg.radius;
 		int taken = 0;
@@ -1675,7 +1778,7 @@ void PulseClassFx()
 			if (isPC ? !cfg.includePCs : (type != NPC || !cfg.npcs))
 				continue;
 
-			if (GetDistanceSquared3D(me, sp) > r2)
+			if (Get3DDistanceSquared(me->X, me->Y, me->Z, sp->X, sp->Y, sp->Z) > r2)
 				continue;
 
 			const eqgfx::gpu::ClassFx* fx = eqgfx::gpu::FindClassFxById(sp->GetClass());
@@ -1713,7 +1816,8 @@ void PulseClassFx()
 					ix.flags |= eqgfx::gpu::FxFlag_Drift;
 					ix.p5 = 0.3f * motion * (slot % 2 ? -1.0f : 1.0f);
 				}
-				out.push_back(ix);
+				if (!eqgfx::gpu::RealFormEmit(ix, static_cast<int>(sp->SpawnID), now, out))
+					out.push_back(ix);
 			}
 			++taken;
 		}
@@ -1730,8 +1834,18 @@ void PulseClassFx()
 
 	PulseSpellFx(out);
 	BuildUnitMarkers(out);
-	BuildAttackFx(out);
+	{
+		const size_t attackFrom = out.size();
+		if (!SpellFxBonesOnly())
+			BuildAttackFx(out);
+		eqgfx::gpu::ApplyRealForms(out, attackFrom, FxClockNow());
+	}
 	BuildTargetRing(out);
+	eqgfx::gpu::PulseDemon(out);
+	eqgfx::gpu::PulseBoneFx(out);
+	eqgfx::gpu::PulseBlood();
+	eqgfx::gpu::PulseMusic(out);
+	eqgfx::gpu::PulseSummons(out);
 
 	std::scoped_lock lock(s_fxMutex);
 	s_fxSubmit.swap(out);
@@ -1752,6 +1866,9 @@ PLUGIN_API void OnPulse()
 
 	if (!s_dmgTapInstalled)
 		InstallDamageTap();
+
+	if (!s_tokenTapInstalled)
+		InstallTokenDamageTap();
 
 	PulseCastTap();
 
@@ -1778,7 +1895,7 @@ PLUGIN_API void OnPulse()
 	static uint32_t tick = 0;
 	++tick;
 
-	const bool doHeavy = gbInForeground || (tick % 8) == 0;
+	const bool doHeavy = EqgfxActive();
 
 	if (doHeavy)
 	{
@@ -1787,6 +1904,7 @@ PLUGIN_API void OnPulse()
 	}
 
 	PulseUnits();
+	PulseCastInterrupts();
 
 	if ((tick % 64) == 0)
 		RefreshHighlights();
@@ -1807,6 +1925,8 @@ PLUGIN_API void OnRemoveSpawn(PlayerClient* pSpawn)
 		OnHighlightSpawnRemoved(pSpawn->SpawnID);
 		OnUnitSpawnRemoved(pSpawn->SpawnID);
 		OnSpellFxSpawnRemoved(pSpawn->SpawnID);
+		eqgfx::gpu::OnSummonsSpawnRemoved(pSpawn->SpawnID);
+		eqgfx::gpu::OnBoneFxSpawnRemoved(pSpawn->SpawnID);
 	}
 }
 
@@ -1820,6 +1940,8 @@ PLUGIN_API void OnCleanUI()  { eqgfx::ui::NativeUiCleanUI(); }
 PLUGIN_API bool OnIncomingChat(const char* Line, DWORD Color)
 {
 	eqgfx::ui::NativeUiIncomingChat(Line, Color);
+	eqgfx::unitframes::BuffTypesChat(Line);
+	NoteInterruptLine(Line);
 	return false;
 }
 
@@ -1835,6 +1957,9 @@ PLUGIN_API void OnBeginZone()
 	ForgetHighlights();
 	eqgfx::unitframes::ForgetUnits();
 	ForgetSpellFx();
+	eqgfx::gpu::ForgetBlood();
+	eqgfx::gpu::ForgetMusic();
+	eqgfx::gpu::ForgetSummons();
 	ForgetNametagBatch();
 	TrimParticleGpu();
 	s_classFxSeen.clear();
@@ -1849,6 +1974,7 @@ PLUGIN_API void InitializePlugin()
 	callbacks.CreateDeviceObjects = []() {};
 	callbacks.InvalidateDeviceObjects = []() {
 		s_lineFX.ReleaseDeviceObjects();
+		eqgfx::gpu::ReleaseSummonsDevice();
 		ReleaseNametagBatchDevice();
 		ReleaseParticleGpuDevice();
 		if (!s_showModel.load(std::memory_order_relaxed))
@@ -1870,6 +1996,7 @@ PLUGIN_API void InitializePlugin()
 	LoadAttackSettings();
 	LoadSpellFxSettings();
 	LoadTargetRingSettings();
+	eqgfx::gpu::LoadBloodSettings();
 	InitUnits();
 	eqgfx::ui::InitNativeUi();
 
@@ -1906,6 +2033,7 @@ PLUGIN_API void ShutdownPlugin()
 		SaveCapture();
 	RemoveSwapCapture();
 	RemoveDamageTap();
+	RemoveTokenDamageTap();
 
 	ClearScene();
 	{
@@ -1947,6 +2075,7 @@ PLUGIN_API void ShutdownPlugin()
 	}
 	s_fxDraw.clear();
 	s_lineFX.ReleaseAll();
+	eqgfx::gpu::ShutdownSummons();
 
 	s_showModel.store(false);
 	s_modelView.ReleaseAll();
@@ -1955,6 +2084,7 @@ PLUGIN_API void ShutdownPlugin()
 	FlushGfxSettings();
 	FlushAttackSettings();
 	FlushTargetRingSettings();
+	eqgfx::gpu::FlushBloodSettings();
 	eqgfx::settings::Global().Close();
 	eqgfx::settings::FlushWrites();
 }

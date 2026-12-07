@@ -11,6 +11,7 @@
 ---@field lastAnimAt number|nil  last time the cast animation was observed
 ---@field interrupted boolean|nil
 ---@field interruptedAt number|nil
+---@field interruptSerial integer|nil # plugin interrupt count for this spawn when the cast was created
 ---@field done boolean|nil        self-cast finished (lingers for the pulse)
 ---@field _ended boolean|nil      internal: cast has ended, skip further polling
 

@@ -123,7 +123,7 @@ protected:
 			}
 			if (m_hideDead && sp->HPCurrent <= 0 && sp->HPMax > 0)
 				continue;
-			if (m_range > 0.0f && GetDistance3D(pLocalPlayer.get(), sp) > m_range)
+			if (m_range > 0.0f && DistanceTo(sp) > m_range)
 				continue;
 
 			entries.push_back({ sp, i, xtm->ExtendedTargetRoleName(xts->xTargetType) });
@@ -155,6 +155,14 @@ protected:
 		}
 	}
 
+	void OnThemeDefaults() override
+	{
+		m_showRoleNames = false;
+		m_slotNumbers = true;
+		Config().text.showTag = true;
+		Config().buffs.show = false;
+	}
+
 	void OnRowMenu(PlayerClient* sp) override
 	{
 		(void)sp;
@@ -182,7 +190,7 @@ protected:
 	void OnReset() override
 	{
 		m_showRoleNames = false;
-		m_slotNumbers = false;
+		m_slotNumbers = true;
 		m_pet = true;
 		m_mana = true;
 		m_endurance = true;
@@ -293,7 +301,7 @@ private:
 		{
 		case Sort::Distance:
 			std::stable_sort(v.begin(), v.end(), [](const T& a, const T& b) {
-				return GetDistanceSquared3D(pLocalPlayer.get(), a.sp) < GetDistanceSquared3D(pLocalPlayer.get(), b.sp); });
+				return DistanceTo(a.sp) < DistanceTo(b.sp); });
 			break;
 		case Sort::HealthLow:
 			std::stable_sort(v.begin(), v.end(), [](const T& a, const T& b) {
@@ -322,7 +330,7 @@ private:
 	bool  m_mana = true;
 	bool  m_endurance = true;
 	bool  m_showRoleNames = false;
-	bool  m_slotNumbers = false;
+	bool  m_slotNumbers = true;
 	bool  m_pet = true;
 	bool  m_aggro = true;
 	bool  m_hideDead = false;

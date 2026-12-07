@@ -188,7 +188,39 @@ void AddToBarMenu(const HotButton& b)
 		ImGui::TextDisabled("no hot bars shown");
 }
 
-void Bag(CContainerWnd* wnd)
+struct BagFlow
+{
+	ImVec2 at{ 0.0f, 0.0f };
+	float  left = 0.0f;
+	float  right = 0.0f;
+	float  tallest = 0.0f;
+	float  slot = 40.0f;
+	int    columns = 5;
+	ImVec2 pad{ 8.0f, 8.0f };
+	ImVec2 spacing{ 8.0f, 4.0f };
+	float  title = 22.0f;
+};
+
+ImVec2 BagSize(const BagFlow& f, int slots)
+{
+	const int n = std::max(slots, 1);
+	const int cols = std::clamp(f.columns, 1, n);
+	const int rows = (n + cols - 1) / cols;
+	return ImVec2(f.pad.x * 2.0f + cols * f.slot + (cols - 1) * f.spacing.x,
+		f.title + f.pad.y * 2.0f + rows * f.slot + (rows - 1) * f.spacing.y);
+}
+
+bool BagIsNew(const char* id)
+{
+	static std::unordered_map<std::string, int> seen;
+	const int now = ImGui::GetFrameCount();
+	auto [it, added] = seen.try_emplace(id, 0);
+	const bool fresh = added || it->second < now - 1;
+	it->second = now;
+	return fresh;
+}
+
+void Bag(CContainerWnd* wnd, BagFlow& flow)
 {
 	const ItemPtr& bag = wnd->Container;
 	const int top = wnd->Location.GetTopSlot();
@@ -200,7 +232,18 @@ void Bag(CContainerWnd* wnd)
 	char id[96];
 	std::snprintf(id, sizeof(id), "%s##bag_%s", bag->GetName(), pack);
 	bool open = true;
-	if (BeginOurWindow(wnd, id, ImVec2(200.0f, 160.0f), open, ImGuiWindowFlags_AlwaysAutoResize))
+	const ImVec2 box = BagSize(flow, slots);
+	if (flow.at.x > flow.left && flow.at.x + box.x > flow.right)
+	{
+		flow.at.x = flow.left;
+		flow.at.y += flow.tallest + 4.0f;
+		flow.tallest = 0.0f;
+	}
+	if (BagIsNew(id))
+		ImGui::SetNextWindowPos(flow.at, ImGuiCond_Always);
+	ImGui::SetNextWindowSize(box, ImGuiCond_FirstUseEver);
+	if (ImGui::Begin(id, &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings
+		| ImGuiWindowFlags_AlwaysAutoResize))
 	{
 		const float size = ClassValue("Bags", "Size", 40.0f, 24.0f, 72.0f);
 		const int columns = ClassInt("Bags", "Columns", 5, 1, 12);
@@ -258,6 +301,10 @@ void Bag(CContainerWnd* wnd)
 		}
 	}
 	ImGui::End();
+
+	flow.tallest = std::max(flow.tallest, box.y);
+	flow.at.x += box.x + 4.0f;
+
 	if (!open)
 		Command("/itemnotify %s rightmouseup", pack);
 }
@@ -511,6 +558,11 @@ void DrawMercenary(SkinnedWindow& w)
 {
 	if (!w.wnd->IsVisible() || !pMercManager || ProfileClass().empty())
 		return;
+	if (!pMercManager->HasMercenary())
+	{
+		w.wnd->Show(false);
+		return;
+	}
 
 	bool open = true;
 	if (BeginOurWindow(w.wnd, "Mercenary##eqgfx", ImVec2(300.0f, 260.0f), open))
@@ -572,9 +624,29 @@ void DrawBags(SkinnedWindow& w)
 	CContainerMgr* mgr = pContainerMgr.get();
 	if (!mgr || !pLocalPC || ProfileClass().empty())
 		return;
+
+	const ImGuiViewport* vp = ImGui::GetMainViewport();
+	const ImGuiStyle& style = ImGui::GetStyle();
+	BagFlow flow;
+	flow.left = vp->Pos.x + 4.0f;
+	flow.right = vp->Pos.x + vp->Size.x - 4.0f;
+	flow.at = ImVec2(flow.left, vp->Pos.y + 4.0f);
+	flow.slot = ClassValue("Bags", "Size", 40.0f, 24.0f, 72.0f);
+	flow.columns = ClassInt("Bags", "Columns", 5, 1, 12);
+	flow.pad = style.WindowPadding;
+	flow.spacing = style.ItemSpacing;
+	flow.title = ImGui::GetFrameHeight();
+
+	std::vector<CContainerWnd*> bags;
 	for (CContainerWnd* wnd : mgr->pContainerWnds)
 		if (wnd && wnd->IsVisible() && wnd->Container && wnd->Location.GetLocation() == eItemContainerPossessions)
-			Bag(wnd);
+			bags.push_back(wnd);
+	std::sort(bags.begin(), bags.end(), [](CContainerWnd* a, CContainerWnd* b) {
+		return a->Location.GetTopSlot() < b->Location.GetTopSlot();
+	});
+
+	for (CContainerWnd* wnd : bags)
+		Bag(wnd, flow);
 }
 
 } // namespace eqgfx::ui

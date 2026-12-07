@@ -1,8 +1,10 @@
 #include "wld.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <vector>
 
 namespace eqgfx::wld {
@@ -279,6 +281,7 @@ bool ParseCharacter(const uint8_t* data, size_t size, const std::string& raceCod
 				const Frag& mf = frags[mref];
 				if (mf.sz >= 4) mat.name = getName(ri32(mf.d, 0));
 				if (mf.sz >= 28) mat.diffuseTexture = texFromFrag05(ri32(mf.d, 24));
+				if (mf.sz >= 12) mat.masked = (ru32(mf.d, 8) & 0xFFu) == 0x13u;
 			}
 			out.materials.push_back(std::move(mat));
 		}
@@ -550,6 +553,7 @@ bool MergeHeadMesh(const uint8_t* data, size_t size, const std::string& meshName
 				const Frag& mf = frags[mref];
 				if (mf.sz >= 4)  mat.name = getName(ri32(mf.d, 0));
 				if (mf.sz >= 28) mat.diffuseTexture = texFromFrag05(ri32(mf.d, 24));
+				if (mf.sz >= 12) mat.masked = (ru32(mf.d, 8) & 0xFFu) == 0x13u;
 			}
 			out.materials.push_back(std::move(mat));
 		}
@@ -619,6 +623,139 @@ bool MergeHeadMesh(const uint8_t* data, size_t size, const std::string& meshName
 		sm.indexCount = static_cast<uint32_t>(out.indices.size()) - sm.firstIndex;
 		out.submeshes.push_back(std::move(sm));
 	}
+	return true;
+}
+
+bool ParseAnimations(const uint8_t* data, size_t size, const std::string& raceCode, size_t boneCount,
+	std::vector<Animation>& out, std::string& err)
+{
+	out.clear();
+	if (size < 28 || ru32(data, 0) != 0x54503D02u) { err = "not a WLD file"; return false; }
+	const uint32_t fragCount = ru32(data, 8);
+	const uint32_t strHashSize = ru32(data, 20);
+	if (28 + static_cast<size_t>(strHashSize) > size) { err = "bad string-hash size"; return false; }
+	std::vector<char> sh(data + 28, data + 28 + strHashSize);
+	for (size_t i = 0; i < sh.size(); ++i) sh[i] = static_cast<char>(sh[i] ^ kKey[i & 7]);
+	auto getName = [&](int32_t ref) -> std::string {
+		if (ref >= 0) return {};
+		size_t off = 0u - static_cast<uint32_t>(ref);
+		if (off >= sh.size()) return {};
+		size_t e = off;
+		while (e < sh.size() && sh[e] != '\0') ++e;
+		return std::string(&sh[off], e - off);
+	};
+
+	std::vector<Frag> frags;
+	frags.push_back({ 0, nullptr, 0 });
+	size_t p = 28 + strHashSize;
+	for (uint32_t i = 0; i < fragCount; ++i)
+	{
+		if (p + 8 > size) break;
+		const uint32_t fsz = ru32(data, p);
+		const uint32_t fid = ru32(data, p + 4);
+		if (p + 8 + static_cast<size_t>(fsz) > size) break;
+		frags.push_back({ fid, data + p + 8, fsz });
+		p += 8 + fsz;
+	}
+
+	const std::string code = upper(raceCode);
+	uint32_t skelRef = 0;
+	for (size_t i = 1; i < frags.size(); ++i)
+	{
+		if (frags[i].id != 0x10 || frags[i].sz < 12) continue;
+		const std::string nm = upper(getName(ri32(frags[i].d, 0)));
+		if (skelRef == 0) skelRef = static_cast<uint32_t>(i);
+		if (nm.compare(0, code.size(), code) == 0) { skelRef = static_cast<uint32_t>(i); break; }
+	}
+	if (!skelRef) { err = "no skeleton"; return false; }
+
+	const Frag& sf = frags[skelRef];
+	const uint32_t flags = ru32(sf.d, 4);
+	const int32_t numDags = ri32(sf.d, 8);
+	size_t o = 16;
+	if (flags & 0x1) o += 12;
+	if (flags & 0x2) o += 4;
+	std::vector<std::string> baseTracks;
+	for (int b = 0; b < numDags; ++b)
+	{
+		if (o + 20 > sf.sz) { err = "truncated skeleton"; return false; }
+		const int32_t trackRef = ri32(sf.d, o + 8);
+		const int32_t cc = ri32(sf.d, o + 16);
+		o += 20 + 4 * static_cast<size_t>(std::max(cc, 0));
+		std::string tn;
+		if (trackRef > 0 && static_cast<uint32_t>(trackRef) < frags.size() && frags[trackRef].id == 0x13)
+			tn = upper(getName(ri32(frags[trackRef].d, 0)));
+		baseTracks.push_back(tn);
+	}
+	if (baseTracks.size() != boneCount) { err = "bone count mismatch"; return false; }
+
+	std::map<std::string, uint32_t> trackByName;
+	for (size_t i = 1; i < frags.size(); ++i)
+		if (frags[i].id == 0x13 && frags[i].sz >= 8)
+			trackByName.emplace(upper(getName(ri32(frags[i].d, 0))), static_cast<uint32_t>(i));
+
+	std::map<std::string, int> codes;
+	for (const auto& [name, idx] : trackByName)
+		for (const std::string& base : baseTracks)
+			if (!base.empty() && name.size() == base.size() + 3 && name.compare(3, std::string::npos, base) == 0)
+			{
+				codes[name.substr(0, 3)]++;
+				break;
+			}
+
+	auto readFrames = [&](uint32_t trackIdx, std::vector<AnimFrame>& dst) {
+		const Frag& ti = frags[trackIdx];
+		const int32_t defRef = ri32(ti.d, 4);
+		if (defRef <= 0 || static_cast<uint32_t>(defRef) >= frags.size()) return;
+		const Frag& td = frags[defRef];
+		if (td.id != 0x12 || td.sz < 12) return;
+		const uint32_t fc = ru32(td.d, 8);
+		for (uint32_t f = 0; f < fc && 12 + 16 * static_cast<size_t>(f + 1) <= td.sz; ++f)
+		{
+			const size_t at = 12 + 16 * static_cast<size_t>(f);
+			float qw = ri16(td.d, at), qx = ri16(td.d, at + 2), qy = ri16(td.d, at + 4), qz = ri16(td.d, at + 6);
+			float n = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+			if (n <= 0) { n = 1; qw = 1; }
+			AnimFrame fr;
+			fr.q[0] = qx / n; fr.q[1] = qy / n; fr.q[2] = qz / n; fr.q[3] = qw / n;
+			const int16_t den = ri16(td.d, at + 14);
+			if (den != 0)
+			{
+				fr.t[0] = ri16(td.d, at + 8) / static_cast<float>(den);
+				fr.t[1] = ri16(td.d, at + 10) / static_cast<float>(den);
+				fr.t[2] = ri16(td.d, at + 12) / static_cast<float>(den);
+			}
+			dst.push_back(fr);
+		}
+	};
+
+	for (const auto& [prefix, hits] : codes)
+	{
+		if (hits < 2) continue;
+		Animation anim;
+		anim.code = prefix;
+		anim.bones.resize(boneCount);
+		for (size_t b = 0; b < boneCount; ++b)
+		{
+			const std::string& base = baseTracks[b];
+			if (base.empty()) continue;
+			const auto it = trackByName.find(prefix + base);
+			if (it != trackByName.end())
+				readFrames(it->second, anim.bones[b]);
+			if (anim.bones[b].empty())
+			{
+				const auto bind = trackByName.find(base);
+				if (bind != trackByName.end())
+					readFrames(bind->second, anim.bones[b]);
+				if (anim.bones[b].size() > 1)
+					anim.bones[b].resize(1);
+			}
+			anim.frames = std::max(anim.frames, static_cast<int>(anim.bones[b].size()));
+		}
+		if (anim.frames > 0)
+			out.push_back(std::move(anim));
+	}
+	if (out.empty()) { err = "no animations"; return false; }
 	return true;
 }
 

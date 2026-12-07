@@ -10,6 +10,9 @@ MQEQGFX can draw selected EverQuest windows with its own versions. A replaced wi
 /eqgfx ui CastSpellWnd off    restore the stock window
 /eqgfx ui all on              replace every listed window
 /eqgfx ui all off             restore every stock window
+/eqgfx ui mirror on           redraw every other window, see Mirror UI
+/eqgfx ui mirror off          turn Mirror UI off
+/eqgfx ui mirror list         which windows are mirrored, and why the others are not
 ```
 
 The same list is in the plugin options window (`/eqgfx options`, **Native UI**).
@@ -34,6 +37,18 @@ The same list is in the plugin options window (`/eqgfx options`, **Native UI**).
 Other window names can be given to `/eqgfx ui <name> on`; they are redrawn in place from their own controls. Use MacroQuest's `/windows` command to find names.
 
 `/eqgfx ui native on` keeps EverQuest drawing the stock windows underneath the replacements, to check that they line up.
+
+## Mirror UI
+
+With **Mirror UI** on, every other open window is redrawn in place by the plugin. The stock window stays open underneath, hidden, so clicks, typing, dragging and keybinds still go to the game.
+
+* Most controls are supported: labels, buttons, gauges, lists, drop-downs, edit boxes, item slots, sliders, tabs and text boxes (with the game's colors, pictures and links).
+* Extra drawing some windows do is included: the map, the player window's combat border, compass markers and the extended target highlight.
+* A window with a control or extra drawing the plugin can't handle is left to the game. `/eqgfx ui mirror list` shows which windows are mirrored and, for the rest, what stopped them.
+* Scroll bars and the title bar's close and minimize buttons are ImGui's own, and act on the stock window.
+* Where a mirrored window sits under one the game still draws itself (the map, for example), it is left to the game while they overlap, so stacking and clicks stay the same.
+
+The setting is in the plugin options window under **Native UI**. It is saved with the plugin settings, not in layouts.
 
 ## Button bars
 

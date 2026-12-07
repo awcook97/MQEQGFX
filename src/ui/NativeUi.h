@@ -13,5 +13,9 @@ void NativeUiIncomingChat(const char* line, unsigned long color);
 void NativeUiWriteChat(const char* line, int color);
 void DrawNativeUiOptions();
 void DrawNativeUiDebug();
+void DrawColorOptions();
+void ApplyColorTheme(int index);
+float SkinTextScale();
+void SetSkinTextScale(float scale);
 
 } // namespace eqgfx::ui

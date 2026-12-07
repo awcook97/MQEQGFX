@@ -63,6 +63,9 @@
     <ClCompile Include="src\GfxSettings.cpp">
       <Filter>Source Files\src</Filter>
     </ClCompile>
+    <ClCompile Include="src\Presets.cpp">
+      <Filter>Source Files\src</Filter>
+    </ClCompile>
     <ClCompile Include="src\gpu\effects\AttackFx.cpp">
       <Filter>Source Files\src\gpu\effects</Filter>
     </ClCompile>
@@ -264,6 +267,63 @@
     <ClCompile Include="src\Units.cpp">
       <Filter>Source Files\src</Filter>
     </ClCompile>
+    <ClCompile Include="src\gpu\Bones.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\MeshFX.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\Particles.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\Rig.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\Shells.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\Shimmer.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\Vines.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\VolumeFX.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\Wings.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\effects\Blood.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\effects\BoneFX.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\effects\Demon.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\effects\DemonBody.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\effects\Music.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\effects\RealForms.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\effects\Summons.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ui\MissingBuffs.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ui\Themes.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
+    <ClCompile Include="src\unitframes\BuffTypes.cpp">
+      <Filter>Source Files\</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Detours.h">
@@ -352,6 +412,66 @@
     </ClInclude>
     <ClInclude Include="resource.h">
       <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\Bones.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\MeshFX.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\Particles.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\Rig.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\Shells.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\Shimmer.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\StateGuard.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\Vines.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\VolumeFX.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\Wings.h">
+      <Filter>Source Files\src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\effects\Blood.h">
+      <Filter>Source Files\src\gpu\effects</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\effects\BoneFX.h">
+      <Filter>Source Files\src\gpu\effects</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\effects\Demon.h">
+      <Filter>Source Files\src\gpu\effects</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\effects\DemonBody.h">
+      <Filter>Source Files\src\gpu\effects</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\effects\Music.h">
+      <Filter>Source Files\src\gpu\effects</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\effects\RealForms.h">
+      <Filter>Source Files\src\gpu\effects</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\effects\Summons.h">
+      <Filter>Source Files\src\gpu\effects</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ui\MissingBuffs.h">
+      <Filter>Source Files\src\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ui\Themes.h">
+      <Filter>Source Files\src\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="src\unitframes\BuffTypes.h">
+      <Filter>Source Files\src\unitframes</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

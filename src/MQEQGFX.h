@@ -28,18 +28,32 @@ struct CastEvent
 
 constexpr size_t kMaxCastEvents = 64;
 
+constexpr uint8_t kInterruptSpell = 0;
+constexpr uint8_t kInterruptFizzle = 1;
+
+struct InterruptEvent
+{
+	int      spellId;
+	int      spawnId;
+	uint8_t  kind;
+	uint32_t timestampMs;
+	char     spellName[64];
+};
+
+constexpr size_t kMaxInterruptEvents = 64;
+
 extern std::mutex             s_castMutex;
 extern std::vector<CastEvent> s_castEvents;
+extern std::mutex             s_interruptMutex;
+extern std::vector<InterruptEvent> s_interruptEvents;
 
 void InstallCastTap();
 void RemoveCastTap();
 void PulseCastTap();
 
-#ifdef CEverQuest__StartCasting_x
 extern bool s_castTapInstalled;
 extern bool s_castTapFailed;
 extern bool s_castTrackerOwned;
-#endif
 
 struct DamageEvent
 {
@@ -52,26 +66,23 @@ struct DamageEvent
 	int totalHeal;
 	uint32_t flags;
 	uint32_t timestampMs;
+	uint8_t  source = 0;
+	char     spellName[64] = {};
 };
 
-enum : uint32_t
+constexpr uint8_t kDamageSourceHit = 0;
+constexpr uint8_t kDamageSourceToken = 1;
+
+struct DamageFlagName
 {
-	HealFlag_AltMessage = 0x01,
-	HealFlag_OverTime   = 0x02,
-	HealFlag_Critical   = 0x04,
-	HealFlag_Lucky      = 0x08,
-	HealFlag_Twincast   = 0x10,
-	HealFlag_NoLandMsg1 = 0x20,
-	HealFlag_NoLandMsg2 = 0x40,
+	uint32_t    bit;
+	const char* name;
 };
 
-enum : uint32_t
-{
-	HitFlag_Critical = 0x80,
-	HitFlag_Lucky    = 0x100,
-	HitFlag_Twincast = 0x20000,
-	HitFlag_Locked   = 0x100000,
-};
+extern const DamageFlagName kHitFlagNames[];
+extern const size_t         kHitFlagNameCount;
+extern const DamageFlagName kHealFlagNames[];
+extern const size_t         kHealFlagNameCount;
 
 constexpr size_t kMaxDamageEvents = 256;
 
@@ -80,8 +91,19 @@ extern std::vector<DamageEvent> s_dmgEvents;
 extern std::atomic<bool>        s_dmgDebug;
 extern bool                     s_dmgTapInstalled;
 
+extern bool                     s_tokenTapInstalled;
+
 void InstallDamageTap();
 void RemoveDamageTap();
+void InstallTokenDamageTap();
+void RemoveTokenDamageTap();
+void NoteInterruptLine(const char* line);
+int  InterruptSerial(int spawnId);
+int  ParseSpellToken(const char* token, std::string& name);
+void UnitsNoteCastInterrupt(int spawnId);
+void SpellFxNoteCastInterrupt(int spawnId);
+void WatchCastStart(int spellId, int spawnId, uint32_t castTimeMs);
+void PulseCastInterrupts();
 
 struct MatEvent { std::string a; std::string b; uint32_t tint; };
 
@@ -157,6 +179,8 @@ bool SpellFxEnabled();
 void SetSpellFxEnabled(bool on);
 void SpellFxPlay(int spellId, int casterId, int targetId, uint32_t castMs);
 std::string SpellFxDescribe(int spellId);
+bool SpellFxBonesOnly();
+bool SpellFxAllModels();
 const char* SpellFxLookName(int index);
 void SpellFxPlayLook(int index, int casterId, int targetId, float delay);
 int SpellFxLineCount();
@@ -193,7 +217,20 @@ void LoadGfxSettings();
 void PulseGfxSettings();
 void FlushGfxSettings();
 
-struct FxStats { uint32_t instances, segments; bool ready; const char* error; };
+int         QualityPresetCount();
+const char* QualityPresetName(int index);
+const char* QualityPresetBlurb(int index);
+void        ApplyQualityPreset(int index);
+
+struct FxStats
+{
+	uint32_t    instances = 0, segments = 0;
+	bool        ready = false;
+	const char* error = "";
+	uint32_t    rejected = 0;
+	uint64_t    rejectedTotal = 0;
+	const char* rejectDetail = "";
+};
 FxStats GetFxStats();
 
 void InstallNametagBatch();
@@ -223,9 +260,9 @@ uint32_t EqDrawsLastPulse();
 
 struct AnimationLodOptions
 {
-	bool  enabled = false;
-	float distance = 100.0f;
-	int   maxInterval = 4;
+	bool  enabled = true;
+	float distance = 10.0f;
+	int   maxInterval = 30;
 };
 
 void InstallAnimationLod();
@@ -244,9 +281,9 @@ bool ParticleGpuInstalled();
 bool ParticleGpuEnabled();
 void SetParticleGpuEnabled(bool on);
 const char* ParticleGpuFailReason();
-constexpr int kDefaultParticleBudget = 65536;
 constexpr int kMinParticleBudget = 4096;
 constexpr int kMaxParticleBudget = 1048576;
+constexpr int kDefaultParticleBudget = kMaxParticleBudget;
 void TrimParticleGpu();
 int GetParticleGpuBudget();
 void SetParticleGpuBudget(int particles);
@@ -257,9 +294,12 @@ struct ParticleGpuStats
 {
 	uint32_t    particles = 0, emitters = 0, draws = 0, gatedFrames = 0;
 	const char* ungatedReason = "";
+	uint32_t    rejected = 0;
+	uint64_t    rejectedTotal = 0;
 };
 
 void NoteParticleGpuFrame(bool gated, const char* ungatedReason);
+void NoteParticleGpuRejects(uint32_t count);
 void NoteParticleGpuDraw(uint32_t particles, uint32_t emitters, uint32_t draws);
 void SampleParticleGpuStats();
 ParticleGpuStats GetParticleGpuStats();
@@ -300,9 +340,11 @@ struct GfxOptions
 	bool  testRing;
 	bool  gpuEffects;
 	bool  damageDebug;
+	bool  renderInBackground;
 };
 
 GfxOptions GetGfxOptions();
+bool       EqgfxActive();
 void       SetGfxOptions(const GfxOptions& opts);
 
 struct UnitOptions

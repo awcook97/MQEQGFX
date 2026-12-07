@@ -2,12 +2,20 @@
 
 #include "../../SettingsFile.h"
 #include "../../PatternScan.h"
+#include "../../Detours.h"
 #include "../../Signatures.h"
 #include "SpellFxLooks.h"
+#include "Summons.h"
+#include "RealForms.h"
+#include "BoneFX.h"
+#include "Demon.h"
+#include "Blood.h"
+#include "Music.h"
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +28,49 @@
 
 using namespace eqgfx::gpu;
 using namespace eqgfx::spellfx;
+
+namespace {
+
+struct GroundEntry
+{
+	float x = 0.0f, y = 0.0f, z = 0.0f;
+	float ground = 0.0f;
+};
+
+std::unordered_map<int, GroundEntry> s_groundCache;
+
+float LegacyFeetZ(const PlayerClient* sp)
+{
+	const float h = sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
+	const float gap = sp->Z - sp->FloorHeight;
+	return (gap >= -1.0f && gap <= h) ? sp->FloorHeight : sp->Z;
+}
+
+} // namespace
+
+float SpellFxGroundZ(const PlayerClient* sp)
+{
+	if (!sp)
+		return 0.0f;
+	const int id = static_cast<int>(sp->SpawnID);
+	auto it = s_groundCache.find(id);
+	if (it != s_groundCache.end() && std::fabs(sp->X - it->second.x) <= 0.25f
+		&& std::fabs(sp->Y - it->second.y) <= 0.25f && std::fabs(sp->Z - it->second.z) <= 0.25f)
+		return it->second.ground;
+	if (it == s_groundCache.end() && s_groundCache.size() > 4096)
+		s_groundCache.clear();
+
+	constexpr float kNoFloor = -32000.0f;
+	const float h = sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
+	const float floor = pDisplay ? pDisplay->GetFloorHeight(sp->Y, sp->X, sp->Z + 0.5f, 0.0f) : kNoFloor;
+	GroundEntry& e = s_groundCache[id];
+	e.x = sp->X;
+	e.y = sp->Y;
+	e.z = sp->Z;
+	e.ground = (floor > kNoFloor && floor <= sp->Z + 0.5f && sp->Z - floor <= std::max(h, 6.0f) * 2.0f)
+		? floor : LegacyFeetZ(sp);
+	return e.ground;
+}
 
 namespace {
 
@@ -917,9 +968,15 @@ struct Config
 	int   maxActive = 400;
 	bool  levelScale = true;
 	float levelStrength = 1.0f;
+	int   quality = FxQuality_High;
+	bool  bonesOnly = false;
+	bool  allModels = true;
 
 	AlwaysOnStyle aura;
 };
+
+std::atomic<bool> s_bonesOnly{ false };
+std::atomic<bool> s_allModels{ true };
 
 std::mutex s_cfgMutex;
 Config     s_cfg;
@@ -960,6 +1017,9 @@ void WriteCfg(const Config& c)
 	sec.PutBool("AuraBreathe", c.aura.breathe);
 	sec.PutBool("LevelScale", c.levelScale);
 	sec.PutFloat("LevelStrength", c.levelStrength);
+	sec.PutInt("Quality", c.quality);
+	sec.PutBool("BonesOnly", c.bonesOnly);
+	sec.PutBool("AllModels", c.allModels);
 	eqgfx::settings::json doc = sec.Take();
 	for (const char* key : { "AlwaysOnOpacity", "AlwaysOnMotion", "AlwaysOnFadeAfter", "AlwaysOnFadeTo", "AlwaysOnBreathe" })
 		if (const eqgfx::settings::json* legacy = eqgfx::settings::Global().Find(kIni, key))
@@ -1014,6 +1074,12 @@ void LoadCfg()
 	au.breathe   = eqgfx::settings::Global().GetBool(kIni, "AuraBreathe", au.breathe);
 	c.levelScale    = eqgfx::settings::Global().GetBool(kIni, "LevelScale", c.levelScale);
 	c.levelStrength = std::clamp(eqgfx::settings::Global().GetFloat(kIni, "LevelStrength", c.levelStrength), 0.0f, 1.0f);
+	c.quality = std::clamp(eqgfx::settings::Global().GetInt(kIni, "Quality", c.quality), 0, FxQuality_Count - 1);
+	SetFxQuality(c.quality);
+	c.bonesOnly = eqgfx::settings::Global().GetBool(kIni, "BonesOnly", c.bonesOnly);
+	c.allModels = eqgfx::settings::Global().GetBool(kIni, "AllModels", c.allModels);
+	s_bonesOnly.store(c.bonesOnly);
+	s_allModels.store(c.allModels);
 	std::scoped_lock lock(s_cfgMutex);
 	s_cfg = c;
 }
@@ -1026,6 +1092,8 @@ struct Body
 	bool  valid = false;
 };
 
+constexpr float kBodyKeep = 0.5f;
+
 Body BodyOf(int spawnId)
 {
 	Body b;
@@ -1035,8 +1103,7 @@ Body BodyOf(int spawnId)
 	b.x = sp->X;
 	b.y = sp->Y;
 	const float h = sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
-	const float gap = sp->Z - sp->FloorHeight;
-	b.z = (gap >= -1.0f && gap <= h) ? sp->FloorHeight : sp->Z;
+	b.z = SpellFxGroundZ(sp);
 	b.yaw = kPi * 0.5f - sp->Heading * (2.0f * kPi / 512.0f);
 	b.scale = std::clamp(h / 6.0f, 0.5f, 5.0f);
 	b.valid = true;
@@ -1056,6 +1123,7 @@ struct Active
 	float    aeRange = 0;
 	float    phase = 0;
 	Body     lastA, lastB;
+	float    lastASeen = -1.0e9f, lastBSeen = -1.0e9f;
 	bool     persistent = false;
 	float    fadeStart = -1.0f;
 	bool     seen = true;
@@ -1087,6 +1155,28 @@ float                    s_lastBuffScan = 0.0f;
 struct Recent { int spellId, target; float when; };
 std::vector<Recent> s_recent;
 
+struct Standing { int spellId, target; float when; };
+std::vector<Standing> s_standing;
+
+bool IsTick(int spellId, int target, float now)
+{
+	std::erase_if(s_standing, [now](const Standing& s) { return now - s.when > 30.0f; });
+	for (Standing& s : s_standing)
+		if (s.spellId == spellId && s.target == target)
+		{
+			s.when = now;
+			return true;
+		}
+	s_standing.push_back({ spellId, target, now });
+	return false;
+}
+
+bool HeavyForm(uint32_t form)
+{
+	return form == FxForm_Dome || form == FxForm_Crystal || form == FxForm_Wings || form == FxForm_Vines
+		|| form == FxForm_Thorns;
+}
+
 void PruneRecent(float now)
 {
 	s_recent.erase(std::remove_if(s_recent.begin(), s_recent.end(),
@@ -1114,7 +1204,7 @@ bool InScope(int casterId, const Config& cfg)
 	if (sp == me)
 		return true;
 
-	if (GetDistanceSquared3D(me, sp) > cfg.range * cfg.range)
+	if (Get3DDistanceSquared(me->X, me->Y, me->Z, sp->X, sp->Y, sp->Z) > cfg.range * cfg.range)
 		return false;
 
 	if (cfg.scope >= 2)
@@ -1271,6 +1361,12 @@ void StartCast(int spellId, int caster, int target, uint32_t castMs, bool fromSe
 	if (!cfg.enabled || spellId <= 0 || caster <= 0 || !InScope(caster, cfg))
 		return;
 
+	if (IsBardSong(spellId))
+	{
+		MusicNoteCast(spellId, caster, castMs);
+		return;
+	}
+
 	const Classified& c = Classify(spellId);
 	const float now = FxClockNow();
 	const float castSec = castMs > 100 ? castMs / 1000.0f : 0.0f;
@@ -1280,6 +1376,18 @@ void StartCast(int spellId, int caster, int target, uint32_t castMs, bool fromSe
 
 	if (!c.needsTarget)
 		target = caster;
+
+	for (int i = 0; i < c.count; ++i)
+		if (c.looks[i] == &kRaiseDead)
+		{
+			int risers = 1;
+			if (EQ_Spell* sp = GetSpellByID(spellId))
+				for (int e = 0; e < sp->GetNumEffects(); ++e)
+					if (sp->GetEffectAttrib(e) == SPA_WAKE_DEAD)
+						risers = 3;
+			SummonsNoteCast(spellId, caster, castMs, risers);
+			break;
+		}
 
 	if (cfg.charge && castSec > 0.25f)
 	{
@@ -1304,6 +1412,7 @@ void StartCast(int spellId, int caster, int target, uint32_t castMs, bool fromSe
 
 void Interrupt(const PendingCast& pc)
 {
+	SummonsNoteInterrupt(pc.caster);
 	const float now = FxClockNow();
 	s_active.erase(std::remove_if(s_active.begin(), s_active.end(), [&](const Active& a) {
 		return a.castSerial == pc.serial && (a.birth > now || a.layer->stage == Stage::Charge);
@@ -1563,7 +1672,8 @@ const Pair& ColorsFor(const Active& a)
 Layer Densified(const Layer& src, float intensity)
 {
 	Layer l = src;
-	const float k = 0.5f + intensity;
+	static constexpr float kQualityDensity[FxQuality_Count] = { 0.6f, 0.85f, 1.0f, 1.4f };
+	const float k = (0.5f + intensity) * kQualityDensity[std::clamp(FxQuality(), 0, FxQuality_Count - 1)];
 	auto more = [k](float v) { return std::max(std::round(v * k), 1.0f); };
 	switch (l.form)
 	{
@@ -1593,6 +1703,9 @@ Layer Densified(const Layer& src, float intensity)
 void Emit(const Active& a, const Body& A, const Body& B, float now, float alphaScale, float sizeScale,
 	const AlwaysOnStyle& aura, std::vector<FxInstance>& out)
 {
+	if (s_bonesOnly.load(std::memory_order_relaxed) && a.layer->form != FxForm_Vines && a.layer->form != FxForm_Thorns
+		&& a.layer->form != FxForm_Wings)
+		return;
 	const Layer l = Densified(*a.layer, a.intensity);
 	const bool onCaster = l.stage == Stage::Charge || l.stage == Stage::Release;
 	const Body& at = onCaster ? A : B;
@@ -1674,6 +1787,9 @@ void Emit(const Active& a, const Body& A, const Body& B, float now, float alphaS
 		return;
 	ix.rgba[0] = p.c1.r; ix.rgba[1] = p.c1.g; ix.rgba[2] = p.c1.b; ix.rgba[3] = p.c1.a * alpha;
 	ix.rgba2[0] = p.c2.r; ix.rgba2[1] = p.c2.g; ix.rgba2[2] = p.c2.b; ix.rgba2[3] = p.c2.a * alpha;
+
+	if (RealFormEmit(ix, onCaster ? a.caster : a.target, now, out))
+		return;
 
 	if (l.form == FxForm_Glyph && a.glyphSlot >= 0)
 	{
@@ -1819,14 +1935,38 @@ void SpellFxNoteCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 	StartCast(spellId, spawnId, target, castTimeMs, false);
 }
 
+void SpellFxNoteCastInterrupt(int spawnId)
+{
+	MusicNoteInterrupt(spawnId);
+	for (auto it = s_pending.begin(); it != s_pending.end(); )
+	{
+		if (it->caster == spawnId)
+		{
+			Interrupt(*it);
+			it = s_pending.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
 void SpellFxNoteLanded(int casterId, int targetId, int spellId, bool heal)
 {
 	(void)heal;
+	BoneFxNoteLanded(casterId, targetId, spellId);
 	const Config cfg = Cfg();
 	if (!cfg.enabled || !cfg.landings || spellId <= 0 || targetId <= 0)
 		return;
 	if (!InScope(casterId > 0 ? casterId : targetId, cfg))
 		return;
+
+	if (IsBardSong(spellId))
+	{
+		MusicNoteLanded(casterId, targetId, spellId);
+		return;
+	}
 
 	const float now = FxClockNow();
 	const Classified& cl = Classify(spellId);
@@ -1838,6 +1978,10 @@ void SpellFxNoteLanded(int casterId, int targetId, int spellId, bool heal)
 		if (r.spellId == spellId && (r.target == targetId || r.target == key) && std::fabs(now - r.when) < 2.5f)
 			return;
 	s_recent.push_back({ spellId, key, now });
+
+	EQ_Spell* landed = GetSpellByID(spellId);
+	const bool lasting = landed && (landed->DurationCap > 0 || landed->DurationType > 0);
+	const bool tick = lasting && IsTick(spellId, targetId, now);
 
 	const Classified& c = cl;
 	const int caster = casterId > 0 ? casterId : targetId;
@@ -1853,6 +1997,8 @@ void SpellFxNoteLanded(int casterId, int targetId, int spellId, bool heal)
 			if ((l.stage == Stage::Impact && !cfg.impacts) || (l.stage == Stage::Aura && !cfg.auras))
 				continue;
 			if (l.persist && CoveredByPersist(targetId, cfg))
+				continue;
+			if (tick && HeavyForm(l.form))
 				continue;
 			Push(l, c.pal, caster, targetId, spellId, 0, now + l.delay + travel, StageLife(l, cfg), c.aeRange);
 		}
@@ -1913,8 +2059,20 @@ void PulseSpellFx(std::vector<FxInstance>& out)
 	for (Active& a : s_active)
 	{
 		Body A = BodyOf(a.caster), B = a.target == a.caster ? A : BodyOf(a.target);
-		if (A.valid) a.lastA = A; else A = a.lastA;
-		if (B.valid) a.lastB = B; else B = a.lastB;
+		if (A.valid)
+		{
+			a.lastA = A;
+			a.lastASeen = now;
+		}
+		else if (now - a.lastASeen <= kBodyKeep)
+			A = a.lastA;
+		if (B.valid)
+		{
+			a.lastB = B;
+			a.lastBSeen = now;
+		}
+		else if (now - a.lastBSeen <= kBodyKeep)
+			B = a.lastB;
 		if (!A.valid && !B.valid)
 			continue;
 		if (!B.valid) B = A;
@@ -1945,10 +2103,12 @@ void ForgetSpellFx()
 	s_selfBuffsAt = -1000.0f;
 	s_abilities.clear();
 	s_abilitiesListed = -1000.0f;
+	s_groundCache.clear();
 }
 
 void OnSpellFxSpawnRemoved(int spawnId)
 {
+	s_groundCache.erase(spawnId);
 	s_active.erase(std::remove_if(s_active.begin(), s_active.end(), [&](const Active& a) {
 		return a.persistent && a.target == spawnId;
 	}), s_active.end());
@@ -2003,6 +2163,16 @@ void SpellFxPlay(int spellId, int casterId, int targetId, uint32_t castMs)
 		ScheduleLook(*c.looks[i], c, casterId, target, spellId, serial, now + castSec, travel, cfg);
 }
 
+bool SpellFxBonesOnly()
+{
+	return s_bonesOnly.load(std::memory_order_relaxed);
+}
+
+bool SpellFxAllModels()
+{
+	return s_allModels.load(std::memory_order_relaxed);
+}
+
 std::string SpellFxDescribe(int spellId)
 {
 	const Classified& c = Classify(spellId);
@@ -2033,6 +2203,12 @@ bool SpellFxCommand(const char* szLine)
 		return sp ? sp->ID : 0;
 	};
 
+	if (ci_equals(a1, "raise"))
+	{
+		SummonsDemo(std::clamp(GetIntFromString(a2, 1), 1, 5));
+		WriteChatf("\ag[MQEQGFX]\ax raise: %s", SummonsStatus());
+		return true;
+	}
 	if (ci_equals(a1, "on"))              { c.enabled = true; changed = true; }
 	else if (ci_equals(a1, "off"))        { c.enabled = false; changed = true; ForgetSpellFx(); }
 	else if (ci_equals(a1, "self"))       { c.scope = 0; changed = true; }
@@ -2151,6 +2327,37 @@ void DrawSpellFxOptions()
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("native cast, travel, impact and aura animations, picked from what each spell does");
 
+	static const char* kQuality[] = { "low", "medium", "high", "ultra" };
+	ImGui::SetNextItemWidth(200.0f);
+	if (ImGui::Combo("effect quality", &c.quality, kQuality, FxQuality_Count))
+	{
+		c.quality = std::clamp(c.quality, 0, FxQuality_Count - 1);
+		SetFxQuality(c.quality);
+		changed = true;
+	}
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("low: anti-aliased lines only\nmedium: smoother envelopes, soft cores, finer curves\n"
+			"high: glow halos, hot energy cores, afterimages\nultra: wide halos, shimmer, densest particles and curves for 4K");
+
+	if (ImGui::Checkbox("bones only", &c.bonesOnly))
+	{
+		s_bonesOnly.store(c.bonesOnly);
+		changed = true;
+	}
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("show only effects that attach to a character's moving bones: vines, thorns, roots, wings,\n"
+			"burning fists, frost, runes, smite, sleep, shadow, poison, blood siphon, bone spikes.\n"
+			"Spell looks, class auras, raised skeletons, bard notes and melee swings are hidden.");
+	ImGui::SameLine();
+	if (ImGui::Checkbox("attach to every model", &c.allModels))
+	{
+		s_allModels.store(c.allModels);
+		changed = true;
+	}
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("when a model's bone names aren't known (illusions, animals, new races), find its head, hands,\n"
+			"hips and feet from where its bones sit instead of using a plain capsule");
+
 	static const char* kScope[] = { "only mine", "mine, group and target", "everyone in range" };
 	ImGui::SetNextItemWidth(200.0f);
 	changed |= ImGui::Combo("whose casts", &c.scope, kScope, 3);
@@ -2215,6 +2422,8 @@ void DrawSpellFxOptions()
 		}
 		SaveCfg(c);
 	}
+
+
 }
 
 namespace {

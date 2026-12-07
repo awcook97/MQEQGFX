@@ -1,6 +1,7 @@
 #include "../MQEQGFX.h"
 
 #include "../PatternScan.h"
+#include "../Detours.h"
 #include "../Signatures.h"
 
 #include "eqlib/graphics/Actors.h"
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
+#include <unordered_map>
 
 namespace {
 
@@ -26,10 +28,41 @@ int s_fullRateCount = 0;
 uintptr_t s_updateAddr = 0;
 bool      s_scanned = false;
 
+struct FullUpdate
+{
+	float    x = 0.0f, y = 0.0f, z = 0.0f;
+	uint32_t frame = 0;
+};
+
+std::unordered_map<const void*, FullUpdate> s_lastFull;
+
+constexpr float    kMovedUnits = 5.0f;
+constexpr uint32_t kForgetFrames = 300;
+
 void ResetView()
 {
 	s_fullRateCount = 0;
 	s_haveEye = false;
+}
+
+bool NeedsFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
+{
+	const auto it = s_lastFull.find(actor);
+	if (it == s_lastFull.end())
+		return true;
+	const float dx = pos.X - it->second.x, dy = pos.Y - it->second.y, dz = pos.Z - it->second.z;
+	if (dx * dx + dy * dy + dz * dz > kMovedUnits * kMovedUnits)
+		return true;
+	return s_frame - it->second.frame >= static_cast<uint32_t>(std::max(1, s_opts.maxInterval));
+}
+
+void NoteFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
+{
+	FullUpdate& fu = s_lastFull[actor];
+	fu.x = pos.X;
+	fu.y = pos.Y;
+	fu.z = pos.Z;
+	fu.frame = s_frame;
 }
 
 bool FullRate(const CActor* actor)
@@ -71,6 +104,7 @@ public:
 		if (GetGameState() != GAMESTATE_INGAME)
 		{
 			ResetView();
+			s_lastFull.clear();
 			return Update_Trampoline();
 		}
 
@@ -81,9 +115,13 @@ public:
 		}
 
 		const int every = IntervalFor(actor);
+		const CVector3& pos = actor->GetPosition();
 		if (every <= 1
-			|| (s_frame + static_cast<uint32_t>(reinterpret_cast<uintptr_t>(actor) >> 4)) % every == 0)
+			|| actor->bSpawnScaling
+			|| (s_frame + static_cast<uint32_t>(reinterpret_cast<uintptr_t>(actor) >> 4)) % every == 0
+			|| NeedsFullUpdate(actor, pos))
 		{
+			NoteFullUpdate(actor, pos);
 			NoteActorAnimation(every > 1, false);
 			return Update_Trampoline();
 		}
@@ -137,6 +175,10 @@ void RemoveAnimationLod()
 void PulseAnimationLod()
 {
 	s_framePending = true;
+
+	if (s_frame % 64 == 0)
+		for (auto it = s_lastFull.begin(); it != s_lastFull.end(); )
+			it = (s_frame - it->second.frame > kForgetFrames) ? s_lastFull.erase(it) : std::next(it);
 
 	ResetView();
 	PlayerClient* me = pLocalPlayer.get();

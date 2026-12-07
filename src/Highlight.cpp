@@ -10,16 +10,6 @@
 #include <vector>
 
 namespace {
-constexpr size_t kVtSetMaterialTintAll = 0x230;
-
-using FnSetMaterialTintAll = void(__fastcall*)(void*, const eqlib::RGB*, bool);
-
-template <typename Fn>
-Fn ActorVCall(void* actor, size_t byteOffset)
-{
-	uintptr_t vtable = *reinterpret_cast<uintptr_t*>(actor);
-	return *reinterpret_cast<Fn*>(vtable + byteOffset);
-}
 
 constexpr uint32_t kTintIdentity    = 0xFFFFFFFF;
 constexpr uint32_t kAmbientIdentity = 0xFF000000;
@@ -42,7 +32,7 @@ void ApplyToActor(CActorInterface* actor, uint32_t color, uint32_t mode)
 	if (mode & Highlight_Tint)
 	{
 		const eqlib::RGB tint(color);
-		ActorVCall<FnSetMaterialTintAll>(actor, kVtSetMaterialTintAll)(actor, &tint, true);
+		actor->SetMaterialTintAll(&tint, true);
 	}
 	if (mode & Highlight_Ambient)
 	{
@@ -56,7 +46,7 @@ void RestoreActor(CActorInterface* actor, uint32_t appliedMode)
 	if (appliedMode & Highlight_Tint)
 	{
 		const eqlib::RGB tint(kTintIdentity);
-		ActorVCall<FnSetMaterialTintAll>(actor, kVtSetMaterialTintAll)(actor, &tint, true);
+		actor->SetMaterialTintAll(&tint, true);
 	}
 	if (appliedMode & Highlight_Ambient)
 	{

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <cfloat>
 #include <cstdio>
 #include <string>
 #include <unordered_map>
@@ -41,7 +43,7 @@ void LoadLayouts()
 		l.spacing = settings::AsFloat(get("spacing"), l.spacing);
 		l.columns = settings::AsInt(get("columns"), l.columns);
 		l.opacity = settings::AsFloat(get("opacity"), l.opacity);
-		l.size = l.size > 0.0f ? std::clamp(l.size, 16.0f, 96.0f) : 0.0f;
+		l.size = l.size > 0.0f ? std::clamp(l.size, 16.0f, 192.0f) : 0.0f;
 		l.spacing = std::clamp(l.spacing, 0.0f, 16.0f);
 		l.labels = settings::AsBool(get("labels"), l.labels);
 		l.keys = settings::AsBool(get("keys"), l.keys);
@@ -112,6 +114,69 @@ int SnapColumns(float width, float cell, float gap, int n)
 	return best;
 }
 
+struct AllBars
+{
+	float size = 40.0f;
+	float spacing = 0.0f;
+	int   count = 6;
+	bool  rows = false;
+	bool  loaded = false;
+};
+
+AllBars s_allBars;
+
+bool IsHotbar(const std::string& id)
+{
+	return id.rfind("Hotbar ", 0) == 0 && id.find("##eqgfx") != std::string::npos;
+}
+
+void ApplyToAllHotbars(const AllBars& a, int slots)
+{
+	const int n = std::max(1, slots);
+	const int count = std::clamp(a.count, 1, n);
+	const int columns = a.rows ? (n + count - 1) / count : count;
+	for (int i = 1; i <= MAX_HOTBUTTON_WNDS; ++i)
+	{
+		char id[32];
+		std::snprintf(id, sizeof(id), "Hotbar %d##eqgfx", i);
+		BarLayout& l = LayoutFor(id);
+		l.size = std::clamp(a.size, 16.0f, 192.0f);
+		l.spacing = std::clamp(a.spacing, 0.0f, 16.0f);
+		l.columns = columns;
+		s_resize.insert(id);
+	}
+	SaveLayouts();
+}
+
+void AllHotbarsMenu()
+{
+	if (!s_allBars.loaded)
+	{
+		const BarLayout& l = *s_bar.layout;
+		s_allBars.size = CellSize(l, s_bar.nativeSize);
+		s_allBars.spacing = l.spacing;
+		s_allBars.count = l.columns > 0 ? l.columns : s_bar.stockColumns;
+		s_allBars.loaded = true;
+	}
+	ImGui::SetNextItemWidth(160.0f);
+	ImGui::SliderFloat("size##all", &s_allBars.size, 16.0f, 192.0f, "%.0f px");
+	ImGui::SetNextItemWidth(160.0f);
+	ImGui::SliderFloat("spacing##all", &s_allBars.spacing, 0.0f, 16.0f, "%.0f px");
+	int mode = s_allBars.rows ? 1 : 0;
+	ImGui::RadioButton("columns##all", &mode, 0);
+	ImGui::SameLine();
+	ImGui::RadioButton("rows##all", &mode, 1);
+	s_allBars.rows = mode == 1;
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(90.0f);
+	ImGui::SliderInt("##allcount", &s_allBars.count, 1, std::max(1, s_bar.count));
+	if (ImGui::Button("apply to all hotbars"))
+		ApplyToAllHotbars(s_allBars, s_bar.count);
+	ImGui::SameLine();
+	if (ImGui::Button("defaults##all"))
+		s_allBars = AllBars{ CellSize(BarLayout{}, s_bar.nativeSize), 0.0f, s_bar.stockColumns, false, true };
+}
+
 void LayoutMenu()
 {
 	BarLayout& l = *s_bar.layout;
@@ -119,7 +184,7 @@ void LayoutMenu()
 
 	float size = CellSize(l, s_bar.nativeSize);
 	ImGui::SetNextItemWidth(160.0f);
-	if (ImGui::SliderFloat("size", &size, 16.0f, 96.0f, "%.0f px"))
+	if (ImGui::SliderFloat("size", &size, 16.0f, 192.0f, "%.0f px"))
 	{
 		l.size = size;
 		changed = true;
@@ -166,6 +231,14 @@ void LayoutMenu()
 		l.columns = s_bar.stockColumns;
 		changed = true;
 		s_resize.insert(s_bar.id);
+	}
+
+	if (IsHotbar(s_bar.id))
+	{
+		if (ImGui::CollapsingHeader("edit all hotbars"))
+			AllHotbarsMenu();
+		else
+			s_allBars.loaded = false;
 	}
 
 	if (changed)
@@ -327,7 +400,7 @@ void SpellTooltip(const EQ_Spell* spell, int msLeft, bool buff, const char* cast
 	ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
 
 	const bool good = spell->IsBeneficialSpell();
-	ImGui::TextColored(good ? ImVec4(0.55f, 0.9f, 0.55f, 1.0f) : ImVec4(0.95f, 0.5f, 0.45f, 1.0f), "%s", spell->Name);
+	ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(good ? Colors().good : Colors().bad), "%s", spell->Name);
 
 	const int cls = pLocalPlayer ? pLocalPlayer->GetClass() : 0;
 	const int level = cls > 0 && cls <= MAX_CLASSES ? spell->ClassLevel[cls] : 0;
@@ -400,8 +473,69 @@ void IconText(ImDrawList* dl, ImVec2 center, const char* text, ImU32 color)
 {
 	const ImVec2 size = ImGui::CalcTextSize(text);
 	const ImVec2 at(center.x - size.x * 0.5f, center.y - size.y * 0.5f);
-	dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 220), text);
+	dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), Colors().textShadow, text);
 	dl->AddText(at, color, text);
+}
+
+void ButtonLabel(ImDrawList* dl, ImVec2 min, ImVec2 max, const char* text, bool overIcon, ImU32 color)
+{
+	if (!text || !*text)
+		return;
+	ImFont* font = ImGui::GetFont();
+	const float w = std::max(max.x - min.x - 4.0f, 4.0f);
+	const float h = max.y - min.y;
+	const float size = std::clamp(h * (overIcon ? 0.24f : 0.30f), 9.0f, 15.0f);
+	const int maxLines = overIcon ? 2 : 3;
+
+	const char* end = text + std::strlen(text);
+	std::vector<std::pair<const char*, const char*>> lines;
+	const char* p = text;
+	while (p < end && static_cast<int>(lines.size()) < maxLines)
+	{
+		while (p < end && *p == ' ')
+			++p;
+		if (p >= end)
+			break;
+		const char* brk = font->CalcWordWrapPosition(size, p, end, w);
+		if (brk <= p)
+			brk = p + 1;
+		lines.emplace_back(p, brk);
+		p = brk;
+	}
+	if (lines.empty())
+		return;
+
+	std::string last;
+	if (p < end)
+	{
+		const char* ls = lines.back().first;
+		last.assign(ls, lines.back().second);
+		while (!last.empty() && font->CalcTextSizeA(size, FLT_MAX, 0.0f, (last + "...").c_str()).x > w)
+			last.pop_back();
+		while (!last.empty() && last.back() == ' ')
+			last.pop_back();
+		last += "...";
+	}
+
+	const float lineH = size + 1.0f;
+	const float blockH = lineH * static_cast<float>(lines.size());
+	const float top = overIcon ? max.y - blockH - 2.0f : (min.y + max.y - blockH) * 0.5f;
+	dl->PushClipRect(min, max, true);
+	if (overIcon)
+		dl->AddRectFilled(ImVec2(min.x + 1.0f, top - 1.0f), ImVec2(max.x - 1.0f, max.y - 1.0f), Colors().labelBack);
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		const bool useLast = !last.empty() && i + 1 == lines.size();
+		const char* b = useLast ? last.c_str() : lines[i].first;
+		const char* e = useLast ? last.c_str() + last.size() : lines[i].second;
+		while (e > b && e[-1] == ' ')
+			--e;
+		const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, b, e);
+		const ImVec2 at(std::floor((min.x + max.x - ts.x) * 0.5f), std::floor(top + lineH * static_cast<float>(i)));
+		dl->AddText(font, size, ImVec2(at.x + 1.0f, at.y + 1.0f), Colors().textShadow, b, e);
+		dl->AddText(font, size, at, color, b, e);
+	}
+	dl->PopClipRect();
 }
 
 void DrawCooldownOverlay(ImDrawList* dl, ImVec2 min, ImVec2 max, uint32_t leftMs, uint32_t totalMs)
@@ -411,7 +545,7 @@ void DrawCooldownOverlay(ImDrawList* dl, ImVec2 min, ImVec2 max, uint32_t leftMs
 	CooldownSweep(dl, min, max, static_cast<float>(leftMs) / totalMs, Colors().cooldown);
 	char text[16];
 	FormatCooldown(leftMs, text, sizeof(text));
-	IconText(dl, ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f), text, IM_COL32(255, 255, 255, 255));
+	IconText(dl, ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f), text, Colors().iconText);
 }
 
 uint32_t Countdown(const std::string& key, uint32_t readingMs, uint32_t& totalMs, uint32_t toleranceMs)

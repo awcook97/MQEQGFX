@@ -1,9 +1,11 @@
+#include "ui/MissingBuffs.h"
 #include "MQEQGFX.h"
 #include "SettingsFile.h"
 #include "ui/NativeUi.h"
 
 #include "model/pfs.h"
 #include "model/wld.h"
+#include "Detours.h"
 
 #include <imgui.h>
 
@@ -834,9 +836,12 @@ void SkinModel(const eqgfx::eqg::Model& base, const std::vector<std::array<float
 
 PLUGIN_API void OnUpdateImGui()
 {
-	eqgfx::ui::DrawNativeUi();
+	if (EqgfxActive())
+	{
+		eqgfx::ui::DrawNativeUi();
+		DrawAttackOverlay();
+	}
 	DrawUnitsUI();
-	DrawAttackOverlay();
 	DrawDebugWindow();
 
 	static eqgfx::eqg::Model rtBase;

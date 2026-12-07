@@ -45,6 +45,46 @@ local lastBurst = {}
 
 local dotCache = {}
 
+local hitFlags  = (eqgfx.hit_flags and next(eqgfx.hit_flags)) and eqgfx.hit_flags or types.HitFlags
+local healFlags = (eqgfx.heal_flags and next(eqgfx.heal_flags)) and eqgfx.heal_flags or types.HealFlags
+
+local HIT_TAGS = {
+  { 'crit', 'Crit' }, { 'lucky', 'Lucky' }, { 'twincast', 'Twincast' },
+  { 'wild_rampage', 'Wild Rampage' }, { 'rampage', 'Rampage' }, { 'flurry', 'Flurry' },
+  { 'double_bow_shot', 'Double Bow' }, { 'riposte', 'Riposte' }, { 'lucky_riposte', 'Lucky Riposte' },
+  { 'finishing_blow', 'Finishing Blow' }, { 'crippling_blow', 'Crippling Blow' },
+  { 'assassinate', 'Assassinate' }, { 'deadly_strike', 'Deadly Strike' },
+  { 'slay_undead', 'Slay Undead' }, { 'headshot', 'Headshot' }, { 'strikethrough', 'Strikethrough' },
+  { 'shield_block', 'Shield Block' }, { 'staff_block', 'Staff Block' },
+}
+
+local HEAL_TAGS = {
+  { 'crit', 'Crit' }, { 'lucky', 'Lucky' }, { 'twincast', 'Twincast' },
+  { 'overtime_channel', 'Channeled' },
+}
+
+local function flag_tags(ev)
+  local flags = ev.flags or 0
+  if flags == 0 then return nil end
+  local values = ev.heal and healFlags or hitFlags
+  local list = ev.heal and HEAL_TAGS or HIT_TAGS
+  local out
+  for _, t in ipairs(list) do
+    local bitval = values[t[1]]
+    if bitval and bit.band(flags, bitval) ~= 0 then
+      out = out or {}
+      out[#out + 1] = t[2]
+    end
+  end
+  return out
+end
+
+local function has_flag(ev, name)
+  local values = ev.heal and healFlags or hitFlags
+  local bitval = values[name]
+  return bitval ~= nil and bit.band(ev.flags or 0, bitval) ~= 0
+end
+
 local MAX_FLOATERS = 500
 
 local animNow       = mq.gettime() / 1000
@@ -72,7 +112,7 @@ local function classify(ev, cfg, myID, petID)
   local kind
   if ev.heal then
     kind = types.Kind.HEALS
-  elseif ev.isDotTick then
+  elseif ev.source == 'message' or has_flag(ev, 'overtime') then
     kind = types.Kind.DOTS
   elseif ev.spellID and ev.spellID > 0 then
     if ev.damage <= 0 then return nil end
@@ -132,15 +172,28 @@ local function spawn_floater(cfg, source, kind, anchorID, ev, dist)
   else
     text = fmt_amount(cfg, ev.damage)
   end
-  if cfg.text.showSpellName and ev.spellID and ev.spellID > 0
+  if cfg.text.showSpellName
       and (kind == types.Kind.SPELLS or kind == types.Kind.DOTS or kind == types.Kind.HEALS) then
-    pcall(function() sub = mq.TLO.Spell(ev.spellID).Name() end)
+    if ev.spellName and ev.spellName ~= '' then
+      sub = ev.spellName
+    elseif ev.spellID and ev.spellID > 0 then
+      pcall(function() sub = mq.TLO.Spell(ev.spellID).Name() end)
+    end
+  end
+
+  local tags = cfg.text.showFlags and kind ~= types.Kind.MISSES and flag_tags(ev) or nil
+  if tags then
+    local line = table.concat(tags, ' ')
+    sub = sub and (sub .. ' ' .. line) or line
   end
 
   local size = cfg.text.size
   if cfg.text.scaleWithDamage and kind ~= types.Kind.MISSES and ev.damage > 0 then
     local f = clamp01(ev.damage / math.max(cfg.text.bigAt, 1))
     size = size * (1 + (cfg.text.bigScale - 1) * f)
+  end
+  if kind ~= types.Kind.MISSES and has_flag(ev, 'crit') then
+    size = size * (cfg.text.critScale or 1)
   end
   local dscale = distscale.factor(cfg.distScale, dist)
   size = size * dscale
@@ -200,26 +253,6 @@ local function intake(cfg)
   for _, ev in ipairs(events) do
     handle_event(ev, cfg, myID, petID, tgtID)
   end
-end
-
-local function to_dmg(s) return tonumber((tostring(s):gsub('[^%d]', ''))) end
-
-local function spawn_id(name, myID, myName)
-  if not name or name == '' then return 0 end
-  if name == 'You' or name == 'you' or name == myName then return myID end
-  local id = mq.TLO.Spawn('=' .. name).ID()
-  return id or 0
-end
-
-local function feed_dot(cfg, casterID, targetID, dmg)
-  if not cfg.enabled or not dmg or dmg <= 0 or targetID == 0 then return end
-  if pause.active(cfg.pause) then return end
-  local myID = mq.TLO.Me.ID() or 0
-  local petID = mq.TLO.Me.Pet.ID() or 0
-  local tgtID = mq.TLO.Target.ID() or 0
-  handle_event({ attackerID = casterID, targetID = targetID, damage = dmg,
-                 spellID = 0, skill = 0, heal = false, isDotTick = true },
-               cfg, myID, petID, tgtID)
 end
 
 local OVERLAY_FLAGS = bit.bor(
@@ -370,18 +403,6 @@ local function draw()
 end
 
 mq.imgui.init('eqgfx_dmgnums', draw)
-
-mq.event('dn_dot_mine', '#1# has taken #2# damage from your #3#.#*#', function(_, target, dmgStr)
-  local cfg = settings.data
-  local myID, myName = mq.TLO.Me.ID() or 0, mq.TLO.Me.CleanName() or ''
-  feed_dot(cfg, myID, spawn_id(target, myID, myName), to_dmg(dmgStr))
-end)
-
-mq.event('dn_dot_other', '#1# has taken #2# damage from #3# by #4#.#*#', function(_, target, dmgStr, caster)
-  local cfg = settings.data
-  local myID, myName = mq.TLO.Me.ID() or 0, mq.TLO.Me.CleanName() or ''
-  feed_dot(cfg, spawn_id(caster, myID, myName), spawn_id(target, myID, myName), to_dmg(dmgStr))
-end)
 
 mq.bind('/dnmenu', function() menu.toggle() end)
 

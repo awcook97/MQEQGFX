@@ -1,6 +1,7 @@
 #include "../MQEQGFX.h"
 
 #include "../PatternScan.h"
+#include "../Detours.h"
 #include "../Signatures.h"
 
 #include "eqlib/graphics/GraphicsEngine.h"
@@ -62,6 +63,8 @@ constexpr uint32_t kFVF             = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SP
 constexpr uint32_t kVertsPerGlyph   = 4;
 constexpr uint32_t kGlyphBytes      = kVertsPerGlyph * sizeof(FONT_D3DTLVERTEX);
 constexpr uint32_t kMinBuildGlyphs  = 10;
+constexpr uint32_t kScratchSlack    = 4;
+constexpr float    kMaxScreenCoord  = 32768.0f;
 constexpr uint32_t kMaxQuadsPerDraw = 10922;
 constexpr uint32_t kVBUsage         = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
 constexpr int      kVBTag           = 7;
@@ -78,24 +81,11 @@ bool s_installFailed = false;
 std::atomic<bool> s_enabled{ true };
 const char* s_failReason = "";
 
-constexpr const char* kUnsupported = "not supported on this client version";
-constexpr const char* kConflict    = "conflicts with another plugin";
-
-void Unsupported(const char* detail)
-{
-	DebugSpewAlwaysFile("MQEQGFX: nametag batching: %s", detail);
-	s_failReason = kUnsupported;
-}
-
-void Conflict(const char* detail)
-{
-	DebugSpewAlwaysFile("MQEQGFX: nametag batching: %s", detail);
-	s_failReason = kConflict;
-}
-
 std::atomic<uint32_t> s_statTags{ 0 };
 std::atomic<uint32_t> s_statDraws{ 0 };
 std::atomic<uint32_t> s_statRebuilds{ 0 };
+std::atomic<uint32_t> s_statBadQuads{ 0 };
+std::atomic<uint32_t> s_statBadRuns{ 0 };
 
 CRender* Render()                 { return s_api.renderSlot ? *s_api.renderSlot : nullptr; }
 CFontManager* FontManager()       { return s_api.fontMgrSlot ? *s_api.fontMgrSlot : nullptr; }
@@ -108,6 +98,7 @@ using eqgfx::scan::Module;
 using eqgfx::scan::Rip;
 namespace sig = eqgfx::sig;
 inline uintptr_t Scan(const Module& m, const char* sig) { return eqgfx::scan::Find(m, sig); }
+inline uintptr_t Scan(const Module& m, const eqgfx::scan::SigList& sig) { return eqgfx::scan::Find(m, sig); }
 
 uintptr_t* FindTextVtable(const Module& m, uintptr_t build, uintptr_t prepare, uintptr_t render)
 {
@@ -128,7 +119,7 @@ bool Resolve()
 	if (s_resolveFailed) return false;
 
 	const Module m = eqgfx::scan::Graphics();
-	auto fail = [](const char* why) { Unsupported(why); s_resolveFailed = true; return false; };
+	auto fail = [](const char* why) { s_failReason = why; s_resolveFailed = true; return false; };
 	if (!m.base || !m.size)
 		return fail("EQGraphics not loaded");
 
@@ -147,7 +138,7 @@ bool Resolve()
 	const uintptr_t instance  = Scan(m, sig::C2DPrimitiveManager__Instance);
 	if (!flush || !setStream || !setTex || !setFVF || !setIdx || !getFont || !createVB || !releaseVB
 		|| !build || !prepare || !render || !drawPage || !instance)
-		return fail("nametag batching is unavailable on this client");
+		return fail("a signature did not match this client");
 
 	s_api.flush       = reinterpret_cast<fnFlush>(flush);
 	s_api.setStream   = reinterpret_cast<fnSetStreamSource>(setStream);
@@ -160,18 +151,33 @@ bool Resolve()
 	s_api.buildGlyphs = reinterpret_cast<fnBuildGlyphs>(build);
 
 	auto rip = [&m](uintptr_t fn, const sig::RipRef& r) { return Rip(m, fn + r.insn, r.disp, r.len); };
-	const uintptr_t fontMgrSlot = rip(build, sig::pinstCFontManager);
+	auto ripMovRcx = [&m](uintptr_t fn, const sig::RipRef& a, const sig::RipRef& b) -> uintptr_t
+	{
+		if (!fn)
+			return 0;
+		for (const sig::RipRef* r : { &a, &b })
+		{
+			const uintptr_t at = fn + r->insn;
+			if (at + 3 > m.base + m.size)
+				continue;
+			const auto* p = reinterpret_cast<const uint8_t*>(at);
+			if (p[0] == 0x48 && p[1] == 0x8B && p[2] == 0x0D)
+				return Rip(m, at, r->disp, r->len);
+		}
+		return 0;
+	};
+	const uintptr_t fontMgrSlot = ripMovRcx(build, sig::pinstCFontManager, sig::pinstCFontManagerAlt);
 	const uintptr_t renderSlot  = rip(drawPage, sig::pinstCRender);
 	const uintptr_t mgr         = rip(instance, sig::__DebugLineBuffer);
 	if (!fontMgrSlot || !renderSlot || !mgr)
-		return fail("nametag batching is unavailable on this client");
+		return fail("a signature did not match this client");
 	s_api.fontMgrSlot = reinterpret_cast<CFontManager**>(fontMgrSlot);
 	s_api.renderSlot  = reinterpret_cast<CRender**>(renderSlot);
 	s_api.mgr         = reinterpret_cast<C2DPrimitiveManager*>(mgr);
 
 	s_api.vtable = FindTextVtable(m, build, prepare, render);
 	if (!s_api.vtable)
-		return fail("nametag text renderer unavailable on this client");
+		return fail("nametag text vtable not found");
 
 	if (const uintptr_t uiBuild = Scan(m, sig::CTextObject__BuildGlyphs))
 	{
@@ -212,6 +218,38 @@ uint32_t CollectRuns(const CTextObjectBase* obj, std::vector<Run>& runs)
 	return total;
 }
 
+bool GoodVertex(const FONT_D3DTLVERTEX& v)
+{
+	return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w)
+		&& std::fabs(v.x) <= kMaxScreenCoord && std::fabs(v.y) <= kMaxScreenCoord;
+}
+
+void SanitizeQuads(FONT_D3DTLVERTEX* v, size_t count)
+{
+	uint32_t bad = 0;
+	for (size_t q = 0; q + kVertsPerGlyph <= count; q += kVertsPerGlyph)
+	{
+		bool ok = true;
+		for (uint32_t k = 0; k < kVertsPerGlyph && ok; ++k)
+			ok = GoodVertex(v[q + k]);
+		if (ok)
+			continue;
+		for (uint32_t k = 0; k < kVertsPerGlyph; ++k)
+			v[q + k] = FONT_D3DTLVERTEX{ 0.0f, 0.0f, 0.0f, 1.0f, 0u, 0u, 0.0f, 0.0f };
+		++bad;
+	}
+	if (bad)
+		s_statBadQuads.fetch_add(bad, std::memory_order_relaxed);
+}
+
+uint32_t RunVerts(const std::vector<Run>& runs)
+{
+	uint32_t n = 0;
+	for (const Run& r : runs)
+		n += r.glyphs * kVertsPerGlyph;
+	return n;
+}
+
 std::unordered_map<const CTextObjectBase*, Shadow> s_shadows;
 std::vector<const CTextObjectBase*> s_order;
 std::vector<FONT_D3DTLVERTEX> s_scratch;
@@ -235,7 +273,7 @@ bool UpdateShadow(CTextObjectBase* obj)
 	if (sh.valid && !obj->m_dirty && sh.length == length)
 		return !sh.verts.empty();
 
-	const size_t need = std::max(length, kMinBuildGlyphs) * kVertsPerGlyph;
+	const size_t need = static_cast<size_t>(std::max(length, kMinBuildGlyphs)) * kVertsPerGlyph * kScratchSlack;
 	if (s_scratch.size() < need)
 		s_scratch.resize(need);
 	for (CTextPageRun* r = obj->m_pageRuns; r; r = r->pNext)
@@ -259,6 +297,7 @@ bool UpdateShadow(CTextObjectBase* obj)
 		sh.runs.clear();
 		return false;
 	}
+	SanitizeQuads(s_scratch.data(), verts);
 	sh.verts.assign(s_scratch.begin(), s_scratch.begin() + static_cast<ptrdiff_t>(verts));
 	s_statRebuilds.fetch_add(1, std::memory_order_relaxed);
 	return total > 0;
@@ -367,7 +406,7 @@ bool Upload(PassVB& p, const Shadow* const* list, size_t n)
 		return false;
 
 	void* mapped = nullptr;
-	if (FAILED(p.vb->Lock(0, total, &mapped, D3DLOCK_DISCARD)) || !mapped)
+	if (FAILED(p.vb->Lock(0, total, &mapped, D3DLOCK_DISCARD, false)) || !mapped)
 		return false;
 	auto* dst = static_cast<FONT_D3DTLVERTEX*>(mapped);
 	for (size_t i = 0; i < n; ++i)
@@ -375,11 +414,12 @@ bool Upload(PassVB& p, const Shadow* const* list, size_t n)
 		std::memcpy(dst, list[i]->verts.data(), list[i]->verts.size() * sizeof(FONT_D3DTLVERTEX));
 		dst += list[i]->verts.size();
 	}
-	p.vb->Unlock();
+	p.vb->Unlock(false);
 	return true;
 }
 
-uint32_t DrawRange(const PassVB& p, const Shadow* const* list, const int* fonts, size_t n, uint32_t base)
+uint32_t DrawRange(const PassVB& p, const Shadow* const* list, const int* fonts, const uint32_t* counts, size_t n,
+	uint32_t base)
 {
 	CRender* render = Render();
 	CFontManager* fontMgr = FontManager();
@@ -408,6 +448,14 @@ uint32_t DrawRange(const PassVB& p, const Shadow* const* list, const int* fonts,
 
 	for (size_t i = 0; i < n; ++i)
 	{
+		if (RunVerts(list[i]->runs) != counts[i])
+		{
+			flushGroup();
+			vertCursor += counts[i];
+			groupStart = vertCursor;
+			s_statBadRuns.fetch_add(1, std::memory_order_relaxed);
+			continue;
+		}
 		const CCachedFont* font = s_api.getFont(fontMgr, static_cast<uint32_t>(fonts[i]));
 		for (const Run& r : list[i]->runs)
 		{
@@ -445,17 +493,20 @@ bool DrawBatch()
 	}
 	std::vector<const Shadow*> list;
 	std::vector<int> fonts;
+	std::vector<uint32_t> counts;
 	list.reserve(s_order.size());
 	fonts.reserve(s_order.size());
+	counts.reserve(s_order.size());
 	for (const CTextObjectBase* obj : s_order)
 	{
 		const Shadow& sh = s_shadows[obj];
 		list.push_back(&sh);
 		fonts.push_back(sh.font);
+		counts.push_back(static_cast<uint32_t>(sh.verts.size()));
 	}
 	if (!Upload(s_tagVB, list.data(), list.size()))
 		return false;
-	const uint32_t draws = DrawRange(s_tagVB, list.data(), fonts.data(), list.size(), 0);
+	const uint32_t draws = DrawRange(s_tagVB, list.data(), fonts.data(), counts.data(), list.size(), 0);
 	s_statTags.store(static_cast<uint32_t>(s_order.size()), std::memory_order_relaxed);
 	s_statDraws.store(draws, std::memory_order_relaxed);
 	return true;
@@ -538,6 +589,7 @@ std::unordered_map<const CTextObjectBase*, UiMerge> s_uiHeads;
 std::unordered_set<const CTextObjectBase*>          s_uiSkip;
 std::vector<const Shadow*>                          s_uiList;
 std::vector<int>                                    s_uiFonts;
+std::vector<uint32_t>                               s_uiCounts;
 
 std::atomic<uint32_t> s_uiStatMerged{ 0 };
 std::atomic<uint32_t> s_uiStatDrawsSaved{ 0 };
@@ -554,8 +606,8 @@ void UiBuild_Hook(CTextObjectBase* obj, FONT_D3DTLVERTEX* verts)
 	}
 
 	const uint32_t length = static_cast<uint32_t>(obj->m_text.length());
-	const size_t need = std::max({ length, static_cast<uint32_t>(std::max(obj->m_maxLength, 0)), kMinBuildGlyphs })
-		* kVertsPerGlyph;
+	const size_t need = static_cast<size_t>(std::max({ length, static_cast<uint32_t>(std::max(obj->m_maxLength, 0)),
+		kMinBuildGlyphs })) * kVertsPerGlyph * kScratchSlack;
 	if (s_uiScratch.size() < need)
 		s_uiScratch.resize(need);
 
@@ -564,7 +616,8 @@ void UiBuild_Hook(CTextObjectBase* obj, FONT_D3DTLVERTEX* verts)
 	Shadow& sh = s_uiShadows[obj];
 	sh.runs.clear();
 	const uint32_t total = CollectRuns(obj, sh.runs);
-	const size_t count = std::min(static_cast<size_t>(total) * kVertsPerGlyph, need);
+	const size_t count = std::min(static_cast<size_t>(total) * kVertsPerGlyph, s_uiScratch.size());
+	SanitizeQuads(s_uiScratch.data(), count);
 
 	std::memcpy(verts, s_uiScratch.data(), count * sizeof(FONT_D3DTLVERTEX));
 
@@ -607,6 +660,7 @@ void PlanUiPass()
 	s_uiSkip.clear();
 	s_uiList.clear();
 	s_uiFonts.clear();
+	s_uiCounts.clear();
 
 	if ((s_uiPass & 127) == 0)
 	{
@@ -650,6 +704,7 @@ void PlanUiPass()
 			}
 			s_uiList.push_back(sh);
 			s_uiFonts.push_back(o->m_font);
+			s_uiCounts.push_back(static_cast<uint32_t>(sh->verts.size()));
 			vertex += static_cast<uint32_t>(sh->verts.size());
 		}
 
@@ -664,6 +719,7 @@ void PlanUiPass()
 		{
 			s_uiList.resize(first);
 			s_uiFonts.resize(first);
+			s_uiCounts.resize(first);
 			vertex = base;
 		}
 		i = std::max(j, i + 1);
@@ -691,7 +747,8 @@ void UiRender_Hook(CTextObjectBase* obj)
 		return s_api.origRender(obj);
 
 	const UiMerge& m = it->second;
-	const uint32_t draws = DrawRange(s_uiVB, s_uiList.data() + m.first, s_uiFonts.data() + m.first, m.count, m.base);
+	const uint32_t draws = DrawRange(s_uiVB, s_uiList.data() + m.first, s_uiFonts.data() + m.first,
+		s_uiCounts.data() + m.first, m.count, m.base);
 
 	uint32_t wouldHave = 0;
 	for (size_t k = 0; k < m.count; ++k)
@@ -795,7 +852,7 @@ void InstallNametagBatch()
 	{
 		if (preparePatched)
 			UnpatchSlot(s_api.vtable, kPrepareVBSlot);
-		Conflict("could not hook the nametag renderer");
+		s_failReason = "could not patch the nametag vtable";
 		s_installFailed = true;
 		return;
 	}
@@ -892,6 +949,8 @@ bool NametagBatchCommand(const char* szLine)
 		s_statRebuilds.exchange(0));
 	WriteChatf("\ag[MQEQGFX]\ax the client issued %u draws last pulse (all of it: world, UI, text)",
 		s_eqDraws.load());
+	if (const uint32_t q = s_statBadQuads.exchange(0), r = s_statBadRuns.exchange(0); q || r)
+		WriteChatf("\ag[MQEQGFX]\ax \aobad text geometry dropped since last asked: %u glyph quads, %u strings\ax", q, r);
 	WriteChatf("\ag[MQEQGFX]\ax /eqgfx nametags on|off - draw every nametag from one buffer instead of one draw per tag");
 	return true;
 }
@@ -907,13 +966,15 @@ bool UiTextBatchCommand(const char* szLine)
 	{
 		WriteChatf("\ag[MQEQGFX]\ax UI text batching \arnot active\ax - %s",
 			!s_installed ? (*s_failReason ? s_failReason : "not installed yet")
-			             : kUnsupported);
+			             : "the UI text vtable was not found on this client");
 		return true;
 	}
 	WriteChatf("\ag[MQEQGFX]\ax UI text batching %s | since last asked: %u strings merged, %u draws saved | "
 		"%zu strings cached | client draws last pulse: %u",
 		s_uiEnabled.load() ? "\agon\ax" : "\ayoff\ax", s_uiStatMerged.exchange(0),
 		s_uiStatDrawsSaved.exchange(0), s_uiShadows.size(), s_eqDraws.load());
+	if (const uint32_t q = s_statBadQuads.exchange(0), r = s_statBadRuns.exchange(0); q || r)
+		WriteChatf("\ag[MQEQGFX]\ax \aobad text geometry dropped since last asked: %u glyph quads, %u strings\ax", q, r);
 	WriteChatf("\ag[MQEQGFX]\ax /eqgfx uitext on|off - adjacent strings drawn together instead of one draw each");
 	return true;
 }
@@ -956,4 +1017,6 @@ void ResetTextBatchCaches()
 	s_statRebuilds.store(0);
 	s_uiStatMerged.store(0);
 	s_uiStatDrawsSaved.store(0);
+	s_statBadQuads.store(0);
+	s_statBadRuns.store(0);
 }

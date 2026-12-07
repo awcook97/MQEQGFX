@@ -297,6 +297,149 @@ CAltAbilityData* FindAA(const std::string& name)
 	return nullptr;
 }
 
+int AAIcon(const CAltAbilityData* ability)
+{
+	if (!ability || ability->SpellID <= 0)
+		return -1;
+	const EQ_Spell* spell = GetSpellByID(ability->SpellID);
+	return spell && spell->SpellIcon > 0 ? spell->SpellIcon : -1;
+}
+
+CAltAbilityData* AAByGroup(int group)
+{
+	if (!pAltAdvManager || !pLocalPC || group <= 0)
+		return nullptr;
+	if (CAltAbilityData* owned = pAltAdvManager->GetOwnedAbilityFromGroupID(pLocalPC, group))
+		return owned;
+	if (!pAltAdvManager->abilities)
+		return nullptr;
+	for (CAltAbilityData** it = pAltAdvManager->abilities->WalkFirst(); it; it = pAltAdvManager->abilities->WalkNext(it))
+		if (*it && (*it)->GroupID == group)
+			return *it;
+	return nullptr;
+}
+
+std::string_view Trim(std::string_view v)
+{
+	while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r'))
+		v.remove_prefix(1);
+	while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r'))
+		v.remove_suffix(1);
+	return v;
+}
+
+std::string_view Word(std::string_view& v)
+{
+	v = Trim(v);
+	if (!v.empty() && v.front() == '"')
+	{
+		const size_t end = v.find('"', 1);
+		const std::string_view w = v.substr(1, end == std::string_view::npos ? std::string_view::npos : end - 1);
+		v = end == std::string_view::npos ? std::string_view() : v.substr(end + 1);
+		return w;
+	}
+	const size_t end = v.find_first_of(" \t");
+	const std::string_view w = v.substr(0, end);
+	v = end == std::string_view::npos ? std::string_view() : v.substr(end);
+	return w;
+}
+
+bool IsNumber(std::string_view v)
+{
+	return !v.empty() && std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+ButtonIcon IconFromName(const std::string& name, bool tryAA, bool trySpell, bool tryItem, int& icon)
+{
+	if (name.empty())
+		return ButtonIcon::None;
+	if (tryAA)
+	{
+		if (const int i = AAIcon(FindAA(name)); i >= 0)
+		{
+			icon = i;
+			return ButtonIcon::Spell;
+		}
+	}
+	if (trySpell)
+	{
+		if (const EQ_Spell* spell = GetSpellByName(name); spell && spell->SpellIcon > 0)
+		{
+			icon = spell->SpellIcon;
+			return ButtonIcon::Spell;
+		}
+	}
+	if (tryItem)
+	{
+		if (ItemClient* item = FindItemByName(name.c_str(), true); item && item->GetIconID() >= 500)
+		{
+			icon = item->GetIconID() - 500;
+			return ButtonIcon::Item;
+		}
+	}
+	return ButtonIcon::None;
+}
+
+ButtonIcon IconFromLine(std::string_view line, int& icon)
+{
+	const std::string verb(Word(line));
+	if (ci_equals(verb, "/alt") || ci_equals(verb, "/aa"))
+	{
+		const std::string_view sub = Word(line);
+		if (sub.size() < 3 || !ci_equals(std::string(sub.substr(0, 3)), "act"))
+			return ButtonIcon::None;
+		const std::string_view arg = Trim(line);
+		if (IsNumber(arg))
+		{
+			if (const int i = AAIcon(AAByGroup(std::atoi(std::string(arg).c_str()))); i >= 0)
+			{
+				icon = i;
+				return ButtonIcon::Spell;
+			}
+			return ButtonIcon::None;
+		}
+		std::string_view rest = arg;
+		return IconFromName(std::string(Word(rest)), true, false, false, icon);
+	}
+	if (ci_equals(verb, "/casting"))
+	{
+		const std::string name(Word(line));
+		const std::string_view kind = Trim(line);
+		const bool alt = kind.empty() || ci_find_substr(std::string(kind), "alt") != -1;
+		const bool item = kind.empty() || ci_find_substr(std::string(kind), "item") != -1;
+		const bool gem = kind.empty() || ci_find_substr(std::string(kind), "gem") != -1 || IsNumber(kind);
+		if (IsNumber(name))
+		{
+			if (const int i = AAIcon(AAByGroup(std::atoi(name.c_str()))); alt && i >= 0)
+			{
+				icon = i;
+				return ButtonIcon::Spell;
+			}
+			return ButtonIcon::None;
+		}
+		return IconFromName(name, alt, gem || alt, item, icon);
+	}
+	if (ci_equals(verb, "/useitem") || ci_equals(verb, "/itemnotify"))
+		return IconFromName(std::string(Word(line)), false, false, true, icon);
+	if (ci_equals(verb, "/disc") || ci_equals(verb, "/cast"))
+	{
+		const std::string_view arg = Trim(line);
+		std::string_view rest = arg;
+		const std::string name = !arg.empty() && arg.front() == '"' ? std::string(Word(rest)) : std::string(arg);
+		return IconFromName(name, false, true, false, icon);
+	}
+	return ButtonIcon::None;
+}
+
+struct ResolvedIconEntry
+{
+	ButtonIcon type = ButtonIcon::None;
+	int        icon = 0;
+	double     at = -100.0;
+};
+
+std::unordered_map<std::string, ResolvedIconEntry> s_resolvedIcons;
+
 uint32_t LeftMs(const HotButton& b)
 {
 	switch (b.timer)
@@ -617,6 +760,48 @@ uint32_t ButtonCooldown(const HotButton& b, uint32_t& totalMs)
 		reading = r.ms;
 	}
 	return Countdown(id, reading, totalMs, 1100);
+}
+
+ButtonIcon ResolvedIcon(const HotButton& b, int& icon)
+{
+	icon = b.icon;
+	if (b.iconType != ButtonIcon::None || b.Empty())
+		return b.iconType;
+
+	const std::string key = std::to_string(static_cast<int>(b.timer)) + '|' + b.timerKey + '|' + b.label + '|' + b.cmd;
+	ResolvedIconEntry& entry = s_resolvedIcons[key];
+	const double now = ImGui::GetTime();
+	if (entry.type != ButtonIcon::None || now - entry.at < 10.0)
+	{
+		icon = entry.icon;
+		return entry.type;
+	}
+	entry.at = now;
+
+	int found = 0;
+	ButtonIcon type = ButtonIcon::None;
+	if (b.timer == ButtonTimer::AA)
+		type = IconFromName(b.timerKey, true, false, false, found);
+	else if (b.timer == ButtonTimer::Disc || b.timer == ButtonTimer::SpellGem)
+		type = IconFromName(b.timerKey, false, true, false, found);
+	else if (b.timer == ButtonTimer::Item)
+		type = IconFromName(b.timerKey, false, false, true, found);
+
+	std::string_view cmds(b.cmd);
+	while (type == ButtonIcon::None && !cmds.empty())
+	{
+		const size_t nl = cmds.find('\n');
+		type = IconFromLine(cmds.substr(0, nl), found);
+		cmds = nl == std::string_view::npos ? std::string_view() : cmds.substr(nl + 1);
+	}
+
+	if (type == ButtonIcon::None)
+		type = IconFromName(b.label, true, false, false, found);
+
+	entry.type = type;
+	entry.icon = found;
+	icon = found;
+	return type;
 }
 
 } // namespace eqgfx::ui

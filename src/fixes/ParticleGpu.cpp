@@ -1,6 +1,7 @@
 #include "../MQEQGFX.h"
 
 #include "../PatternScan.h"
+#include "../Detours.h"
 #include "../Signatures.h"
 
 #include "eqlib/graphics/Actors.h"
@@ -343,31 +344,19 @@ float4 PSMain(VSOut i) : SV_Target
 }
 )";
 
-std::atomic<bool> s_enabled{ false };
+std::atomic<bool> s_enabled{ true };
 uintptr_t s_processFrameAddr = 0;
 bool      s_scanned = false;
 const char* s_failReason = "";
-
-constexpr const char* kUnsupported = "not supported on this client version";
-constexpr const char* kConflict    = "conflicts with another plugin";
-
-void Unsupported(const char* detail)
-{
-	DebugSpewAlwaysFile("MQEQGFX: gpu particles: %s", detail);
-	s_failReason = kUnsupported;
-}
-
-void Conflict(const char* detail)
-{
-	DebugSpewAlwaysFile("MQEQGFX: gpu particles: %s", detail);
-	s_failReason = kConflict;
-}
 
 bool     s_frameValid = false;
 uint32_t s_frameDtMs = 0;
 Camera   s_cam = {};
 float    s_fogStart = 0.0f, s_fogRange = 0.0f, s_fogDensity = 0.0f;
 
+constexpr float kPosLimit = 1.0e5f;
+constexpr float kSizeLimit = 1.0e4f;
+uint32_t                s_rejected = 0;
 std::vector<CParticle>  s_particles;
 std::vector<uint32_t>   s_emitterOf;
 std::vector<GpuEmitter> s_emitters;
@@ -529,7 +518,7 @@ EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
 {
 	EmitterScalars r;
 	const bool scaleByActor = def->scaleByActor == 1;
-	if (scaleByActor && !em->pActor && !em->pAttachObj)
+	if (scaleByActor && !em->pActor && !em->pAttachPoint)
 		r.renderScale = em->scale;
 
 	if (CActor* actor = em->pActor)
@@ -540,16 +529,15 @@ EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
 				r.renderScale = root->GetScaleFactor() * actor->GetParticleScaleFactor();
 	}
 
-	if (!em->pBone)
+	if (!em->pAttachBone)
 	{
 		if (!em->pActor || !em->pActor->IsParticleCloud())
 		{
-			if (CParticlePointInterface* point = em->pAttachObj)
+			if (CParticlePointInterface* point = em->pAttachPoint)
 			{
 				r.actorAlpha = s_pointAlpha(point);
 				if (scaleByActor)
-					if (const CMatrix44* m = point->GetWorldMatrix())
-						r.renderScale = s_pointScale(point) * Length(m->row[0]);
+					r.renderScale = s_pointScale(point) * Length(point->GetWorldSpaceMatrix().row[0]);
 			}
 		}
 		else if (CActor* root = em->pActor->GetRootActor())
@@ -557,11 +545,11 @@ EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
 	}
 	else
 	{
-		if (CActor* parent = em->pBone->GetParentActor())
+		if (CActor* parent = em->pAttachBone->GetParentActor())
 			if (CActor* root = parent->GetRootActor())
 				r.actorAlpha = root->GetAlpha();
 		if (scaleByActor)
-			r.renderScale = Length(em->pBone->m_attachmentMatrix.row[0]);
+			r.renderScale = Length(em->pAttachBone->m_attachmentMatrix.row[0]);
 	}
 	return r;
 }
@@ -569,10 +557,10 @@ EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
 bool AttachRows(const CEmitter* em, float rows[3][3])
 {
 	const CMatrix44* m = nullptr;
-	if (em->pAttachObj)
-		m = em->pAttachObj->GetWorldMatrix();
-	else if (em->pBone)
-		m = &em->pBone->m_attachmentMatrix;
+	if (em->pAttachPoint)
+		m = &em->pAttachPoint->GetWorldSpaceMatrix();
+	else if (em->pAttachBone)
+		m = &em->pAttachBone->m_attachmentMatrix;
 	else if (em->pActor)
 		m = em->pActor->GetPositionMatrix();
 	if (!m)
@@ -601,7 +589,7 @@ float AxisAngle(const CEmitter* em, int mode, const Camera& cam)
 		for (float& d : dir)
 			d /= dl;
 
-	const float d0[3] = { em->position[0] - cam.pos[0], em->position[1] - cam.pos[1], em->position[2] - cam.pos[2] };
+	const float d0[3] = { em->Position.X - cam.pos[0], em->Position.Y - cam.pos[1], em->Position.Z - cam.pos[2] };
 	const float d1[3] = { d0[0] + dir[0], d0[1] + dir[1], d0[2] + dir[2] };
 	const float r0 = 1.0f / Dot(d0, cam.ew);
 	const float r1 = 1.0f / Dot(d1, cam.ew);
@@ -624,7 +612,7 @@ bool EmitterVisible(const CEmitter* em, const SEmitterDefinition* def, const Cam
 {
 	if (!(def->particleLifetime <= 2000.0f && def->particleLifetime != 2000.0f))
 		return true;
-	const float d[3] = { em->position[0] - cam.pos[0], em->position[1] - cam.pos[1], em->position[2] - cam.pos[2] };
+	const float d[3] = { em->Position.X - cam.pos[0], em->Position.Y - cam.pos[1], em->Position.Z - cam.pos[2] };
 	const float w = Dot(d, cam.ew);
 	const float r = em->boundRadius;
 	if (!(nearClip <= r + w + 10.0f) || !((w - 10.0f) - r <= farClip))
@@ -634,6 +622,25 @@ bool EmitterVisible(const CEmitter* em, const SEmitterDefinition* def, const Cam
 	const float allowance = cam.cx * 0.35f;
 	const float spread = std::fabs(((r + vx) * cam.focal * (1.0f / w) + cam.cx) - sx);
 	return cam.left <= allowance + sx + spread && (sx - allowance) - spread <= cam.right;
+}
+
+bool SaneParticle(const CParticle& p)
+{
+	const float shape[] = { p.axis0[0], p.axis0[1], p.axis0[2], p.axis1[0], p.axis1[1], p.axis1[2],
+		p.axis2[0], p.axis2[1], p.axis2[2], p.height, p.radius, p.radialDirCos, p.radialDirSin,
+		p.heightSize, p.width };
+	for (float v : shape)
+		if (!std::isfinite(v))
+			return false;
+	for (int c = 0; c < 3; ++c)
+	{
+		if (!std::isfinite(p.origin[c]) || !std::isfinite(p.drift[c]))
+			return false;
+		if (std::fabs(p.origin[c]) > kPosLimit || std::fabs(p.drift[c]) > kPosLimit)
+			return false;
+	}
+	return std::fabs(p.heightSize) <= kSizeLimit && std::fabs(p.width) <= kSizeLimit
+		&& std::fabs(p.height) <= kSizeLimit && std::fabs(p.radius) <= kSizeLimit;
 }
 
 void AppendParticles(const CParticle* first, const CParticle* last, uint32_t emitterIndex, size_t budget, bool& truncated)
@@ -647,8 +654,16 @@ void AppendParticles(const CParticle* first, const CParticle* last, uint32_t emi
 		count = room;
 		truncated = true;
 	}
-	s_particles.insert(s_particles.end(), first, first + count);
-	s_emitterOf.insert(s_emitterOf.end(), count, emitterIndex);
+	for (size_t i = 0; i < count; ++i)
+	{
+		if (!SaneParticle(first[i]))
+		{
+			++s_rejected;
+			continue;
+		}
+		s_particles.push_back(first[i]);
+		s_emitterOf.push_back(emitterIndex);
+	}
 }
 
 void CopyRing(const CEmitter* em, uint32_t emitterIndex, size_t budget, bool& truncated)
@@ -658,8 +673,8 @@ void CopyRing(const CEmitter* em, uint32_t emitterIndex, size_t budget, bool& tr
 		AppendParticles(em->head, em->tail, emitterIndex, budget, truncated);
 		return;
 	}
-	AppendParticles(em->head, em->ringLast + 1, emitterIndex, budget, truncated);
-	AppendParticles(em->ringBegin, em->tail, emitterIndex, budget, truncated);
+	AppendParticles(em->head, em->pParticlesEnd + 1, emitterIndex, budget, truncated);
+	AppendParticles(em->pParticles, em->tail, emitterIndex, budget, truncated);
 }
 
 void BuildFrame(CParticleSystem* ps, int viewId, float dt, float fogRange)
@@ -668,6 +683,7 @@ void BuildFrame(CParticleSystem* ps, int viewId, float dt, float fogRange)
 	s_emitterOf.clear();
 	s_emitters.clear();
 	s_draws.clear();
+	s_rejected = 0;
 
 	const size_t budget = static_cast<size_t>(s_budget.load(std::memory_order_relaxed));
 	bool truncated = false;
@@ -977,7 +993,7 @@ bool EnsureDevice()
 	if (!TablesMatchEngine(math))
 	{
 		s_failedDevice = gpD3D11Device;
-		Unsupported("trig tables unavailable on this client");
+		s_failReason = "EQ's sin/cos tables are not where expected";
 		return false;
 	}
 
@@ -1108,26 +1124,26 @@ void InstallParticleGpu()
 	const eqgfx::scan::Module gfx = eqgfx::scan::Graphics();
 	if (!eqgfx::scan::Find(gfx, eqgfx::sig::CParticleSystem__DrawGate))
 	{
-		Unsupported("particle draw gate unavailable on this client");
+		s_failReason = "the particle draw gate was not found on this client";
 		return;
 	}
 	s_pointAlpha = reinterpret_cast<PointFloatFn>(eqgfx::scan::Find(gfx, eqgfx::sig::CParticlePoint__GetAlpha));
 	s_pointScale = reinterpret_cast<PointFloatFn>(eqgfx::scan::Find(gfx, eqgfx::sig::CParticlePoint__GetParticleScaleFactor));
 	if (!s_pointAlpha || !s_pointScale)
 	{
-		Unsupported("particle point helpers unavailable on this client");
+		s_failReason = "the particle point helpers were not found on this client";
 		return;
 	}
 	s_processFrameAddr = eqgfx::scan::Find(gfx, eqgfx::sig::CParticleSystem__ProcessFrame);
 	if (!s_processFrameAddr)
 	{
-		Unsupported("particle processing unavailable on this client");
+		s_failReason = "CParticleSystem::ProcessFrame not found";
 		return;
 	}
 	if (!EzDetour(s_processFrameAddr, &ParticleSystemHook::ProcessFrame_Detour, &ParticleSystemHook::ProcessFrame_Trampoline))
 	{
 		s_processFrameAddr = 0;
-		Conflict("could not hook particle processing");
+		s_failReason = "could not hook CParticleSystem::ProcessFrame";
 	}
 }
 
@@ -1253,6 +1269,7 @@ void DrawParticleGpu()
 	}
 	NoteParticleGpuDraw(static_cast<uint32_t>(s_particles.size()), static_cast<uint32_t>(s_emitters.size()),
 		static_cast<uint32_t>(s_draws.size()));
+	NoteParticleGpuRejects(s_rejected);
 
 	s_ctx->VSSetConstantBuffers(1, 1, &oldVsCb);
 	s_ctx->VSSetShaderResources(0, 4, oldVsSrvs);

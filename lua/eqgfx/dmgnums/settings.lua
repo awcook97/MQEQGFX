@@ -42,6 +42,8 @@ local DEFAULTS = {
 		bigScale        = 1.7,
 		showSpellName   = false,
 		spellNameSize   = 10.0,
+		showFlags       = true,
+		critScale       = 1.3,
 	},
 
 	anim = {

@@ -1,4 +1,5 @@
 #include "render.h"
+#include "../gpu/StateGuard.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -270,6 +271,7 @@ void ModelView::RenderFrame(float yaw, float pitch, float zoom, float panX, floa
 	float timeSec, bool breathe, float breathRate, float breathAmp)
 {
 	if (!m_device || !m_ctx || !m_rtv || m_indexCount == 0) return;
+	const eqgfx::gpu::StateGuard state(m_device);
 
 	ID3D11RenderTargetView* oldRTV = nullptr;
 	ID3D11DepthStencilView* oldDSV = nullptr;

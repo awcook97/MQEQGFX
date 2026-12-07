@@ -56,4 +56,6 @@ HotButton      ButtonFromLegacy(const std::string& text);
 
 uint32_t DiscCooldown(const EQ_Spell* spell);
 
+ButtonIcon ResolvedIcon(const HotButton& b, int& icon);
+
 } // namespace eqgfx::ui

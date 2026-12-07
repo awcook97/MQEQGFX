@@ -85,7 +85,7 @@ void DrawGemBar(SkinnedWindow& w)
 			else if (recoveryTotal)
 				CooldownSweep(dl, imn, imx, static_cast<float>(recovery) / recoveryTotal, p.recovery);
 			if (spellId == casting)
-				dl->AddRect(mn, mx, IM_COL32(255, 210, 90, 255), p.rounding, 0, 2.0f);
+				dl->AddRect(mn, mx, p.highlight, p.rounding, 0, 2.0f);
 			if (layout.keys)
 			{
 				char number[4];

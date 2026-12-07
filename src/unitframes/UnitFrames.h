@@ -75,6 +75,12 @@ enum Mode { All, Beneficial, Detrimental, Count };
 }
 extern const char* const kBuffFilterLabels[BuffFilter::Count];
 
+namespace BuffMode
+{
+enum Mode { Icons, Missing, Count };
+}
+extern const char* const kBuffModeLabels[BuffMode::Count];
+
 namespace Sort
 {
 enum Mode { None, Distance, HealthLow, HealthHigh, Name, Class, Count };
@@ -182,6 +188,13 @@ struct FrameColors
 	ImVec4 buffBorderDet { 1.00f, 0.15f, 0.15f, 0.90f };
 	ImVec4 buffBorderMine{ 1.00f, 0.85f, 0.20f, 1.00f };
 	ImVec4 tag           { 0.70f, 0.85f, 1.00f, 1.00f };
+	ImVec4 healFlash     { 0.40f, 1.00f, 0.50f, 0.65f };
+	ImVec4 buffDim       { 0.00f, 0.00f, 0.00f, 0.45f };
+	ImVec4 missingText   { 1.00f, 0.50f, 0.40f, 1.00f };
+	ImVec4 needsText     { 1.00f, 0.75f, 0.35f, 1.00f };
+	ImVec4 windowBg      { 0.06f, 0.06f, 0.06f, 0.94f };
+	ImVec4 windowBorder  { 0.43f, 0.43f, 0.50f, 0.50f };
+	ImVec4 titleBg       { 0.04f, 0.04f, 0.04f, 1.00f };
 };
 
 struct BarStyle
@@ -250,6 +263,7 @@ struct BuffStyle
 	bool  mineOnly  = false;
 	bool  dimOthers = false;
 	int   filter    = BuffFilter::All;
+	int   mode      = BuffMode::Icons;
 
 	bool  petFromWindow = true;
 	int   refreshMs = 250;
@@ -366,7 +380,7 @@ using MenuItems = std::function<void(PlayerClient*)>;
 RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, float width,
 	const MenuItems& extra = nullptr);
 
-void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg);
+void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg, Window src);
 
 ImVec2 MousePos();
 
@@ -391,6 +405,7 @@ std::string DisplayName(const PlayerClient* sp, const TextStyle& text);
 float PctHP(const PlayerClient* sp);
 float PctMana(const PlayerClient* sp);
 float PctEndurance(const PlayerClient* sp);
+float DistanceTo(const PlayerClient* sp);
 
 ImU32       ClassColor(const PlayerClient* sp, float alpha = 1.0f);
 ImU32       ConColorOf(const PlayerClient* sp, float alpha = 1.0f);
