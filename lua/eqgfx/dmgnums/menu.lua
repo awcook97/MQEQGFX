@@ -148,6 +148,8 @@ function M.draw()
 			if cfg.text.showSpellName then
 				sliderf("Spell name size", cfg.text, "spellNameSize", 6.0, 20.0)
 			end
+			check("Flag tags under numbers (crit, lucky, ...)", cfg.text, "showFlags")
+			sliderf("Crit size", cfg.text, "critScale", 1.0, 2.0)
 		end
 
 		if ImGui.CollapsingHeader("Animation") then

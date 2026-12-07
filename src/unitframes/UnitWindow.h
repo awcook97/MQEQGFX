@@ -34,6 +34,8 @@ public:
 
 	void ResetSettings();
 
+	void ApplyThemeDefaults() { OnThemeDefaults(); }
+
 protected:
 	UnitWindow(Window id, const char* title, const ImVec2& defaultSize,
 		ImGuiWindowFlags flags = 0);
@@ -51,6 +53,8 @@ protected:
 	virtual void OnPersist(bool saving) { (void)saving; }
 
 	virtual void OnReset() {}
+
+	virtual void OnThemeDefaults() {}
 
 	void PersistBool(const char* key, bool& value, bool saving);
 	void PersistInt(const char* key, int& value, bool saving);

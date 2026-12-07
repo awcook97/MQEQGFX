@@ -1,26 +1,27 @@
 #include "LineFX.h"
 #include "Glyphs.h"
+#include "../PerfStats.h"
+#include "StateGuard.h"
 
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace eqgfx::gpu {
 
+static constexpr uint32_t kVertsPerSeg = 6;
+static constexpr double   kTimeWrap = 16384.0;
+
 namespace {
-
-template <class T> void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
-constexpr uint32_t kVertsPerSeg = 6;
-constexpr double   kTimeWrap = 16384.0;
-
 struct CB
 {
 	float viewProj[16];
@@ -33,24 +34,90 @@ struct CB
 	uint32_t baseInstance;
 	float viewportX;
 	float viewportY;
-	float pad[2];
+	float quality;
+	float pad;
 };
-
-int BucketOf(const FxInstance& ix)
-{
-	const bool additive = (ix.flags & FxFlag_Additive) != 0;
-	const bool noDepth  = (ix.flags & (FxFlag_NoDepth | FxFlag_ScreenSpace)) != 0;
-	return (additive ? 1 : 0) | (noDepth ? 2 : 0);
 }
+static_assert(sizeof(CB) == 144, "CB must match the HLSL cbuffer");
 
-uint32_t SegsDrawn(const FxInstance& ix)
+static constexpr int      kBuckets = 8;
+static constexpr uint32_t kSmallSegs = 32;
+
+static std::atomic<int> s_quality{ FxQuality_High };
+
+static uint32_t SegsDrawn(const FxInstance& ix)
 {
 	if (ix.form == FxForm_Rect)
 		return 1;
 	return std::clamp(ix.segments, 1u, kMaxSegsPerInstance);
 }
 
-const char* kShader = R"HLSL(
+static int BucketOf(const FxInstance& ix)
+{
+	const bool additive = (ix.flags & FxFlag_Additive) != 0;
+	const bool noDepth  = (ix.flags & (FxFlag_NoDepth | FxFlag_ScreenSpace)) != 0;
+	const int blend = (additive ? 1 : 0) | (noDepth ? 2 : 0);
+	return blend * 2 + (SegsDrawn(ix) > kSmallSegs ? 1 : 0);
+}
+
+static bool Tessellates(uint32_t form)
+{
+	return form == FxForm_Ring || form == FxForm_Helix || form == FxForm_Flame || form == FxForm_Vines
+		|| form == FxForm_Vortex || form == FxForm_Bolt;
+}
+
+static constexpr const char* kFormNames[] = {
+	"ring", "helix", "orbit", "polygon", "bloom", "spire", "lattice", "segment", "rect",
+	"flame", "vines", "thorns", "glyph", "wings", "lightning", "bolt", "rain", "sparkle",
+	"rune", "vortex", "dome", "crystal", "drain", "bubbles", "wind", "burst", "cracks",
+};
+static_assert(sizeof(kFormNames) / sizeof(kFormNames[0]) == FxForm_Count);
+
+static bool UsesEndPoint(uint32_t form)
+{
+	return form == FxForm_Segment || form == FxForm_Lightning || form == FxForm_Bolt
+		|| form == FxForm_Drain || form == FxForm_Rect;
+}
+
+static bool AllFinite(const float* v, size_t n)
+{
+	for (size_t i = 0; i < n; ++i)
+		if (!std::isfinite(v[i]))
+			return false;
+	return true;
+}
+
+static constexpr float kWorldLimit = 1.0e5f;
+static constexpr float kOriginKeep = 100.0f;
+
+static const char* RejectReason(const FxInstance& ix)
+{
+	const float scalars[] = { ix.radius, ix.height, ix.phase, ix.speed, ix.tilt, ix.width,
+		ix.p0, ix.p1, ix.p2, ix.p3, ix.p4, ix.p5, ix.yaw, ix.birth, ix.life };
+	if (!AllFinite(ix.pos, 3) || !AllFinite(ix.pos2, 3))
+		return "position is not a number";
+	if (!AllFinite(scalars, sizeof(scalars) / sizeof(scalars[0])))
+		return "shape value is not a number";
+	if (!AllFinite(ix.rgba, 4) || !AllFinite(ix.rgba2, 4))
+		return "colour is not a number";
+	if (ix.flags & FxFlag_ScreenSpace)
+		return nullptr;
+	for (int c = 0; c < 3; ++c)
+		if (std::fabs(ix.pos[c]) > kWorldLimit)
+			return "position is outside the world";
+	if (!UsesEndPoint(ix.form))
+		return nullptr;
+	for (int c = 0; c < 3; ++c)
+		if (std::fabs(ix.pos2[c]) > kWorldLimit)
+			return "end point is outside the world";
+	const bool zeroEnd = ix.pos2[0] == 0.0f && ix.pos2[1] == 0.0f && ix.pos2[2] == 0.0f;
+	const float d2 = ix.pos[0] * ix.pos[0] + ix.pos[1] * ix.pos[1] + ix.pos[2] * ix.pos[2];
+	if (zeroEnd && d2 > kOriginKeep * kOriginKeep)
+		return "end point was never set";
+	return nullptr;
+}
+
+static const char* kShader = R"HLSL(
 cbuffer CB : register(b0)
 {
     row_major float4x4 gViewProj;
@@ -63,6 +130,8 @@ cbuffer CB : register(b0)
     uint   gBase;
     float  gViewX;
     float  gViewY;
+    float  gQuality;
+    float  gPad0;
 };
 
 struct FxInstance
@@ -515,11 +584,12 @@ R"HLSL(        if (anim & GA_ASCEND) { c.z += u * size * 3.0f; gain *= 1.0f - u;
         if (float(j) >= K * D) return dead();
         uint si = j / uint(D), mi = j % uint(D);
         float w = frac(tm * 0.6f + float(mi) / D + hash2(float(si), 2.2f));
-        float wp = atB ? min(w + 0.05f, 1.0f) : w;
+        float tl = gQuality >= 2.0f ? 0.09f : 0.05f;
+        float wp = atB ? min(w + tl, 1.0f) : w;
         float ang = float(si) * TAU / K + wp * 12.0f + tm * 3.0f;
         float3 p = lerp(A, B, wp) + UP * (ix.p1 > 0.0f ? ix.p1 : 1.5f) * sin(PI * wp)
                  + (e1 * cos(ang) + e2 * sin(ang)) * 0.5f * sin(PI * wp);
-        return mk(p, sin(PI * w), wp, 1.0f);
+        return mk(p, sin(PI * w) * (atB ? 1.0f : 0.3f), wp, atB ? 1.0f : 0.35f);
     }
     if (f == FORM_RAIN)
     {
@@ -748,7 +818,13 @@ FormOut evalForm(FxInstance ix, uint seg, uint n, bool atB, float tm, float u)
     return evalSpell(ix, seg, n, atB, tm, u);
 }
 
-struct VSOut { float4 pos : SV_POSITION; float4 col : COLOR0; };
+struct VSOut
+{
+    float4 pos : SV_POSITION;
+    float4 col : COLOR0;
+    noperspective float4 lp : TEXCOORD0;
+    nointerpolation float4 sh : TEXCOORD1;
+};
 
 float4 screenToClip(float2 px)
 {
@@ -757,9 +833,43 @@ float4 screenToClip(float2 px)
                   0.0f, 1.0f);
 }
 
+float vnoise(float x)
+{
+    float i = floor(x);
+    float f = frac(x);
+    f = f * f * (3.0f - 2.0f * f);
+    return lerp(hash2(i, 0.37f), hash2(i + 1.0f, 0.37f), f);
+}
+
+float pxPerUnit(float4 clip)
+{
+    float2 r = mul(float4(gCamRight.xyz, 0.0f), gViewProj).xy * float2(gViewW, gViewH) * 0.5f;
+    return length(r) / max(clip.w, 0.001f);
+}
+
+float3 tangentAt(FxInstance ix, uint seg, uint n, bool atB, float tm)
+{
+    float t = float(seg + (atB ? 1u : 0u)) / float(n);
+    float e = 0.5f / float(n);
+    float g0, g1;
+    float3 p1 = evalLegacy(ix, t + e, tm, g1);
+    float3 p0 = evalLegacy(ix, t - e, tm, g0);
+    if (ix.flags & F_DRIFT)
+    {
+        p1 = drift(ix, p1);
+        p0 = drift(ix, p0);
+    }
+    return p1 - p0;
+}
+)HLSL"
+R"HLSL(
 VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
 {
     VSOut o;
+    o.pos = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    o.col = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    o.lp  = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    o.sh  = float4(0.0f, 0.0f, 0.0f, 0.0f);
     FxInstance ix = gInst[iid + gBase];
 
     uint seg    = vid / 6u;
@@ -767,10 +877,11 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
 
     bool atB  = (corner == 2u || corner == 3u || corner == 5u);
     bool plus = (corner == 1u || corner == 4u || corner == 5u);
+    float sgn = plus ? 1.0f : -1.0f;
 
     if (ix.form == FORM_RECT)
     {
-        if (seg >= 1u) { o.pos = float4(0,0,0,0); o.col = 0; return o; }
+        if (seg >= 1u) return o;
         float2 p = float2(atB  ? ix.pos2.x : ix.pos.x,
                           plus ? ix.pos2.y : ix.pos.y);
         o.pos = (ix.flags & F_SCREEN) ? screenToClip(p)
@@ -780,25 +891,31 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     }
 
     uint segCount = clamp(ix.segments, 1u, 128u);
-    if (seg >= segCount)
-    {
-        o.pos = float4(0, 0, 0, 0);
-        o.col = 0;
-        return o;
-    }
+    if (seg >= segCount) return o;
 
     float tm = gTime * ix.speed * ((ix.flags & F_REVERSE) ? -1.0f : 1.0f);
     float t0 = float(seg)      / float(segCount);
     float t1 = float(seg + 1u) / float(segCount);
+    float q  = gQuality;
 
-    float u = 1.0f, env = 1.0f;
+    float u = 1.0f, env = 1.0f, envW = 1.0f, flash = 0.0f;
     if (ix.life > 0.0f)
     {
         float age = gTime - ix.birth;
-        if (age < 0.0f) { o.pos = float4(0, 0, 0, 0); o.col = 0; return o; }
+        if (age < 0.0f) return o;
         u = saturate(age / ix.life);
         if (!(ix.flags & F_NOENV))
-            env = smoothstep(0.0f, 0.06f, u) * (1.0f - smoothstep(0.75f, 1.0f, u));
+        {
+            if (q >= 1.0f)
+            {
+                float fout = smoothstep(0.68f, 1.0f, u);
+                env   = smoothstep(0.0f, 0.08f, u) * (1.0f - fout);
+                envW  = lerp(0.45f, 1.0f, easeOut(u * 10.0f)) * (1.0f + 0.35f * fout);
+                flash = 1.0f - smoothstep(0.0f, 0.14f, u);
+            }
+            else
+                env = smoothstep(0.0f, 0.06f, u) * (1.0f - smoothstep(0.75f, 1.0f, u));
+        }
     }
 
     if (ix.flags & F_SCREEN)
@@ -808,60 +925,122 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
         float2 d2 = b2 - a2;
         float  l2 = length(d2);
         float2 n2 = (l2 > 1e-5f) ? float2(-d2.y, d2.x) / l2 : float2(0.0f, 1.0f);
-        float2 p  = (atB ? b2 : a2) + n2 * (plus ? ix.width : -ix.width);
+        float  ext = max(ix.width, 0.0f) + 1.0f;
+        float2 p  = (atB ? b2 : a2) + n2 * (sgn * ext);
         o.pos = screenToClip(p);
         o.col = ix.rgba;
+        o.lp  = float4(sgn * ext, ix.width, 0.0f, 0.0f);
+        o.sh  = float4(1.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
 
     FormOut fa = evalForm(ix, seg, segCount, false, tm, u);
     FormOut fb = evalForm(ix, seg, segCount, true,  tm, u);
+    if (fa.wmul < 0.0f || fb.wmul < 0.0f) return o;
     if ((ix.flags & F_DRIFT) && ix.form != FORM_GLYPH)
     {
         fa.p = drift(ix, fa.p);
         fb.p = drift(ix, fb.p);
     }
-    float3 a = fa.p, b = fb.p;
-
-    float3 dir = b - a;
-    float  len = length(dir);
-    float3 view = normalize(gCamPos.xyz - (a + b) * 0.5f);
-    float3 side = (len > 1e-5f) ? normalize(cross(normalize(dir), view))
-                                : gCamRight.xyz;
 
     float3 hereP    = atB ? fb.p    : fa.p;
     float  hereGain = atB ? fb.gain : fa.gain;
     float  hereGrad = atB ? fb.grad : fa.grad;
     float  hereWmul = atB ? fb.wmul : fa.wmul;
-    float w = ix.width * max(hereWmul, 0.0f);
+
+    float3 dir = fb.p - fa.p;
+    if (ix.form == FORM_RING || ix.form == FORM_HELIX)
+        dir = tangentAt(ix, seg, segCount, atB, tm);
+    float  len  = length(dir);
+    float3 view = gCamPos.xyz - hereP;
+    float  vl   = length(view);
+    view = (vl > 1e-5f) ? view / vl : gCamUp.xyz;
+    float3 side = (len > 1e-5f) ? cross(dir / len, view) : gCamRight.xyz;
+    float  sl   = length(side);
+    side = (sl > 1e-4f) ? side / sl : gCamRight.xyz;
+
+    float w = ix.width * max(hereWmul, 0.0f) * envW;
     if (ix.flags & F_SCREENW)
     {
-        float dist = max(length(gCamPos.xyz - hereP), 0.001f);
+        float dist = max(vl, 0.001f);
         w = w * dist / max(gViewH, 1.0f);
     }
 
-    float3 world = hereP + side * (plus ? w : -w);
+    float4 hc     = mul(float4(hereP, 1.0f), gViewProj);
+    float  ppu    = pxPerUnit(hc);
+    float  truePx = w * ppu;
+    float  core   = max(truePx, 0.7f);
+    float  thin   = saturate(truePx / 0.7f);
+    bool   isAdd  = (ix.flags & F_ADD) != 0;
 
-    if (fa.wmul < 0.0f || fb.wmul < 0.0f)
-    {
-        o.pos = float4(0, 0, 0, 0); o.col = 0; return o;
-    }
+    float refPx   = max(gViewH, 1.0f) / 1080.0f;
+    float glowMul = q >= 3.0f ? 1.5f : (q >= 2.0f ? 0.8f : 0.0f);
+    float glowMin = q >= 3.0f ? 2.5f : (q >= 2.0f ? 1.5f : 0.0f);
+    float glow = 0.0f;
+    if (glowMul > 0.0f && !(ix.flags & F_SCREENW))
+        glow = min(core * glowMul + glowMin * refPx * thin, 32.0f * refPx);
+    float outer = core + glow + 1.0f;
+
+    float3 world = hereP + side * (sgn * outer / max(ppu, 1e-6f));
+
+    float haloStr = (q >= 3.0f ? 0.42f : 0.32f) * (isAdd ? 1.0f : 0.5f);
+    float heat = (q >= 2.0f ? 0.55f : (q >= 1.0f ? 0.25f : 0.0f)) * (isAdd ? 1.0f : 0.35f);
+    heat = saturate(heat * (1.0f + 1.5f * flash));
+    float flick = (q >= 3.0f && isAdd) ? 0.16f : 0.0f;
 
     float4 c2 = any(ix.rgba2) ? ix.rgba2 : ix.rgba;
     float4 col = lerp(ix.rgba, c2, saturate(hereGrad));
+    if (q >= 2.0f && ix.life > 0.0f)
+        col.rgb = lerp(col.rgb, c2.rgb, 0.25f * smoothstep(0.55f, 1.0f, u));
+
+    float mode  = (ix.form == FORM_SPARKLE) ? 3.0f : 2.0f;
+    float along = (mode > 2.5f) ? (atB ? 1.0f : 0.0f)
+                : float(seg + (atB ? 1u : 0u)) * 0.9f + ix.phase * 37.0f - frac(gTime * 0.015625f) * 320.0f;
 
     o.pos = mul(float4(world, 1.0f), gViewProj);
-    o.col = float4(col.rgb, col.a * hereGain * env);
+    o.col = float4(col.rgb, col.a * hereGain * env * thin);
+    o.lp  = float4(sgn * outer, core, glow, along);
+    o.sh  = float4(mode, heat, haloStr, flick);
     return o;
 }
 
 float4 PSMain(VSOut i) : SV_TARGET
 {
-    return float4(i.col.rgb * i.col.a, i.col.a);
+    float  a   = i.col.a;
+    float3 rgb = i.col.rgb;
+    if (i.sh.x > 0.5f)
+    {
+        float d = abs(i.lp.x);
+        float core = max(i.lp.y, 0.35f);
+        float taper = 1.0f;
+        if (i.sh.x > 2.5f)
+        {
+            taper = 1.0f - abs(saturate(i.lp.w) * 2.0f - 1.0f);
+            core = max(core * taper * taper, 0.35f);
+        }
+        float edge = saturate(core + 0.5f - d);
+        float x = saturate(d / core);
+        float cover = edge;
+        if (i.sh.x > 1.5f)
+        {
+            float glow = i.lp.z;
+            float halo = 0.0f;
+            if (glow > 0.01f)
+            {
+                halo = 1.0f - saturate((d - core) / glow);
+                halo = halo * halo * halo * taper;
+            }
+            cover = edge * (1.0f - 0.3f * x * x) + (1.0f - edge) * halo * i.sh.z;
+            float hot = saturate(edge * exp2(-x * x * 5.0f) * i.sh.y * (i.sh.x > 2.5f ? 1.0f + taper : 1.0f));
+            rgb = lerp(rgb, 1.0f - (1.0f - rgb) * 0.3f, hot);
+            if (i.sh.w > 0.0f && i.sh.x < 2.5f)
+                cover *= 1.0f + i.sh.w * (vnoise(i.lp.w) * 2.0f - 1.0f);
+        }
+        a *= cover;
+    }
+    return float4(rgb * a, a);
 }
 )HLSL";
-
-} // namespace
 
 LineFX::~LineFX() { ReleaseAll(); }
 
@@ -874,19 +1053,17 @@ void LineFX::ReleaseAll()
 
 void LineFX::ReleaseDeviceObjects()
 {
-	Rel(m_vs); Rel(m_ps); Rel(m_cb);
-	Rel(m_instSrv); Rel(m_instBuf);
+	SafeRelease(m_vs); SafeRelease(m_ps); SafeRelease(m_cb);
+	SafeRelease(m_instSrv); SafeRelease(m_instBuf);
 	m_instCap = 0;
-	Rel(m_blendAlpha); Rel(m_blendAdd);
-	Rel(m_dssTest); Rel(m_dssNone); Rel(m_raster);
-	Rel(m_ctx);
+	SafeRelease(m_blendAlpha); SafeRelease(m_blendAdd);
+	SafeRelease(m_dssTest); SafeRelease(m_dssNone); SafeRelease(m_raster);
+	SafeRelease(m_ctx);
 	m_device = nullptr;
 	m_ready = false;
 }
 
-namespace {
-
-uint64_t Fnv1a(const std::string& text)
+static uint64_t Fnv1a(const std::string& text)
 {
 	uint64_t h = 1469598103934665603ull;
 	for (unsigned char c : text)
@@ -894,12 +1071,12 @@ uint64_t Fnv1a(const std::string& text)
 	return h;
 }
 
-std::string EffectSource()
+static std::string EffectSource()
 {
 	return GlyphHlsl() + kShader;
 }
 
-bool Compile(const std::string& src, const char* entry, const char* target, std::string& code, std::string& error)
+static bool Compile(const std::string& src, const char* entry, const char* target, std::string& code, std::string& error)
 {
 	ID3DBlob* blob = nullptr;
 	ID3DBlob* err = nullptr;
@@ -912,14 +1089,12 @@ bool Compile(const std::string& src, const char* entry, const char* target, std:
 		const char* msg = err ? static_cast<const char*>(err->GetBufferPointer()) : nullptr;
 		error = std::string(entry) + ": " + (msg ? std::string(msg).substr(0, 200) : std::string("compile failed"));
 	}
-	Rel(blob);
-	Rel(err);
+	SafeRelease(blob);
+	SafeRelease(err);
 	return ok;
 }
 
-constexpr uint32_t kCacheMagic = 0x58464645;
-
-} // namespace
+static constexpr uint32_t kCacheMagic = 0x58464645;
 
 bool LineFX::LoadCache(uint64_t hash)
 {
@@ -999,8 +1174,8 @@ bool LineFX::CreateShaders()
 		&& SUCCEEDED(m_device->CreatePixelShader(m_psCode.data(), m_psCode.size(), nullptr, &m_ps));
 	if (!ok)
 	{
-		Rel(m_vs);
-		Rel(m_ps);
+		SafeRelease(m_vs);
+		SafeRelease(m_ps);
 		m_error = "shader object creation failed";
 	}
 	return ok;
@@ -1008,7 +1183,7 @@ bool LineFX::CreateShaders()
 
 bool LineFX::CreateBuffers()
 {
-	Rel(m_cb);
+	SafeRelease(m_cb);
 	D3D11_BUFFER_DESC cbd = {};
 	cbd.ByteWidth = sizeof(CB);
 	cbd.Usage = D3D11_USAGE_DYNAMIC;
@@ -1030,8 +1205,8 @@ bool LineFX::EnsureInstanceCapacity(uint32_t count)
 	while (cap < count)
 		cap *= 2;
 	cap = std::min(cap, kMaxInstances);
-	Rel(m_instSrv);
-	Rel(m_instBuf);
+	SafeRelease(m_instSrv);
+	SafeRelease(m_instBuf);
 	m_instCap = 0;
 
 	D3D11_BUFFER_DESC ibd = {};
@@ -1063,8 +1238,8 @@ bool LineFX::EnsureInstanceCapacity(uint32_t count)
 
 bool LineFX::CreateStates()
 {
-	Rel(m_blendAlpha); Rel(m_blendAdd);
-	Rel(m_dssTest); Rel(m_dssNone); Rel(m_raster);
+	SafeRelease(m_blendAlpha); SafeRelease(m_blendAdd);
+	SafeRelease(m_dssTest); SafeRelease(m_dssNone); SafeRelease(m_raster);
 	D3D11_BLEND_DESC bd = {};
 	bd.RenderTarget[0].BlendEnable = TRUE;
 	bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
@@ -1152,25 +1327,145 @@ bool LineFX::EnsureInit(ID3D11Device* device)
 	return true;
 }
 
+void SetFxQuality(int level)
+{
+	s_quality.store(std::clamp(level, 0, FxQuality_Count - 1), std::memory_order_relaxed);
+}
+
+int FxQuality()
+{
+	return s_quality.load(std::memory_order_relaxed);
+}
+
+const char* FxFormName(uint32_t form)
+{
+	return form < FxForm_Count ? kFormNames[form] : "unknown";
+}
+
+void LineFX::PrepareInstances(const FxInstance* instances, size_t count, const float vp[16],
+	const float camRight[3], float viewW, float viewH, int quality)
+{
+	m_work.clear();
+	m_work.reserve(count);
+	m_lastRejected = 0;
+	for (size_t i = 0; i < count; ++i)
+	{
+		const char* bad = RejectReason(instances[i]);
+		if (!bad)
+		{
+			m_work.push_back(instances[i]);
+			continue;
+		}
+		++m_lastRejected;
+		++m_rejectedTotal;
+		const uint32_t form = instances[i].form < FxForm_Count ? instances[i].form : FxForm_Count;
+		++m_rejectByForm[form];
+		std::snprintf(m_worstReject, sizeof(m_worstReject),
+			"%s: %s, at %.0f %.0f %.0f -> %.0f %.0f %.0f", FxFormName(instances[i].form), bad,
+			instances[i].pos[0], instances[i].pos[1], instances[i].pos[2],
+			instances[i].pos2[0], instances[i].pos2[1], instances[i].pos2[2]);
+	}
+	if (quality <= FxQuality_Low)
+		return;
+
+	static constexpr float    kSegPx[FxQuality_Count]  = { 0.0f, 18.0f, 11.0f, 6.0f };
+	static constexpr uint32_t kMaxMul[FxQuality_Count] = { 1, 2, 3, 4 };
+	static constexpr int      kGhosts[FxQuality_Count] = { 0, 0, 1, 2 };
+
+	const float rx = camRight[0] * vp[0] + camRight[1] * vp[4] + camRight[2] * vp[8];
+	const float ry = camRight[0] * vp[1] + camRight[1] * vp[5] + camRight[2] * vp[9];
+	const float pxPerUnit = 0.5f * std::sqrt(rx * rx * viewW * viewW + ry * ry * viewH * viewH);
+
+	const size_t base = m_work.size();
+	for (size_t i = 0; i < base; ++i)
+	{
+		FxInstance& ix = m_work[i];
+		if (!Tessellates(ix.form) || (ix.flags & FxFlag_ScreenSpace) || ix.segments == 0)
+			continue;
+		const uint32_t n = std::min(ix.segments, kMaxSegsPerInstance);
+		if ((ix.form == FxForm_Ring || ix.form == FxForm_Helix) && n < 16)
+			continue;
+		const float clipW = ix.pos[0] * vp[3] + ix.pos[1] * vp[7] + ix.pos[2] * vp[11] + vp[15];
+		if (!(clipW > 0.1f) || !(pxPerUnit > 0.0f))
+			continue;
+		float extent = std::max(std::fabs(ix.radius), std::fabs(ix.height));
+		if (ix.form == FxForm_Bolt)
+		{
+			const float dx = ix.pos2[0] - ix.pos[0], dy = ix.pos2[1] - ix.pos[1], dz = ix.pos2[2] - ix.pos[2];
+			extent = std::max(extent, std::sqrt(dx * dx + dy * dy + dz * dz));
+		}
+		const float px = extent * pxPerUnit / clipW;
+		float lengthPx;
+		if (ix.form == FxForm_Ring)
+			lengthPx = 6.2832f * px * (ix.p2 > 0.0f ? ix.p2 : 1.0f);
+		else if (ix.form == FxForm_Helix)
+			lengthPx = 6.2832f * px * std::max(ix.p0, 1.0f);
+		else
+			lengthPx = std::max(ix.p0, 1.0f) * px * 1.5f;
+		const float desired = std::min(lengthPx / kSegPx[quality], 4096.0f);
+		if (!(desired > static_cast<float>(n)))
+			continue;
+		const uint32_t mul = std::min({ kMaxMul[quality], kMaxSegsPerInstance / n,
+			static_cast<uint32_t>(std::ceil(desired / static_cast<float>(n))) });
+		if (mul > 1)
+			ix.segments = n * mul;
+	}
+
+	const int ghosts = kGhosts[quality];
+	for (size_t i = 0; i < base && ghosts > 0 && m_work.size() < kMaxInstances; ++i)
+	{
+		const FxInstance src = m_work[i];
+		const bool bolt = src.form == FxForm_Bolt;
+		if ((!bolt && src.form != FxForm_Burst) || src.life <= 0.0f || (src.flags & FxFlag_NoEnvelope))
+			continue;
+		const int copies = bolt ? ghosts : 1;
+		for (int g = 1; g <= copies && m_work.size() < kMaxInstances; ++g)
+		{
+			FxInstance gh = src;
+			const float fade = bolt ? (g == 1 ? 0.4f : 0.2f) : 0.35f;
+			gh.birth = src.birth + (bolt ? 0.045f : 0.09f) * static_cast<float>(g);
+			gh.rgba[3] *= fade;
+			gh.rgba2[3] *= fade;
+			gh.width *= bolt ? 1.0f + 0.5f * static_cast<float>(g) : 1.3f;
+			m_work.push_back(gh);
+		}
+	}
+}
+
 void LineFX::Render(const FxInstance* instances, size_t count,
 	const float viewProj[16], const float camPos[3],
 	const float camRight[3], const float camUp[3],
 	double timeSec, float viewportW, float viewportH)
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::LineFX);
 	m_lastSegments = 0;
 	m_lastInstances = 0;
+	m_lastRejected = 0;
 	if (!m_ready || !instances || count == 0)
 		return;
 	if (count > kMaxInstances)
 		count = kMaxInstances;
 
-	UINT bucketCount[4] = { 0, 0, 0, 0 };
-	uint32_t bucketSegs[4] = { 1, 1, 1, 1 };
+	D3D11_VIEWPORT vp = {};
+	UINT vpCount = 1;
+	m_ctx->RSGetViewports(&vpCount, &vp);
+	const bool vpValid = vpCount && vp.Width > 0.0f && vp.Height > 0.0f;
+	const float viewW = vpValid ? vp.Width : viewportW;
+	const float viewH = vpValid ? vp.Height : viewportH;
+
+	const int quality = FxQuality();
+	PrepareInstances(instances, count, viewProj, camRight, viewW, viewH, quality);
+	const FxInstance* work = m_work.data();
+	count = m_work.size();
+
+	UINT bucketCount[kBuckets] = {};
+	uint32_t bucketSegs[kBuckets];
+	std::fill(std::begin(bucketSegs), std::end(bucketSegs), 1u);
 	for (size_t i = 0; i < count; ++i)
 	{
-		const int b = BucketOf(instances[i]);
+		const int b = BucketOf(work[i]);
 		++bucketCount[b];
-		bucketSegs[b] = std::max(bucketSegs[b], SegsDrawn(instances[i]));
+		bucketSegs[b] = std::max(bucketSegs[b], SegsDrawn(work[i]));
 	}
 
 	if (!EnsureInstanceCapacity(static_cast<uint32_t>(count)))
@@ -1181,10 +1476,12 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 		return;
 	const double timeBase = std::floor(timeSec / kTimeWrap) * kTimeWrap;
 	FxInstance* dst = static_cast<FxInstance*>(map.pData);
-	UINT cursor[4] = { 0, bucketCount[0], bucketCount[0] + bucketCount[1], bucketCount[0] + bucketCount[1] + bucketCount[2] };
+	UINT cursor[kBuckets] = {};
+	for (int b = 1; b < kBuckets; ++b)
+		cursor[b] = cursor[b - 1] + bucketCount[b - 1];
 	for (size_t i = 0; i < count; ++i)
 	{
-		FxInstance ix = instances[i];
+		FxInstance ix = work[i];
 		ix.birth = static_cast<float>(static_cast<double>(ix.birth) - timeBase);
 		dst[cursor[BucketOf(ix)]++] = ix;
 	}
@@ -1196,14 +1493,11 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 	cb.camRight[0] = camRight[0]; cb.camRight[1] = camRight[1]; cb.camRight[2] = camRight[2];
 	cb.camUp[0] = camUp[0];     cb.camUp[1] = camUp[1];     cb.camUp[2] = camUp[2];
 	cb.timeSec = static_cast<float>(timeSec - timeBase);
-	D3D11_VIEWPORT vp = {};
-	UINT vpCount = 1;
-	m_ctx->RSGetViewports(&vpCount, &vp);
-	const bool vpValid = vpCount && vp.Width > 0.0f && vp.Height > 0.0f;
 	cb.viewportX = vpValid ? vp.TopLeftX : 0.0f;
 	cb.viewportY = vpValid ? vp.TopLeftY : 0.0f;
-	cb.viewportW = vpValid ? vp.Width : viewportW;
-	cb.viewportH = vpValid ? vp.Height : viewportH;
+	cb.viewportW = viewW;
+	cb.viewportH = viewH;
+	cb.quality = static_cast<float>(quality);
 
 	ID3D11RenderTargetView* rtv = nullptr;
 	ID3D11DepthStencilView* dsv = nullptr;
@@ -1220,18 +1514,17 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 	m_ctx->PSSetShader(m_ps, nullptr, 0);
 	m_ctx->GSSetShader(nullptr, nullptr, 0);
 	m_ctx->VSSetConstantBuffers(0, 1, &m_cb);
-	ID3D11ShaderResourceView* prevVsSrv = nullptr;
-	m_ctx->VSGetShaderResources(0, 1, &prevVsSrv);
 	m_ctx->VSSetShaderResources(0, 1, &m_instSrv);
 	m_ctx->RSSetState(m_raster);
 	UINT start = 0;
-	for (int b = 0; b < 4; ++b)
+	for (int b = 0; b < kBuckets; ++b)
 	{
 		UINT n = bucketCount[b];
 		if (n == 0)
 			continue;
-		const bool additive = (b & 1) != 0;
-		const bool noDepth  = (b & 2) != 0;
+		const int blend = b >> 1;
+		const bool additive = (blend & 1) != 0;
+		const bool noDepth  = (blend & 2) != 0;
 		m_ctx->OMSetBlendState(additive ? m_blendAdd : m_blendAlpha, blendFactor, 0xFFFFFFFF);
 		m_ctx->OMSetDepthStencilState(noDepth ? m_dssNone : m_dssTest, 0);
 		cb.baseInstance = start;
@@ -1242,18 +1535,16 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 		m_ctx->DrawInstanced(bucketSegs[b] * kVertsPerSeg, n, 0, 0);
 		start += n;
 	}
-	m_ctx->VSSetShaderResources(0, 1, &prevVsSrv);
-	Rel(prevVsSrv);
 
 	for (size_t i = 0; i < count; ++i)
 	{
-		uint32_t s = instances[i].segments;
+		uint32_t s = work[i].segments;
 		m_lastSegments += (s > kMaxSegsPerInstance) ? kMaxSegsPerInstance : s;
 	}
 	m_lastInstances = static_cast<uint32_t>(count);
 
-	Rel(rtv);
-	Rel(dsv);
+	SafeRelease(rtv);
+	SafeRelease(dsv);
 }
 
 } // namespace eqgfx::gpu

@@ -18,6 +18,42 @@ T.Source = { MINE = 'mine', PET = 'pet', OTHERS = 'others', INCOMING = 'incoming
 
 T.Kind = { MELEE = 'melee', SPELLS = 'spells', DOTS = 'dots', HEALS = 'heals', MISSES = 'misses' }
 
+---@enum DmgHitFlag  eqlib EQSuccessfulHitFlags
+T.HitFlags = {
+	wild_rampage    = 0x00000001,
+	rampage         = 0x00000002,
+	overtime        = 0x00000004,
+	double_bow_shot = 0x00000008,
+	force_spell_msg = 0x00000010,
+	flurry          = 0x00000020,
+	riposte         = 0x00000040,
+	crit            = 0x00000080,
+	lucky           = 0x00000100,
+	finishing_blow  = 0x00000200,
+	crippling_blow  = 0x00000400,
+	assassinate     = 0x00000800,
+	deadly_strike   = 0x00001000,
+	slay_undead     = 0x00002000,
+	headshot        = 0x00004000,
+	strikethrough   = 0x00008000,
+	lucky_riposte   = 0x00010000,
+	twincast        = 0x00020000,
+	shield_block    = 0x00040000,
+	staff_block     = 0x00080000,
+	locked          = 0x00100000,
+}
+
+---@enum DmgHealFlag  eqlib EQSuccessfulHealFlags
+T.HealFlags = {
+	overtime          = 0x00000001,
+	overtime_channel  = 0x00000002,
+	crit              = 0x00000004,
+	lucky             = 0x00000008,
+	twincast          = 0x00000010,
+	no_land_message_a = 0x00000020,
+	no_land_message_b = 0x00000040,
+}
+
 ---@class DmgFloater  one live on-screen number
 ---@field spawnID integer   anchor spawn (screen pos re-read live while it exists)
 ---@field text string       main text ("1234", "12.3k", "+512", "DODGE")

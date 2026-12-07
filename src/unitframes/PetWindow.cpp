@@ -10,9 +10,7 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
-constexpr int kMaxPetButtons = 16;
+static constexpr int kMaxPetButtons = 16;
 
 struct PetButton
 {
@@ -29,7 +27,7 @@ struct PetPreset
 	const char* toggle;
 };
 
-constexpr PetPreset kPresets[] = {
+static constexpr PetPreset kPresets[] = {
 	{ "Attack",  "/pet attack",      ""                   },
 	{ "Back",    "/pet back off",    ""                   },
 	{ "GHold",   "/pet ghold",       "${Pet.GHold}"       },
@@ -42,17 +40,19 @@ constexpr PetPreset kPresets[] = {
 	{ "SpellHold","/pet no cast",    "${Pet.SpellHold}"   },
 	{ "Stop",    "/pet stop",        ""                   },
 	{ "Regroup", "/pet regroup",     "${Pet.ReGroup}"     },
-	{ "Swarm",   "/pet swarmburn",   ""                   },
-	{ "Leave",   "/pet get lost",    ""                   },
+	{ "Swarm",   "/pet swarm",       ""                   },
+	{ "QAttack", "/pet qattack",     ""                   },
+	{ "QSwarm",  "/pet qswarm",      ""                   },
+	{ "Leave",   "/pet leave",       ""                   },
 };
 
-void Assign(char* dst, size_t size, const char* src)
+static void Assign(char* dst, size_t size, const char* src)
 {
 	std::strncpy(dst, src ? src : "", size - 1);
 	dst[size - 1] = 0;
 }
 
-bool EvaluateToggle(const char* expr)
+static bool EvaluateToggle(const char* expr)
 {
 	if (!expr || !*expr)
 		return false;
@@ -73,6 +73,9 @@ public:
 	PetWindow()
 		: UnitWindow(Window::Pet, "EQGFX Pet", ImVec2(260, 86))
 	{
+		Config().noBackground = true;
+		Config().buffs.show = true;
+		Config().buffs.mineOnly = true;
 		ResetButtons();
 		FinishPanel();
 	}
@@ -110,6 +113,8 @@ protected:
 	void OnBuildPanel(SettingsPanel& p) override
 	{
 		p.Header("pet");
+		p.Bool("BuffPetFromWindow", "pet buffs from the pet window", &Config().buffs.petFromWindow,
+			"the pet info window is the client's only store for pet buffs");
 		p.Bool("PetTarget", "what it is attacking, as a bar", &m_showTarget);
 		p.Float("PetTargetHeight", "that bar's height", &m_targetHeight, 8.0f, 32.0f,
 			nullptr, "%.0f px");
@@ -247,6 +252,16 @@ protected:
 		}
 	}
 
+	void OnThemeDefaults() override
+	{
+		Config().noBackground = true;
+		Config().buffs.show = true;
+		Config().buffs.mineOnly = true;
+		m_showButtons = true;
+		m_perRow = 3;
+		ResetButtons();
+	}
+
 	void OnReset() override
 	{
 		m_showTarget = true;
@@ -268,7 +283,7 @@ private:
 	void ResetButtons()
 	{
 		m_count = 0;
-		for (const char* want : { "Attack", "Back", "GHold" })
+		for (const char* want : { "Taunt", "Swarm", "QAttack", "QSwarm", "GHold" })
 		{
 			for (const PetPreset& preset : kPresets)
 			{
@@ -355,8 +370,6 @@ private:
 	char      m_pending[MAX_STRING] = { 0 };
 	uint32_t  m_lastEval = 0;
 };
-
-} // namespace
 
 UnitWindow* CreatePetWindow()
 {

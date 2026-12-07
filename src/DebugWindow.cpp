@@ -1,4 +1,5 @@
 #include "MQEQGFX.h"
+#include "PerfStats.h"
 
 #include "gpu/Glyphs.h"
 #include "gpu/LineFX.h"
@@ -9,24 +10,17 @@
 #include <cstdio>
 #include <cstring>
 
-namespace {
+namespace eqgfx {
 
-bool s_shown = false;
-int  s_spellInput = 0;
-char s_spellName[64] = {};
-bool s_onTarget = true;
+static bool s_shown = false;
+static int  s_spellInput = 0;
+static char s_spellName[64] = {};
+static bool s_onTarget = true;
 
-constexpr const char* kFormNames[] = {
-	"ring", "helix", "orbit", "polygon", "bloom", "spire", "lattice", "segment", "rect",
-	"flame", "vines", "thorns", "glyph", "wings", "lightning", "bolt", "rain", "sparkle",
-	"rune", "vortex", "dome", "crystal", "drain", "bubbles", "wind", "burst", "cracks",
-};
-static_assert(sizeof(kFormNames) / sizeof(kFormNames[0]) == eqgfx::gpu::FxForm_Count);
+static int Me()     { return pLocalPlayer ? pLocalPlayer->SpawnID : 0; }
+static int Target() { return s_onTarget && pTarget ? pTarget->SpawnID : Me(); }
 
-int Me()     { return pLocalPlayer ? pLocalPlayer->SpawnID : 0; }
-int Target() { return s_onTarget && pTarget ? pTarget->SpawnID : Me(); }
-
-void Status(const char* label, bool ok, const char* detail = nullptr)
+static void Status(const char* label, bool ok, const char* detail = nullptr)
 {
 	ImGui::TextColored(ok ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f) : ImVec4(1.0f, 0.4f, 0.4f, 1.0f), ok ? "on " : "off");
 	ImGui::SameLine();
@@ -38,12 +32,51 @@ void Status(const char* label, bool ok, const char* detail = nullptr)
 	}
 }
 
-void DrawPerformance()
+static void DrawCostTable()
 {
+	using namespace eqgfx::perf;
+	Sample();
+	float total = 0.0f;
+	if (!ImGui::BeginTable("##cost", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
+		return;
+	ImGui::TableSetupColumn("section");
+	ImGui::TableSetupColumn("ms / sec");
+	ImGui::TableSetupColumn("us / call");
+	ImGui::TableSetupColumn("peak us");
+	ImGui::TableSetupColumn("calls / sec");
+	ImGui::TableHeadersRow();
+	for (int i = 0; i < static_cast<int>(Section::Count); ++i)
+	{
+		const Reading& r = g_readings[i];
+		const Section section = static_cast<Section>(i);
+		if (section != Section::Particles && section != Section::Meshes && section != Section::Volumes)
+			total += r.msPerSecond;
+		ImGui::TableNextRow();
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted(Name(static_cast<Section>(i)));
+		ImGui::TableNextColumn();
+		ImGui::Text("%.2f", r.msPerSecond);
+		ImGui::TableNextColumn();
+		ImGui::Text("%.1f", r.usPerCall);
+		ImGui::TableNextColumn();
+		ImGui::Text("%.1f", r.peakUs);
+		ImGui::TableNextColumn();
+		ImGui::Text("%.0f", r.callsPerSec);
+	}
+	ImGui::EndTable();
+	ImGui::Text("plugin total: %.2f ms per second", total);
+}
+
+static void DrawPerformance()
+{
+	DrawCostTable();
 	const FxStats fx = GetFxStats();
 	const TextBatchStats t = GetTextBatchStats();
 	ImGui::Text("client draws last pulse: %u", EqDrawsLastPulse());
 	ImGui::Text("gpu effects: %u instances, %u segments", fx.instances, fx.segments);
+	if (fx.rejectedTotal)
+		ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "bad effect geometry dropped: %u now, %llu total (%s)",
+			fx.rejected, static_cast<unsigned long long>(fx.rejectedTotal), fx.rejectDetail);
 	ImGui::Text("nametags: %u tags in %u draws, %u rebuilds", t.tags, t.tagDraws, t.tagRebuilds);
 	ImGui::Text("ui text: %u merges planned, %u strings merged, %u draws saved, %u cached",
 		t.uiMergesPlanned, t.uiMerged, t.uiDrawsSaved, t.uiCached);
@@ -53,9 +86,12 @@ void DrawPerformance()
 	const ParticleGpuStats pg = GetParticleGpuStats();
 	ImGui::Text("gpu particles: %u in %u emitters, %u draws, %u frames%s%s", pg.particles, pg.emitters, pg.draws,
 		pg.gatedFrames, *pg.ungatedReason ? "; drawn by EQ: " : "", pg.ungatedReason);
+	if (pg.rejectedTotal)
+		ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "bad particles dropped: %u now, %llu total",
+			pg.rejected, static_cast<unsigned long long>(pg.rejectedTotal));
 }
 
-void DrawTextBatching()
+static void DrawTextBatching()
 {
 	const TextBatchStats t = GetTextBatchStats();
 
@@ -73,7 +109,7 @@ void DrawTextBatching()
 		ImGui::SetTooltip("every batched string and nametag rebuilds from the client's layout");
 }
 
-void DrawWorldEffects()
+static void DrawWorldEffects()
 {
 	GfxOptions o = GetGfxOptions();
 	bool changed = false;
@@ -82,11 +118,16 @@ void DrawWorldEffects()
 	changed |= ImGui::Checkbox("class animations", &o.classFx);
 	ImGui::SameLine();
 	changed |= ImGui::Checkbox("test ring", &o.testRing);
+	ImGui::SameLine();
+	changed |= ImGui::Checkbox("damage debug", &o.damageDebug);
 	if (changed)
 		SetGfxOptions(o);
+	ImGui::Checkbox("appearance capture logging", &s_captureVerbose);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("chat-log every material swap the appearance capture records");
 }
 
-void DrawSpellLooks()
+static void DrawSpellLooks()
 {
 	bool enabled = SpellFxEnabled();
 	if (ImGui::Checkbox("spell animations", &enabled))
@@ -132,7 +173,7 @@ void DrawSpellLooks()
 	}
 }
 
-void DrawClassLines()
+static void DrawClassLines()
 {
 	ImGui::Checkbox("play at target##lines", &s_onTarget);
 	ImGui::SameLine();
@@ -171,7 +212,7 @@ void DrawClassLines()
 		ImGui::EndTable();
 }
 
-void DrawForms()
+static void DrawForms()
 {
 	if (ImGui::BeginTable("##forms", 5, ImGuiTableFlags_SizingStretchSame))
 	{
@@ -179,7 +220,7 @@ void DrawForms()
 		{
 			ImGui::TableNextColumn();
 			ImGui::PushID(static_cast<int>(f));
-			if (ImGui::SmallButton(kFormNames[f]))
+			if (ImGui::SmallButton(eqgfx::gpu::FxFormName(f)))
 				SpellFxDemoForm(f, Me(), Target());
 			ImGui::PopID();
 		}
@@ -187,15 +228,13 @@ void DrawForms()
 	}
 }
 
-void DrawHooks()
+static void DrawHooks()
 {
 	const TextBatchStats t = GetTextBatchStats();
-	Status("nametag batching", t.nametagsInstalled, t.nametagsInstalled ? "" : t.failReason);
-	Status("ui text batching", t.uiInstalled);
+	Status("nametag vtable", t.nametagsInstalled, t.nametagsInstalled ? "" : t.failReason);
+	Status("ui text vtable", t.uiInstalled);
 	Status("nametag sort", t.sortInstalled);
-#ifdef CEverQuest__StartCasting_x
 	Status("cast-start tap", s_castTapInstalled);
-#endif
 	Status("hit/heal tap", s_dmgTapInstalled);
 	Status("own cast hook", SelfCastHookInstalled());
 	Status("actor update hook", AnimationLodInstalled());
@@ -203,8 +242,6 @@ void DrawHooks()
 	const FxStats fx = GetFxStats();
 	Status("gpu effect pipeline", fx.ready, fx.error);
 }
-
-} // namespace
 
 void ShowDebugWindow(bool on) { s_shown = on; }
 bool DebugWindowShown()       { return s_shown; }
@@ -236,3 +273,5 @@ void DrawDebugWindow()
 	}
 	ImGui::End();
 }
+
+} // namespace eqgfx

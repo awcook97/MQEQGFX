@@ -14,33 +14,139 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace {
+namespace eqgfx {
 
-std::mutex                            s_unitMutex;
-std::unordered_map<int, UnitCast>     s_casts;
+static std::mutex                            s_unitMutex;
+static std::unordered_map<int, UnitCast>     s_casts;
 
-std::atomic<int>  s_secondary{ 0 };
-std::atomic<int>  s_hover{ 0 };
+static std::atomic<int>  s_secondary{ 0 };
+static std::atomic<int>  s_hover{ 0 };
 
-std::atomic<bool> s_worldHover{ true };
-std::atomic<bool> s_focusMarker{ true };
-std::atomic<bool> s_hoverFallback{ true };
+static std::atomic<bool> s_worldHover{ true };
+static std::atomic<bool> s_focusMarker{ true };
+#ifdef TargetNotifyPacket_x
+static std::atomic<bool> s_buffProbe{ false };
+#endif
+static std::atomic<bool> s_hoverFallback{ true };
 
-constexpr uint32_t kCastMaxMs = 60000;
+static constexpr uint32_t kCastMaxMs = 60000;
 
-constexpr float kWorldHoverRadius = 42.0f;
+static constexpr float kWorldHoverRadius = 42.0f;
 
-uint32_t NowMs();
+static uint32_t NowMs();
 
-void WantBuffs(int) {}
-void ServiceBuffProbe() {}
+#ifdef TargetNotifyPacket_x
 
-uint32_t NowMs()
+static constexpr uint16_t kOpTargetNotify = 0x1994;
+
+static constexpr uint32_t kProbeIntervalMs = 750;
+
+static constexpr uint32_t kProbeSpawnCooldownMs = 15000;
+
+static std::unordered_set<int>           s_probeWant;
+static std::unordered_map<int, uint32_t> s_probeLast;
+static uint32_t                          s_probeLastAny = 0;
+
+using fnHton       = uint16_t (*)(void*, uint16_t);
+using fnSendPacket = uint8_t  (*)(uintptr_t, int, const void*, unsigned int);
+
+#pragma pack(push, 1)
+struct TargetNotifyPacket
+{
+	uint16_t opcode;
+	uint32_t spawnId;
+};
+#pragma pack(pop)
+static_assert(sizeof(TargetNotifyPacket) == 6, "target notify is 6 bytes on the wire");
+
+static bool SendTargetNotify(int spawnId)
+{
+	if (!__gWorld || !CPacketScrambler__hton)
+		return false;
+
+	const uintptr_t world = *reinterpret_cast<uintptr_t*>(__gWorld);
+	if (!world)
+		return false;
+
+	void** scramblerSlot = reinterpret_cast<void**>(
+		eqlib::FixEQGameOffset(pinstCPacketScrambler_x));
+	if (!scramblerSlot || !*scramblerSlot)
+		return false;
+
+	const uintptr_t sendAddr = eqlib::FixEQGameOffset(EQNetwork__SendPacket_x);
+	if (!sendAddr)
+		return false;
+
+	TargetNotifyPacket pkt;
+	pkt.opcode  = reinterpret_cast<fnHton>(CPacketScrambler__hton)(*scramblerSlot, kOpTargetNotify);
+	pkt.spawnId = static_cast<uint32_t>(spawnId);
+
+	return reinterpret_cast<fnSendPacket>(sendAddr)(world, 4, &pkt, sizeof(pkt)) != 0;
+}
+
+static void WantBuffs(int spawnId)
+{
+	if (spawnId <= 0 || !s_buffProbe.load(std::memory_order_relaxed))
+		return;
+
+	std::scoped_lock lock(s_unitMutex);
+	if (s_probeWant.size() < 64)
+		s_probeWant.insert(spawnId);
+}
+
+static void ServiceBuffProbe()
+{
+	if (!s_buffProbe.load(std::memory_order_relaxed))
+		return;
+
+	const uint32_t now = NowMs();
+	if (now - s_probeLastAny < kProbeIntervalMs)
+		return;
+
+	int pick = 0;
+	{
+		std::scoped_lock lock(s_unitMutex);
+		for (auto it = s_probeWant.begin(); it != s_probeWant.end(); )
+		{
+			const int id = *it;
+			auto last = s_probeLast.find(id);
+			if (last != s_probeLast.end() && now - last->second < kProbeSpawnCooldownMs)
+			{
+				it = s_probeWant.erase(it);
+				continue;
+			}
+			pick = id;
+			it = s_probeWant.erase(it);
+			break;
+		}
+	}
+
+	if (pick == 0 || !GetSpawnByID(pick))
+		return;
+
+	if (!SendTargetNotify(pick))
+		return;
+	SendTargetNotify(pTarget ? pTarget->SpawnID : 0);
+
+	s_probeLastAny = now;
+
+	std::scoped_lock lock(s_unitMutex);
+	s_probeLast[pick] = now;
+}
+
+#else
+
+static void WantBuffs(int) {}
+static void ServiceBuffProbe() {}
+
+#endif
+
+static uint32_t NowMs()
 {
 	return static_cast<uint32_t>(EQGetTime());
 }
 
-int PickSpawnUnderMouse(const ImVec2& mouse)
+static int PickSpawnUnderMouse(const ImVec2& mouse)
 {
 	CDisplay* display = pDisplay.get();
 	PlayerClient* me = pLocalPlayer.get();
@@ -59,7 +165,7 @@ int PickSpawnUnderMouse(const ImVec2& mouse)
 		if (type != PC && type != NPC && type != MERCENARY && type != PET)
 			continue;
 
-		if (GetDistanceSquared3D(me, sp) > 400.0f * 400.0f)
+		if (Distance3DToSpawn(me, sp) > 400.0f)
 			continue;
 
 		float sx = 0.0f, sy = 0.0f;
@@ -79,8 +185,6 @@ int PickSpawnUnderMouse(const ImVec2& mouse)
 	return best;
 }
 
-} // namespace
-
 int  GetSecondaryTarget() { return s_secondary.load(std::memory_order_relaxed); }
 int  GetHoverUnit()       { return s_hover.load(std::memory_order_relaxed); }
 void SetHoverUnit(int id) { s_hover.store(id, std::memory_order_relaxed); }
@@ -88,7 +192,11 @@ void UnitsWantBuffs(int spawnId) { WantBuffs(spawnId); }
 
 bool BuffProbeAvailable()
 {
+#ifdef TargetNotifyPacket_x
+	return true;
+#else
 	return false;
+#endif
 }
 
 UnitOptions GetUnitOptions()
@@ -97,7 +205,11 @@ UnitOptions GetUnitOptions()
 	o.worldHover        = s_worldHover.load(std::memory_order_relaxed);
 	o.focusMarker       = s_focusMarker.load(std::memory_order_relaxed);
 	o.hoverFallback     = s_hoverFallback.load(std::memory_order_relaxed);
+#ifdef TargetNotifyPacket_x
+	o.buffProbe         = s_buffProbe.load(std::memory_order_relaxed);
+#else
 	o.buffProbe         = false;
+#endif
 	return o;
 }
 
@@ -106,6 +218,9 @@ void SetUnitOptions(const UnitOptions& opts)
 	s_worldHover.store(opts.worldHover, std::memory_order_relaxed);
 	s_focusMarker.store(opts.focusMarker, std::memory_order_relaxed);
 	s_hoverFallback.store(opts.hoverFallback, std::memory_order_relaxed);
+#ifdef TargetNotifyPacket_x
+	s_buffProbe.store(opts.buffProbe, std::memory_order_relaxed);
+#endif
 }
 
 void SetSecondaryTarget(int spawnId)
@@ -133,6 +248,12 @@ void UnitsNoteCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 
 	std::scoped_lock lock(s_unitMutex);
 	s_casts[spawnId] = UnitCast{ spellId, NowMs(), castTimeMs };
+}
+
+void UnitsNoteCastInterrupt(int spawnId)
+{
+	std::scoped_lock lock(s_unitMutex);
+	s_casts.erase(spawnId);
 }
 
 int ResolveCastUnit()
@@ -529,9 +650,26 @@ bool UnitsCommand(const char* szCmd, const char* szLine)
 			s_hoverFallback.store(on);
 			WriteChatf("\ag[MQEQGFX]\ax hovercast fallback to focus/target %s", on ? "\agON\ax" : "\ayOFF\ax");
 		}
+		else if (ci_equals(a1, "probe"))
+		{
+#ifndef TargetNotifyPacket_x
+			WriteChatf("\ag[MQEQGFX]\ax buff probe is not compiled in - eqlib has no "
+				"\ayTargetNotifyPacket_x\ax offset for this client");
+#else
+			const bool on = !s_buffProbe.load();
+			s_buffProbe.store(on);
+			if (on)
+				WriteChatf("\ag[MQEQGFX]\ax buff probe \agON\ax - asks the server for buffs on "
+					"units you have never targeted. Sends a target notification for them and "
+					"immediately one for your real target; your own target never changes, but "
+					"the server briefly believes otherwise.");
+			else
+				WriteChatf("\ag[MQEQGFX]\ax buff probe \ayOFF\ax - cached buffs only, no packets");
+#endif
+		}
 		else
 		{
-			WriteChatf("\ag[MQEQGFX]\ax frames [on|off|raid|worldhover|fallback]"
+			WriteChatf("\ag[MQEQGFX]\ax frames [on|off|raid|worldhover|fallback|probe]"
 				" - every window and its gems live under \ay/eqgfx uf\ax and \ay/eqgfx bind\ax");
 		}
 		return true;
@@ -570,11 +708,18 @@ bool UnitsCommand(const char* szCmd, const char* szLine)
 		WriteChatf("\ag[MQEQGFX]\ax world hover %s, focus marker %s - windows and gems: \ay/eqgfx uf\ax",
 			s_worldHover.load() ? "\agon\ax" : "\ayoff\ax",
 			s_focusMarker.load() ? "\agon\ax" : "\ayoff\ax");
-		WriteChatf("\ag[MQEQGFX]\ax fallback %s, %d cast bars live",
+		WriteChatf("\ag[MQEQGFX]\ax fallback %s, probe %s, %d cast bars live",
 			s_hoverFallback.load() ? "on" : "off",
+#ifdef TargetNotifyPacket_x
+			s_buffProbe.load() ? "\agon\ax" : "off",
+#else
+			"not compiled",
+#endif
 			static_cast<int>(casts));
 		return true;
 	}
 
 	return false;
 }
+
+} // namespace eqgfx

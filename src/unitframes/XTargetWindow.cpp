@@ -12,9 +12,7 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
-bool SlotUsed(const ExtendedTargetSlot* xts)
+static bool SlotUsed(const ExtendedTargetSlot* xts)
 {
 	return xts && xts->xTargetType != 0 && xts->XTargetSlotStatus != eXTSlotEmpty
 		&& xts->SpawnID != 0;
@@ -27,7 +25,7 @@ struct SlotRole
 	int         type;
 };
 
-constexpr SlotRole kSlotRoles[] = {
+static constexpr SlotRole kSlotRoles[] = {
 	{ "Empty Target", "EmptyTarget", XTARGET_EMPTY_TARGET },
 	{ "Auto", "AutoHater", XTARGET_AUTO_HATER },
 	{ "Current Target", "CurrentTarget", -1 },
@@ -56,7 +54,7 @@ constexpr SlotRole kSlotRoles[] = {
 	{ "My Mercenary's Target", "MercenaryTarget", XTARGET_MY_MERCENARY_TARGET },
 };
 
-void XCommand(const char* fmt, ...)
+static void XCommand(const char* fmt, ...)
 {
 	char line[MAX_STRING];
 	va_list args;
@@ -123,7 +121,7 @@ protected:
 			}
 			if (m_hideDead && sp->HPCurrent <= 0 && sp->HPMax > 0)
 				continue;
-			if (m_range > 0.0f && GetDistance3D(pLocalPlayer.get(), sp) > m_range)
+			if (m_range > 0.0f && DistanceTo(sp) > m_range)
 				continue;
 
 			entries.push_back({ sp, i, xtm->ExtendedTargetRoleName(xts->xTargetType) });
@@ -155,6 +153,14 @@ protected:
 		}
 	}
 
+	void OnThemeDefaults() override
+	{
+		m_showRoleNames = false;
+		m_slotNumbers = true;
+		Config().text.showTag = true;
+		Config().buffs.show = false;
+	}
+
 	void OnRowMenu(PlayerClient* sp) override
 	{
 		(void)sp;
@@ -182,7 +188,7 @@ protected:
 	void OnReset() override
 	{
 		m_showRoleNames = false;
-		m_slotNumbers = false;
+		m_slotNumbers = true;
 		m_pet = true;
 		m_mana = true;
 		m_endurance = true;
@@ -293,7 +299,7 @@ private:
 		{
 		case Sort::Distance:
 			std::stable_sort(v.begin(), v.end(), [](const T& a, const T& b) {
-				return GetDistanceSquared3D(pLocalPlayer.get(), a.sp) < GetDistanceSquared3D(pLocalPlayer.get(), b.sp); });
+				return DistanceTo(a.sp) < DistanceTo(b.sp); });
 			break;
 		case Sort::HealthLow:
 			std::stable_sort(v.begin(), v.end(), [](const T& a, const T& b) {
@@ -322,7 +328,7 @@ private:
 	bool  m_mana = true;
 	bool  m_endurance = true;
 	bool  m_showRoleNames = false;
-	bool  m_slotNumbers = false;
+	bool  m_slotNumbers = true;
 	bool  m_pet = true;
 	bool  m_aggro = true;
 	bool  m_hideDead = false;
@@ -330,8 +336,6 @@ private:
 	float m_range = 0.0f;
 	int   m_sort = Sort::None;
 };
-
-} // namespace
 
 UnitWindow* CreateXTargetWindow()
 {

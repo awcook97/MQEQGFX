@@ -4,14 +4,12 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
-constexpr Pair kSpirit   { { 0.70f, 1.00f, 0.95f, 0.90f }, { 0.20f, 0.70f, 0.60f, 0.80f } };
-constexpr Pair kAncestor { { 0.90f, 0.95f, 1.00f, 0.90f }, { 0.50f, 0.60f, 1.00f, 0.75f } };
-constexpr Pair kTotem    { { 0.90f, 0.70f, 0.40f, 0.95f }, { 0.50f, 0.30f, 0.15f, 0.90f } };
-constexpr Pair kHex      { { 0.80f, 0.40f, 1.00f, 0.90f }, { 0.25f, 0.05f, 0.35f, 0.85f } };
-constexpr Pair kSlowing  { { 0.75f, 0.85f, 0.80f, 0.85f }, { 0.35f, 0.45f, 0.42f, 0.70f } };
-constexpr Pair kFeral    { { 1.00f, 0.70f, 0.30f, 0.95f }, { 0.70f, 0.20f, 0.05f, 0.85f } };
+static constexpr Pair kSpirit   { { 0.70f, 1.00f, 0.95f, 0.90f }, { 0.20f, 0.70f, 0.60f, 0.80f } };
+static constexpr Pair kAncestor { { 0.90f, 0.95f, 1.00f, 0.90f }, { 0.50f, 0.60f, 1.00f, 0.75f } };
+static constexpr Pair kTotem    { { 0.90f, 0.70f, 0.40f, 0.95f }, { 0.50f, 0.30f, 0.15f, 0.90f } };
+static constexpr Pair kHex      { { 0.80f, 0.40f, 1.00f, 0.90f }, { 0.25f, 0.05f, 0.35f, 0.85f } };
+static constexpr Pair kSlowing  { { 0.75f, 0.85f, 0.80f, 0.85f }, { 0.35f, 0.45f, 0.42f, 0.70f } };
+static constexpr Pair kFeral    { { 1.00f, 0.70f, 0.30f, 0.95f }, { 0.70f, 0.20f, 0.05f, 0.85f } };
 
 LOOK(kShmMending, "mending",
 	G(IM, Glyph_Spirit, 1.0f, 9.0f, 4, 1, GA_Drop, 0, FIX, kAncestor, 2.2f),
@@ -385,6 +383,7 @@ LOOK(kAaAncestralGuardian, "ancestral guardian spirit",
 	F(IM, FxForm_Dome, 1.8f, 7.0f, 96, 8, 3, 0, 0, FIX, kAurora, 3.0f, 0.05f),
 	F(IM, FxForm_Orbit, 1.5f, 5.0f, 48, 6, 0, 0, 0, FIX, kGhost, 3.5f, 0.05f, ADD, 1.2f));
 
+namespace {
 enum Line : int
 {
 	Mending, Reckless, Intervention, Spirit, Halcyon, Renewal, Swell, TalismanRegen, Recourse,
@@ -398,8 +397,9 @@ enum Line : int
 	PactWolf, Cascade, Dampen,
 	FleetingSpirit, LanguidBite, AncestralGuardian,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Mending (single heal)",          &kShmMending },
 	{ "Reckless (big heal)",            &kShmReckless },
 	{ "Intervention (group heal)",      &kShmIntervention },
@@ -486,7 +486,7 @@ const LineLook kLines[] = {
 	{ "AA: Spirit Guardian",  &kAaAncestralGuardian },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Foresight },   { 1, SpearVenom },  { 2, Spirit },      { 3, TalismanBeast }, { 5, Faithful },
 	{ 6, Breath },      { 7, Feralize },    { 8, Mending },     { 9, Focusing },    { 10, Valor },
 	{ 12, Pact },       { 13, Bite },       { 14, Valor },      { 15, TalismanRegen }, { 16, Ice },
@@ -500,7 +500,7 @@ const GroupLine kNumbered[] = {
 	{ 58, Pandemic },   { 59, Watchful },   { 60, Chaotic },    { 61, Ancient },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 20, SpearVenom }, { 30, Spirit },     { 40, TalismanBeast }, { 50, Faithful }, { 60, Breath },
 	{ 80, Mending },    { 90, Focusing },   { 100, Valor },     { 110, Pact },      { 120, Bite },
 	{ 140, TalismanRegen }, { 150, Ice },   { 160, Hex },       { 170, Drowse },    { 180, Blood },
@@ -512,7 +512,7 @@ const GroupLine kModern[] = {
 	{ 510, Watchful },  { 520, Chaotic },   { 530, Ancient },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 3001, Foresight }, { 3002, SpearVenom }, { 3004, Spirit }, { 3006, Malo },    { 3008, Breath },
 	{ 3010, Feralize }, { 3011, Mending },  { 3012, Focusing }, { 3014, Foresight }, { 3015, Pact },
 	{ 3016, Bite },     { 3018, Valor },    { 3019, TalismanRegen }, { 3020, Ice }, { 3022, Hex },
@@ -526,7 +526,7 @@ const GroupLine kOther[] = {
 	{ 5622, Chant },    { 5722, Chant },    { 5922, Chant },    { 1510131, Lupine },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "abundant healing",             Abundant },
 	{ "ancestral aid",                AncestralAid },
 	{ "ancestral guard",              AncestralGuard },
@@ -570,7 +570,7 @@ const NamedLine kAbilities[] = {
 	{ "ancestral guardian spirit",  AncestralGuardian },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	if (EndsWith(base, " counterbias effect"))
 		return ProcHeal;
@@ -578,8 +578,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return Recourse;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& ShamanCatalogue()
 {

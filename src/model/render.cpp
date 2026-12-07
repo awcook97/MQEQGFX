@@ -1,4 +1,5 @@
 #include "render.h"
+#include "../gpu/StateGuard.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -11,13 +12,11 @@ using namespace DirectX;
 
 namespace eqgfx::render {
 
-namespace {
+using gpu::SafeRelease;
 
 struct CB { XMFLOAT4X4 mvp; XMFLOAT4 lightDir; XMFLOAT4 tint; XMFLOAT4 anim; XMFLOAT4 anim2; };
 
-template <class T> void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
-const char* kShader = R"HLSL(
+static const char* kShader = R"HLSL(
 cbuffer CB : register(b0) { float4x4 mvp; float4 lightDir; float4 tint; float4 anim; float4 anim2; };
 Texture2D    gTex : register(t0);
 SamplerState gSmp : register(s0);
@@ -47,36 +46,34 @@ float4 PSMain(VSOut i) : SV_TARGET {
 }
 )HLSL";
 
-} // namespace
-
 ModelView::~ModelView() { ReleaseAll(); }
 
 void ModelView::ReleaseTextures()
 {
-	for (auto*& s : m_texSrvs) Rel(s);
+	for (auto*& s : m_texSrvs) SafeRelease(s);
 	m_texSrvs.clear();
 	m_draws.clear();
 }
 
 void ModelView::ReleaseShaders()
 {
-	Rel(m_whiteSrv); Rel(m_whiteTex); Rel(m_sampler);
-	Rel(m_cb);
-	Rel(m_layout); Rel(m_ps); Rel(m_vs);
-	Rel(m_dss); Rel(m_raster); Rel(m_blend);
+	SafeRelease(m_whiteSrv); SafeRelease(m_whiteTex); SafeRelease(m_sampler);
+	SafeRelease(m_cb);
+	SafeRelease(m_layout); SafeRelease(m_ps); SafeRelease(m_vs);
+	SafeRelease(m_dss); SafeRelease(m_raster); SafeRelease(m_blend);
 }
 
 void ModelView::ReleaseTargets()
 {
-	Rel(m_dsv); Rel(m_depthTex);
-	Rel(m_srv); Rel(m_rtv); Rel(m_colorTex);
+	SafeRelease(m_dsv); SafeRelease(m_depthTex);
+	SafeRelease(m_srv); SafeRelease(m_rtv); SafeRelease(m_colorTex);
 	m_width = m_height = 0;
 }
 
 void ModelView::ReleaseAll()
 {
 	ReleaseTextures();
-	Rel(m_ib); Rel(m_vb);
+	SafeRelease(m_ib); SafeRelease(m_vb);
 	ReleaseShaders();
 	ReleaseTargets();
 	if (m_ctx) { m_ctx->Release(); m_ctx = nullptr; }
@@ -86,8 +83,8 @@ void ModelView::ReleaseAll()
 
 bool ModelView::CreateTargets(int w, int h)
 {
-	Rel(m_srv); Rel(m_rtv); Rel(m_colorTex);
-	Rel(m_dsv); Rel(m_depthTex);
+	SafeRelease(m_srv); SafeRelease(m_rtv); SafeRelease(m_colorTex);
+	SafeRelease(m_dsv); SafeRelease(m_depthTex);
 
 	D3D11_TEXTURE2D_DESC td = {};
 	td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1;
@@ -113,10 +110,10 @@ bool ModelView::CreateShaders()
 	ID3DBlob* vsb = nullptr; ID3DBlob* psb = nullptr; ID3DBlob* err = nullptr;
 	if (FAILED(D3DCompile(kShader, std::strlen(kShader), nullptr, nullptr, nullptr, "VSMain", "vs_5_0", 0, 0, &vsb, &err)))
 	{ if (err) err->Release(); return false; }
-	Rel(err);
+	SafeRelease(err);
 	if (FAILED(D3DCompile(kShader, std::strlen(kShader), nullptr, nullptr, nullptr, "PSMain", "ps_5_0", 0, 0, &psb, &err)))
 	{ if (err) err->Release(); vsb->Release(); return false; }
-	Rel(err);
+	SafeRelease(err);
 
 	bool ok = SUCCEEDED(m_device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &m_vs))
 		&& SUCCEEDED(m_device->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &m_ps));
@@ -214,7 +211,7 @@ bool ModelView::EnsureInit(ID3D11Device* device, int width, int height)
 
 bool ModelView::SetModel(const eqg::Model& model, const std::vector<dds::Image>& textures)
 {
-	Rel(m_vb); Rel(m_ib);
+	SafeRelease(m_vb); SafeRelease(m_ib);
 	ReleaseTextures();
 	m_indexCount = 0;
 	if (!m_device || model.vertices.empty() || model.indices.empty()) return false;
@@ -245,7 +242,7 @@ bool ModelView::SetModel(const eqg::Model& model, const std::vector<dds::Image>&
 	id.ByteWidth = static_cast<UINT>(model.indices.size() * sizeof(uint32_t));
 	id.Usage = D3D11_USAGE_IMMUTABLE; id.BindFlags = D3D11_BIND_INDEX_BUFFER;
 	D3D11_SUBRESOURCE_DATA isd = {}; isd.pSysMem = model.indices.data();
-	if (FAILED(m_device->CreateBuffer(&id, &isd, &m_ib))) { Rel(m_vb); return false; }
+	if (FAILED(m_device->CreateBuffer(&id, &isd, &m_ib))) { SafeRelease(m_vb); return false; }
 
 	m_indexCount = static_cast<uint32_t>(model.indices.size());
 	for (int i = 0; i < 3; ++i) m_center[i] = (model.minB[i] + model.maxB[i]) * 0.5f;
@@ -270,6 +267,7 @@ void ModelView::RenderFrame(float yaw, float pitch, float zoom, float panX, floa
 	float timeSec, bool breathe, float breathRate, float breathAmp)
 {
 	if (!m_device || !m_ctx || !m_rtv || m_indexCount == 0) return;
+	const eqgfx::gpu::StateGuard state(m_device);
 
 	ID3D11RenderTargetView* oldRTV = nullptr;
 	ID3D11DepthStencilView* oldDSV = nullptr;

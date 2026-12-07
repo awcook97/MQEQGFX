@@ -3,9 +3,9 @@
 
 #include <algorithm>
 
-namespace {
+namespace eqgfx {
 
-constexpr const char* kSection = "Gfx";
+static constexpr const char* kSection = "Gfx";
 
 struct Snapshot
 {
@@ -21,16 +21,17 @@ struct Snapshot
 	bool  particleGpu;
 	int   particleBudget;
 	bool  worldHover, focusMarker, hoverFallback, buffProbe;
+	bool  renderInBackground;
 
 	bool operator==(const Snapshot&) const = default;
 };
 
-Snapshot s_saved = {};
-bool     s_loaded = false;
-bool     s_dirty = false;
-uint32_t s_changedAt = 0;
+static Snapshot s_saved = {};
+static bool     s_loaded = false;
+static bool     s_dirty = false;
+static uint32_t s_changedAt = 0;
 
-Snapshot Capture()
+static Snapshot Capture()
 {
 	const GfxOptions g = GetGfxOptions();
 	const UnitOptions u = GetUnitOptions();
@@ -39,10 +40,10 @@ Snapshot Capture()
 	return { g.classFx, g.classFxPCs, g.classFxNPCs, g.classFxRadius, g.classFxMaxSpawns,
 		g.classFxSlotMask, g.classFxStyle, g.gpuEffects, t.nametagsOn, t.uiOn,
 		a.enabled, a.distance, a.maxInterval, ParticleGpuEnabled(), GetParticleGpuBudget(),
-		u.worldHover, u.focusMarker, u.hoverFallback, u.buffProbe };
+		u.worldHover, u.focusMarker, u.hoverFallback, u.buffProbe, g.renderInBackground };
 }
 
-void Write(const Snapshot& s)
+static void Write(const Snapshot& s)
 {
 	eqgfx::settings::Section sec;
 	sec.PutBool("ClassFx", s.classFx);
@@ -68,10 +69,9 @@ void Write(const Snapshot& s)
 	sec.PutBool("FocusMarker", s.focusMarker);
 	sec.PutBool("HoverFallback", s.hoverFallback);
 	sec.PutBool("BuffProbe", s.buffProbe);
+	sec.PutBool("RenderInBackground", s.renderInBackground);
 	eqgfx::settings::Global().SetSection(kSection, std::move(sec));
 }
-
-} // namespace
 
 void LoadGfxSettings()
 {
@@ -97,6 +97,7 @@ void LoadGfxSettings()
 	st.fadeTo    = std::clamp(eqgfx::settings::Global().GetFloat(kSection, "ClassFxFadeTo", st.fadeTo), 0.0f, 1.0f);
 	st.breathe   = eqgfx::settings::Global().GetBool(kSection, "ClassFxBreathe", st.breathe);
 	g.gpuEffects       = eqgfx::settings::Global().GetBool(kSection, "GpuEffects", d.gpuEffects);
+	g.renderInBackground = eqgfx::settings::Global().GetBool(kSection, "RenderInBackground", d.renderInBackground);
 	SetGfxOptions(g);
 
 	SetNametagBatchEnabled(eqgfx::settings::Global().GetBool(kSection, "NametagBatching", d.nametagBatching));
@@ -125,8 +126,12 @@ void PulseGfxSettings()
 {
 	if (!s_loaded)
 		return;
-	const Snapshot now = Capture();
 	const uint32_t ms = static_cast<uint32_t>(EQGetTime());
+	static uint32_t s_lastCheckMs = 0;
+	if (ms - s_lastCheckMs < 250)
+		return;
+	s_lastCheckMs = ms;
+	const Snapshot now = Capture();
 	if (!(now == s_saved))
 	{
 		s_saved = now;
@@ -150,3 +155,5 @@ void FlushGfxSettings()
 		Write(now);
 	s_dirty = false;
 }
+
+} // namespace eqgfx

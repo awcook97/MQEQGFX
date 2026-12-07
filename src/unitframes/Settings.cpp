@@ -2,6 +2,7 @@
 #include "../SettingsFile.h"
 
 #include "../MQEQGFX.h"
+#include "../PerfStats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -13,26 +14,24 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
+static constexpr int kBindBufferSize = 40;
 
-constexpr int kBindBufferSize = 40;
-
-constexpr const char* kWindowNames[kWindowCount] = {
+static constexpr const char* kWindowNames[kWindowCount] = {
 	"player", "target", "focus", "group", "raid", "pet", "xtarget",
 };
 
-constexpr const char* kActionNames[kActionCount] = {
+static constexpr const char* kActionNames[kActionCount] = {
 	"hotkey", "left", "right",
 };
 
-char s_bindBuffer[kWindowCount][kActionCount][kBindBufferSize];
+static char s_bindBuffer[kWindowCount][kActionCount][kBindBufferSize];
 
-std::atomic<bool> s_dirty{ false };
-uint32_t          s_lastSaveMs = 0;
+static std::atomic<bool> s_dirty{ false };
+static uint32_t          s_lastSaveMs = 0;
 
-constexpr uint32_t kSaveIntervalMs = 1500;
+static constexpr uint32_t kSaveIntervalMs = 1500;
 
-void SyncBindBuffer(Window w, Action a)
+static void SyncBindBuffer(Window w, Action a)
 {
 	const int wi = static_cast<int>(w);
 	const int ai = static_cast<int>(a);
@@ -42,7 +41,7 @@ void SyncBindBuffer(Window w, Action a)
 	s_bindBuffer[wi][ai][kBindBufferSize - 1] = 0;
 }
 
-void MigrateLegacy(Window w, WindowSettings& cfg)
+static void MigrateLegacy(Window w, WindowSettings& cfg)
 {
 	const char* name = kWindowNames[static_cast<int>(w)];
 	char key[160];
@@ -67,13 +66,11 @@ void MigrateLegacy(Window w, WindowSettings& cfg)
 	}
 }
 
-void BindKey(char* buf, size_t size, Window w, Action a)
+static void BindKey(char* buf, size_t size, Window w, Action a)
 {
 	std::snprintf(buf, size, "%sBind%s", kWindowNames[static_cast<int>(w)],
 		kActionNames[static_cast<int>(a)]);
 }
-
-} // namespace
 
 const char* WindowName(Window w)
 {
@@ -245,6 +242,7 @@ bool ShouldDraw()
 
 void Draw()
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::UnitFrames);
 	ClearHoverWindow();
 	ApplyForgets();
 
@@ -308,10 +306,8 @@ void LoadSettings()
 	s_onlyForeground = SettingGetBool("OnlyWhenForeground", s_onlyForeground);
 }
 
-namespace {
-settings::Section* s_sink = nullptr;
-uint32_t           s_lastChangeMs = 0;
-}
+static settings::Section* s_sink = nullptr;
+static uint32_t           s_lastChangeMs = 0;
 
 bool SettingGetBool(const char* key, bool fallback)
 {
@@ -426,9 +422,7 @@ void PrintHelp()
 		"rotation of whichever window your mouse is over. Hovering alone never casts anything");
 }
 
-namespace {
-
-void PrintStatus()
+static void PrintStatus()
 {
 	WriteChatf("\ag[MQEQGFX]\ax unit frames:");
 	for (int i = 0; i < kWindowCount; ++i)
@@ -451,7 +445,7 @@ void PrintStatus()
 	}
 }
 
-void CastCommand(const char* szLine)
+static void CastCommand(const char* szLine)
 {
 	char arg[MAX_STRING] = { 0 };
 	GetArg(arg, szLine, 2);
@@ -490,7 +484,7 @@ void CastCommand(const char* szLine)
 		WriteChatf("\ag[MQEQGFX]\ax \aynothing in %s is ready\ax", FormatRotation(r).c_str());
 }
 
-void BindCommand(const char* szLine)
+static void BindCommand(const char* szLine)
 {
 	char szWindow[MAX_STRING] = { 0 }, szAction[MAX_STRING] = { 0 }, szGems[MAX_STRING] = { 0 };
 	GetArg(szWindow, szLine, 2);
@@ -538,7 +532,7 @@ void BindCommand(const char* szLine)
 			FormatRotation(parsed).c_str());
 }
 
-void WindowCommand(const char* szLine)
+static void WindowCommand(const char* szLine)
 {
 	char szWindow[MAX_STRING] = { 0 }, szState[MAX_STRING] = { 0 };
 	char szA[MAX_STRING] = { 0 }, szB[MAX_STRING] = { 0 };
@@ -655,8 +649,6 @@ void WindowCommand(const char* szLine)
 	SaveSettings();
 	WriteChatf("\ag[MQEQGFX]\ax %s window %s", window.Name(), on ? "\agON\ax" : "\ayOFF\ax");
 }
-
-} // namespace
 
 bool Command(const char* szCmd, const char* szLine)
 {

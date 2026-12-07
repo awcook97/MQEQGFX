@@ -4,21 +4,19 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kRogBlade    { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.62f, 0.68f, 0.78f, 0.90f } };
+static constexpr Pair kRogSmoke    { { 0.72f, 0.72f, 0.75f, 0.55f }, { 0.28f, 0.28f, 0.32f, 0.30f } };
+static constexpr Pair kRogShade    { { 0.40f, 0.30f, 0.55f, 0.85f }, { 0.05f, 0.02f, 0.10f, 0.80f } };
+static constexpr Pair kRogVenom    { { 0.75f, 1.00f, 0.25f, 0.95f }, { 0.10f, 0.45f, 0.05f, 0.85f } };
+static constexpr Pair kRogToxin    { { 0.60f, 1.00f, 0.75f, 0.95f }, { 0.40f, 0.10f, 0.60f, 0.85f } };
+static constexpr Pair kRogBlood    { { 0.95f, 0.20f, 0.18f, 0.95f }, { 0.35f, 0.00f, 0.02f, 0.90f } };
+static constexpr Pair kRogCoin     { { 1.00f, 0.90f, 0.45f, 1.00f }, { 0.70f, 0.50f, 0.10f, 0.90f } };
+static constexpr Pair kRogGlare    { { 1.00f, 1.00f, 0.95f, 1.00f }, { 1.00f, 0.95f, 0.60f, 0.60f } };
+static constexpr Pair kRogMidnight { { 0.35f, 0.45f, 0.75f, 0.85f }, { 0.05f, 0.05f, 0.15f, 0.80f } };
+static constexpr Pair kRogEdge     { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.95f, 0.25f, 0.20f, 0.90f } };
+static constexpr Pair kRogChaos    { { 0.95f, 0.45f, 1.00f, 0.95f }, { 0.20f, 0.90f, 0.55f, 0.85f } };
 
-constexpr Pair kRogBlade    { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.62f, 0.68f, 0.78f, 0.90f } };
-constexpr Pair kRogSmoke    { { 0.72f, 0.72f, 0.75f, 0.55f }, { 0.28f, 0.28f, 0.32f, 0.30f } };
-constexpr Pair kRogShade    { { 0.40f, 0.30f, 0.55f, 0.85f }, { 0.05f, 0.02f, 0.10f, 0.80f } };
-constexpr Pair kRogVenom    { { 0.75f, 1.00f, 0.25f, 0.95f }, { 0.10f, 0.45f, 0.05f, 0.85f } };
-constexpr Pair kRogToxin    { { 0.60f, 1.00f, 0.75f, 0.95f }, { 0.40f, 0.10f, 0.60f, 0.85f } };
-constexpr Pair kRogBlood    { { 0.95f, 0.20f, 0.18f, 0.95f }, { 0.35f, 0.00f, 0.02f, 0.90f } };
-constexpr Pair kRogCoin     { { 1.00f, 0.90f, 0.45f, 1.00f }, { 0.70f, 0.50f, 0.10f, 0.90f } };
-constexpr Pair kRogGlare    { { 1.00f, 1.00f, 0.95f, 1.00f }, { 1.00f, 0.95f, 0.60f, 0.60f } };
-constexpr Pair kRogMidnight { { 0.35f, 0.45f, 0.75f, 0.85f }, { 0.05f, 0.05f, 0.15f, 0.80f } };
-constexpr Pair kRogEdge     { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.95f, 0.25f, 0.20f, 0.90f } };
-constexpr Pair kRogChaos    { { 0.95f, 0.45f, 1.00f, 0.95f }, { 0.20f, 0.90f, 0.55f, 0.85f } };
-
-constexpr uint32_t DARK = OVER;
+static constexpr uint32_t DARK = OVER;
 
 LOOK(kRogBlinding, "blinding",
 	G(IM, Glyph_Eye, 0.9f, 7.2f, 4, 1, GlyphAnim_Pop, 0, FIX, kRogGlare, 1.2f),
@@ -437,6 +435,7 @@ LOOK(kAaWhisperStep, "whisper step",
 	F(RE, FxForm_Wind, 1.2f, 3.0f, 40, 8, 2.5f, 0, 0, FIX, kGhost, 1.2f, 0.04f),
 	G(RE, Glyph_Feather, 0.35f, 0.8f, 3, 3, GA_PopAscend, 0.8f, FIX, kGhost, 1.4f));
 
+namespace {
 enum Line : int
 {
 	Blinding, Bleed, Ambush, Jugular, DaggerStrike, DaggerThrow, Assault, Puncture, HuntersDagger,
@@ -451,8 +450,9 @@ enum Line : int
 	LigamentSlice, MassiveStrike, RoguesFury, Flanking, Sleight, SleightJolt, SpireRake, Getaway,
 	StrikeFury, Tumble, TwistedExploit, TwistedShank, WhisperStep,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Blinding (strike, blind)",         &kRogBlinding },
 	{ "Bleed (strike, dot)",              &kRogBleed },
 	{ "Ambush (opening strike)",          &kRogAmbush },
@@ -539,7 +539,7 @@ const LineLook kLines[] = {
 	{ "AA: Whisper Step",                 &kAaWhisperStep },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Blinding },    { 1, Bleed },       { 4, Executioner }, { 5, Pinpoint },    { 6, Ambush },
 	{ 7, Jugular },     { 9, Smoke },       { 10, DaggerStrike }, { 11, ProcureSap }, { 13, Escape },
 	{ 14, DaggerThrow }, { 15, Assault },   { 17, Mark },       { 18, Distraction }, { 19, Footed },
@@ -549,7 +549,7 @@ const GroupLine kNumbered[] = {
 	{ 36, Speed },      { 37, HuntersDagger }, { 38, Alliance }, { 39, Puncture },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Blinding },   { 20, Bleed },      { 60, Pinpoint },   { 70, Ambush },     { 80, Jugular },
 	{ 90, Smoke },      { 120, Escape },    { 130, DaggerThrow }, { 140, Assault }, { 150, Mark },
 	{ 180, Misdirection }, { 190, Edge },   { 200, ToxicBlade }, { 220, Indiscernible }, { 240, Aim },
@@ -557,7 +557,7 @@ const GroupLine kModern[] = {
 	{ 330, HuntersDagger }, { 340, Alliance }, { 350, Puncture },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 12102, Toxicity },  { 12202, Toxicity },  { 12302, Toxicity },  { 13003, Toxicity },  { 12502, SpellEvasion },
 	{ 13000, Blinding },  { 13002, SpellEvasion }, { 13004, Lithe },  { 13005, Executioner }, { 13007, Pinpoint },
 	{ 6198, Indiscernible }, { 15316, WeaponBond }, { 15416, WeaponBond }, { 15516, WeaponBond },
@@ -570,7 +570,7 @@ const GroupLine kOther[] = {
 	{ 108470, Razorarc },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "appraisal",                   Appraisal },
 	{ "assassin's premonition",      Premonition },
 	{ "assassin's parry",            Parry },
@@ -604,7 +604,7 @@ const NamedLine kAbilities[] = {
 	{ "whisper step",                WhisperStep },
 };
 
-const NamedLine kGroupless[] = {
+static const NamedLine kGroupless[] = {
 	{ "deadeye discipline",           Aim },
 	{ "deadly aim discipline",        Aim },
 	{ "nimble discipline",            Lithe },
@@ -620,7 +620,7 @@ const NamedLine kGroupless[] = {
 	{ "poison spurs trap",            SpikeTrap },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	for (const NamedLine& n : kGroupless)
 		if (base == n.name)
@@ -631,8 +631,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return Disguise;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& RogueCatalogue()
 {

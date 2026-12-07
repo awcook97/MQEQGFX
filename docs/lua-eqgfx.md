@@ -14,6 +14,8 @@ local eqgfx = require('plugin.MQEQGFX')  -- the plugin module directly
 
 Each Lua script gets its own copy of the module table. If the plugin is unloaded, scripts that required it are stopped.
 
+For completion and type checking in LuaLS, add the plugin's `definitions` folder (`definitions/MQEQGFX.lua`) to your workspace library.
+
 ### A complete script
 
 ```lua
@@ -317,10 +319,12 @@ The plugin queues cast starts and combat events and hands them to Lua as tables.
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `poll_casts()` | `table` | Cast starts since the last call: `{ {spellID, spawnID, castTimeMs, timestamp}, ... }`. |
+| `poll_interrupts()` | `table` | Interrupts and fizzles since the last call: `{ {spellID, spawnID, spellName, kind, timestamp}, ... }`. `kind` is `"interrupt"` or `"fizzle"`; `spawnID` is 0 when the caster couldn't be found. |
 | `poll_damage()` | `table` | Hits, misses and heals since the last call (fields below). |
+| `interrupt_serial(spawnID)` | `integer` | A counter that goes up with each interrupt for that spawn. Compare it with the value at cast start to tell whether the cast was interrupted. Doesn't drain. |
 | `cast_feed_live()` | `boolean` | Whether the plugin's cast feed is running on this client. |
 
-Each `poll_*()` call empties its queue, so each feed should have one reader. Two scripts polling the same feed split its events between them. The cast queue holds 64 events and the damage queue 256; when full, the oldest event is dropped. The bundled damage numbers script reads `poll_damage()` while it runs. For cast bars, use [`eqgfx.casts`](#eqgfxcasts) instead of `poll_casts()`: every script gets its own tracker.
+Each `poll_*()` call empties its queue, so only one script should read each feed (the bundled damage numbers script reads `poll_damage()`). The cast and interrupt queues hold 64 events and the damage queue 256; the oldest are dropped when full. For cast bars, use [`eqgfx.casts`](#eqgfxcasts) instead: every script gets its own tracker.
 
 `poll_casts()` entries:
 
@@ -341,17 +345,22 @@ Each `poll_*()` call empties its queue, so each feed should have one reader. Two
 | `skill` | Melee skill for hits; 0 for heals. |
 | `heal` | `true` for heals. |
 | `totalHeal` | For heals, the amount before the cap: overheal is `totalHeal - damage`. |
-| `flags` | Critical, lucky and twincast bits. The values differ between hits and heals. |
+| `flags` | The report's flag bits, straight from the game. Hits and heals use different bits: `eqgfx.hit_flags` and `eqgfx.heal_flags` name them. |
 | `timestamp` | Game time in milliseconds. |
+| `source` | `"hit"` for the game's own hit and heal reports, `"message"` for a DoT tick read from the server's damage message. |
+| `spellName` | Spell name from the message for `"message"` events; empty for hits and heals. |
+
+DoT ticks are `"message"` events with the `overtime` flag set. `attackerID` and `targetID` are the real spawns, even with several mobs of the same name; a DoT on you with no named caster has `attackerID` 0.
 
 ```lua
-local HIT  = { crit = 0x80, lucky = 0x100, twincast = 0x20000 }
-local HEAL = { crit = 0x04, lucky = 0x08,  twincast = 0x10 }
+local HIT  = eqgfx.hit_flags
+local HEAL = eqgfx.heal_flags
 
 while true do
   for _, e in ipairs(eqgfx.poll_damage()) do
     local f = e.heal and HEAL or HIT
     local crit = bit.band(e.flags, f.crit) ~= 0
+    local dot  = not e.heal and bit.band(e.flags, f.overtime) ~= 0
     local who = mq.TLO.Spawn(e.attackerID).CleanName() or '?'
     printf('%s %s %d%s', who, e.heal and 'healed' or 'hit', e.damage, crit and ' (crit)' or '')
   end
@@ -359,7 +368,9 @@ while true do
 end
 ```
 
-These flags are only set on spell damage and heals.
+`eqgfx.hit_flags` has `wild_rampage`, `rampage`, `overtime`, `double_bow_shot`, `force_spell_msg`, `flurry`, `riposte`, `crit`, `lucky`, `finishing_blow`, `crippling_blow`, `assassinate`, `deadly_strike`, `slay_undead`, `headshot`, `strikethrough`, `lucky_riposte`, `twincast`, `shield_block`, `staff_block` and `locked`.
+
+`eqgfx.heal_flags` has `overtime`, `overtime_channel`, `crit`, `lucky`, `twincast`, `no_land_message_a` and `no_land_message_b`.
 
 When the cast feed is available, the plugin also keeps other spawns' cast state current, so `${Spawn[id].CastTimeLeft}` and `mq.TLO.Spawn(id).CastTimeLeft()` work for any spawn. `/eqgfx` with no arguments shows whether the cast feed is available.
 

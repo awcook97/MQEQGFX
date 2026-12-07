@@ -7,9 +7,7 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
-std::span<const ClassCatalogue* const> Catalogues()
+static std::span<const ClassCatalogue* const> Catalogues()
 {
 	static const ClassCatalogue* const list[] = {
 		&WarriorCatalogue(), &ClericCatalogue(), &PaladinCatalogue(), &RangerCatalogue(),
@@ -21,7 +19,7 @@ std::span<const ClassCatalogue* const> Catalogues()
 	return list;
 }
 
-bool IsRoman(std::string_view w)
+static bool IsRoman(std::string_view w)
 {
 	if (w.empty())
 		return false;
@@ -31,7 +29,7 @@ bool IsRoman(std::string_view w)
 	return true;
 }
 
-std::string BaseName(const char* name)
+static std::string BaseName(const char* name)
 {
 	std::string s = name ? name : "";
 	for (char& ch : s)
@@ -51,7 +49,7 @@ std::string BaseName(const char* name)
 	return s;
 }
 
-bool CastBy(const eqlib::EQ_Spell* sp, int classId)
+static bool CastBy(const eqlib::EQ_Spell* sp, int classId)
 {
 	if (classId <= 0)
 		return true;
@@ -59,7 +57,7 @@ bool CastBy(const eqlib::EQ_Spell* sp, int classId)
 	return lvl > 0 && lvl < 255;
 }
 
-int Find(std::span<const GroupLine> table, int key)
+static int Find(std::span<const GroupLine> table, int key)
 {
 	for (const GroupLine& g : table)
 		if (g.key == key)
@@ -67,7 +65,7 @@ int Find(std::span<const GroupLine> table, int key)
 	return -1;
 }
 
-int ByGroup(const ClassCatalogue& c, int group)
+static int ByGroup(const ClassCatalogue& c, int group)
 {
 	if (group <= 0)
 		return -1;
@@ -82,7 +80,7 @@ int ByGroup(const ClassCatalogue& c, int group)
 	return -1;
 }
 
-int ByAbility(const ClassCatalogue& c, std::string_view base)
+static int ByAbility(const ClassCatalogue& c, std::string_view base)
 {
 	for (const NamedLine& a : c.abilities)
 		if (base == a.name)
@@ -90,14 +88,12 @@ int ByAbility(const ClassCatalogue& c, std::string_view base)
 	return -1;
 }
 
-LineRef Ref(const ClassCatalogue& c, int line)
+static LineRef Ref(const ClassCatalogue& c, int line)
 {
 	if (line < 0 || line >= static_cast<int>(c.lines.size()))
 		return {};
 	return { c.cls, &c.lines[line], c.classId };
 }
-
-} // namespace
 
 bool EndsWith(std::string_view s, std::string_view suffix)
 {

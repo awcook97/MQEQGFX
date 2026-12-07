@@ -27,6 +27,8 @@ const char* const kBarFillLabels[BarFill::Count] = {
 	"flat", "gradient", "glass", "stripes", "segmented",
 };
 
+const char* const kBuffModeLabels[BuffMode::Count] = { "icons", "missing" };
+
 const char* const kBuffFilterLabels[BuffFilter::Count] = {
 	"everything", "beneficial only", "detrimental only",
 };
@@ -46,15 +48,13 @@ const char* const kTextEdgeLabels[TextEdge::Count] = {
 	"none", "drop shadow", "outline",
 };
 
-namespace {
-
-void FormatColor(const ImVec4& c, char* out, size_t size)
+static void FormatColor(const ImVec4& c, char* out, size_t size)
 {
 	auto q = [](float v) { return static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
 	std::snprintf(out, size, "%02X%02X%02X%02X", q(c.x), q(c.y), q(c.z), q(c.w));
 }
 
-bool ParseColor(const char* text, ImVec4& out)
+static bool ParseColor(const char* text, ImVec4& out)
 {
 	if (!text || !*text)
 		return false;
@@ -78,7 +78,7 @@ bool ParseColor(const char* text, ImVec4& out)
 	return true;
 }
 
-bool MatchesFilter(const char* label, const char* filter)
+static bool MatchesFilter(const char* label, const char* filter)
 {
 	if (!filter || !*filter)
 		return true;
@@ -94,12 +94,10 @@ bool MatchesFilter(const char* label, const char* filter)
 	return false;
 }
 
-void KeyFor(char* out, size_t size, const char* prefix, const char* key)
+static void KeyFor(char* out, size_t size, const char* prefix, const char* key)
 {
 	std::snprintf(out, size, "%s%s", prefix, key);
 }
-
-} // namespace
 
 void SettingsPanel::Header(const char* label)
 {
@@ -464,6 +462,7 @@ void BuildSharedPanel(SettingsPanel& p, WindowSettings& c)
 		"yours from your profile, everyone else's from MQ's buff cache");
 	p.Bool("BuffBorders", "icon borders", &c.buffs.borders, nullptr, true);
 	p.Bool("BuffTooltip", "icon tooltips", &c.buffs.tooltip, nullptr, true);
+	p.Enum("BuffMode", "buffs show as", &c.buffs.mode, kBuffModeLabels, BuffMode::Count);
 	p.Float("BuffIconSize", "icon size", &c.buffs.iconSize, 8.0f, 48.0f, nullptr, "%.0f px");
 	p.Float("BuffSpacing", "icon spacing", &c.buffs.spacing, 0.0f, 12.0f, nullptr, "%.0f px");
 	p.Int("BuffMax", "max icons", &c.buffs.maxIcons, 1, 60);
@@ -474,9 +473,7 @@ void BuildSharedPanel(SettingsPanel& p, WindowSettings& c)
 	p.Enum("BuffFilter", "show", &c.buffs.filter, kBuffFilterLabels, BuffFilter::Count);
 	p.Int("BuffRefreshMs", "rebuild the list every", &c.buffs.refreshMs, 33, 2000,
 		"how often a row's buff list is rebuilt. lower costs more");
-	p.Bool("BuffPetFromWindow", "pet buffs from the pet window", &c.buffs.petFromWindow,
-		"the pet info window is the client's only store for pet buffs.\n"
-		"off uses the buff cache, which needs the pet targeted first");
+	
 
 	p.Header("tooltip");
 	p.Bool("TipEnabled", "tooltip", &c.tip.enabled);
@@ -544,6 +541,13 @@ void BuildSharedPanel(SettingsPanel& p, WindowSettings& c)
 	p.Color("ColBuffBen", "beneficial border", &c.colors.buffBorderBen);
 	p.Color("ColBuffDet", "detrimental border", &c.colors.buffBorderDet, nullptr, true);
 	p.Color("ColBuffMine", "my buff border", &c.colors.buffBorderMine, nullptr, true);
+	p.Color("ColBuffDim", "faded buff wash", &c.colors.buffDim);
+	p.Color("ColHealFlash", "heal flash", &c.colors.healFlash, nullptr, true);
+	p.Color("ColMissingText", "missing buff text", &c.colors.missingText);
+	p.Color("ColNeedsText", "needed cure text", &c.colors.needsText, nullptr, true);
+	p.Color("ColWindowBg", "window background", &c.colors.windowBg);
+	p.Color("ColWindowBorder", "window border", &c.colors.windowBorder, nullptr, true);
+	p.Color("ColTitleBg", "title bar", &c.colors.titleBg, nullptr, true);
 }
 
 } // namespace eqgfx::unitframes

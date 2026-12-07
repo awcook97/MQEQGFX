@@ -4,6 +4,7 @@
 #include "../LineFX.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 
@@ -12,6 +13,35 @@ namespace eqlib { class EQ_Spell; }
 namespace eqgfx::spellfx {
 
 using namespace eqgfx::gpu;
+
+/**
+ * @brief Checks whether a string contains a substring.
+ *
+ * @param text The string to search
+ * @param fragment The substring to look for
+ *
+ * @return bool True when text contains fragment
+ */
+inline bool Contains(std::string_view text, std::string_view fragment)
+{
+	return text.find(fragment) != std::string_view::npos;
+}
+
+/**
+ * @brief Checks whether a string equals any of several names.
+ *
+ * @param text The string to compare
+ * @param names The names to compare against
+ *
+ * @return bool True when text equals at least one of names
+ */
+inline bool EqualsAny(std::string_view text, std::initializer_list<std::string_view> names)
+{
+	for (std::string_view name : names)
+		if (text == name)
+			return true;
+	return false;
+}
 
 struct RGBA { float r, g, b, a; };
 

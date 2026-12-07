@@ -4,8 +4,6 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
 LOOK(kAaActOfValor, "act of valor",
 	G(RE, Glyph_Heart, 1.0f, 7.5f, 4, 1, GA_PopBob, 0, FIX, kBlood, 2.4f),
 	F(RE, FxForm_Vortex, 1.2f, 5.0f, 64, 4, 1.0f, 2.0f, 3.0f, FIX, kBlood, 1.8f, 0.05f),
@@ -219,6 +217,7 @@ LOOK(kAaShrink, "shrink",
 	F(IM, FxForm_Bloom, 1.8f, 3.0f, 48, 3, 0, 0, 0, FIX, kPink, 1.6f, 0.05f, ADD | FxFlag_Reverse),
 	F(IM, FxForm_Sparkle, 1.0f, 5.0f, 24, 12, 0.10f, 2, 0, FIX, kWhite, 1.8f));
 
+namespace {
 enum Line : int
 {
 	DivineAura, ActOfValor, Enmity, ArmorExperience, InquisitorArmor, AureateBane, Balefire, Breath,
@@ -228,8 +227,9 @@ enum Line : int
 	CompanionShielding,
 	Gate, BindAffinity, MarkTravel, SecondaryRecall, TertiaryRecall, TeleportBind, GuildAnchor, Eradicate, CompanionRelocation, FortifyCompanion, Shrink,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Divine Aura",                     &kAaDivineAura },
 	{ "Act of Valor",                    &kAaActOfValor },
 	{ "Ageless Enmity",                  &kAaEnmity },
@@ -275,7 +275,7 @@ const LineLook kLines[] = {
 	{ "Shrink",                         &kAaShrink },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "divine aura",                     DivineAura },
 	{ "bestow divine aura",              DivineAura },
 	{ "bestowed divine aura",            DivineAura },
@@ -338,12 +338,10 @@ const NamedLine kAbilities[] = {
 	{ "glyph of ultimate power",        MythicGlyph },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	return StartsWith(base, "mythic glyph") ? MythicGlyph : -1;
 }
-
-} // namespace
 
 const ClassCatalogue& GeneralCatalogue()
 {

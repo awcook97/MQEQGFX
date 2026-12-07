@@ -1,6 +1,10 @@
 #include "Controls.h"
 #include "Skins.h"
 #include "Suppress.h"
+#include "../PatternScan.h"
+#include "../Detours.h"
+#include "../Signatures.h"
+#include "../PerfOptions.h"
 
 #include <mq/imgui/Widgets.h>
 
@@ -10,19 +14,18 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <unordered_map>
 
 namespace eqgfx::ui {
 
-namespace {
-
 using GaugeValueFn = float (*)(int eqType, CXStr* text, bool* smooth, CGaugeWnd* gauge);
 using LabelFn = bool (*)(int eqType, CXStr* text, bool* enabled, COLORREF* color);
 
-constexpr int kGaugeMemorize = 9;
-constexpr int kGaugeScribe = 10;
-float s_sideEffectValue[2] = { -1.0f, -1.0f };
+static constexpr int kGaugeMemorize = 9;
+static constexpr int kGaugeScribe = 10;
+static float s_sideEffectValue[2] = { -1.0f, -1.0f };
 
 enum class Widget
 {
@@ -50,12 +53,29 @@ struct CachedType
 	UIType      type;
 	Widget      widget;
 };
-std::unordered_map<const CXWnd*, CachedType> s_types;
+static std::unordered_map<const CXWnd*, CachedType> s_types;
 
-Widget Classify(UIType type, const CXWnd* wnd)
+static const CachedType& Lookup(const CXWnd* wnd);
+
+static Widget Classify(UIType type, const CXWnd* wnd)
 {
+	if (pContextMenuManager)
+	{
+		if (wnd == pContextMenuManager)
+			return Widget::Container;
+		if (wnd->GetParentWindow() == pContextMenuManager)
+			return Widget::List;
+	}
+	if (const CXWnd* parent = wnd->GetParentWindow(); parent && Lookup(parent).widget == Widget::Combo
+		&& static_cast<const CComboWnd*>(parent)->pListWnd == wnd)
+		return Widget::List;
+#if HAS_FOF_XPAC
+	if (pMapViewWnd && wnd == pMapViewWnd->MapView)
+		return Widget::Map;
+#else
 	if (pMapViewWnd && wnd == &pMapViewWnd->MapView)
 		return Widget::Map;
+#endif
 	switch (type)
 	{
 	case UI_Screen:
@@ -64,7 +84,8 @@ Widget Classify(UIType type, const CXWnd* wnd)
 	case UI_SpellGem:       return Widget::SpellGem;
 	case UI_Gauge:          return Widget::Gauge;
 	case UI_Label:          return Widget::Label;
-	case UI_Listbox:        return Widget::List;
+	case UI_Listbox:
+	case UI_TreeView:       return Widget::List;
 	case UI_Combobox:       return Widget::Combo;
 	case UI_EditBox:        return Widget::Edit;
 	case UI_InvSlot:        return Widget::InvSlot;
@@ -75,7 +96,8 @@ Widget Classify(UIType type, const CXWnd* wnd)
 	case UI_LayoutBox:
 	case UI_HorizontalLayoutBox:
 	case UI_VerticalLayoutBox:
-	case UI_TileLayoutBox:  return Widget::Container;
+	case UI_TileLayoutBox:
+	case UI_FinderBox:      return Widget::Container;
 	case UI_Unknown:
 		if (std::strcmp(wnd->GetWndClassName(), "CListWnd") == 0)
 			return Widget::List;
@@ -85,44 +107,47 @@ Widget Classify(UIType type, const CXWnd* wnd)
 	}
 }
 
-const CachedType& Lookup(const CXWnd* wnd)
+static const CachedType& Lookup(const CXWnd* wnd)
 {
 	const void* vtable = const_cast<CXWnd*>(wnd)->GetVFTable();
 	auto it = s_types.find(wnd);
 	if (it != s_types.end() && it->second.vtable == vtable)
 		return it->second;
 	const UIType type = wnd->GetType();
-	return s_types[wnd] = CachedType{ vtable, type, Classify(type, wnd) };
+	const Widget widget = Classify(type, wnd);
+	return s_types[wnd] = CachedType{ vtable, type, widget };
 }
 
-UIType TypeOf(const CXWnd* wnd)    { return Lookup(wnd).type; }
-Widget WidgetOf(const CXWnd* wnd)  { return Lookup(wnd).widget; }
+static UIType TypeOf(const CXWnd* wnd)    { return Lookup(wnd).type; }
+static Widget WidgetOf(const CXWnd* wnd)  { return Lookup(wnd).widget; }
 
-int FontOf(const CXWnd* wnd)
+static int FontOf(const CXWnd* wnd)
 {
 	return wnd->pFont ? wnd->pFont->FontStyle : FontStyle_12;
 }
 
-ImU32 TextColor(COLORREF argb, ImU32 fallback)
+static ImU32 TextColor(COLORREF argb, ImU32 fallback)
 {
 	if ((argb & 0xffffff) == 0)
 		return fallback;
 	return FromARGB(argb | 0xff000000);
 }
 
-void SyncClip(ImDrawList* dl)
+static void SyncClip(ImDrawList* dl)
 {
 	dl->PushClipRect(dl->GetClipRectMin(), dl->GetClipRectMax());
 	dl->PopClipRect();
 }
 
-void ControlText(DrawContext& ctx, int fontStyle, const char* text, const CXRect& rect, ImU32 color, uint16_t flags)
+static void ControlText(DrawContext& ctx, int fontStyle, const char* text, const CXRect& rect, ImU32 color, uint16_t flags)
 {
 	if (!text || !*text)
 		return;
 	ImFont* font = mq::imgui::GetEQImFont(fontStyle);
 	if (!font || !font->OwnerAtlas)
 		return;
+	if (perf::Get().fastText)
+		flags = static_cast<uint16_t>(flags & ~DrawText_Elide);
 
 	ctx.layers->SetCurrentChannel(ctx.dl, 1);
 	SyncClip(ctx.dl);
@@ -145,14 +170,81 @@ void ControlText(DrawContext& ctx, int fontStyle, const char* text, const CXRect
 	SyncClip(ctx.dl);
 }
 
-void Outline(DrawContext& ctx, const CXRect& r)
+static void Outline(DrawContext& ctx, const CXRect& r)
 {
 	ctx.dl->AddRect(ctx.map.Min(r), ctx.map.Max(r), Colors().outline);
 }
 
-void DrawTitleButtons(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& title);
+static void DrawTitleButtons(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& title);
 
-void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
+static ImU32 Tinted(ImU32 color, const CXWnd* wnd)
+{
+	if (!perf::Get().followEqWindow)
+		return color;
+	const uint32_t tint = wnd->Enabled ? wnd->BGColor : wnd->DisabledBackground;
+	const auto mul = [](uint32_t c, uint32_t t) { return (c * t + 127) / 255; };
+	return IM_COL32(
+		mul((color >> IM_COL32_R_SHIFT) & 0xff, (tint >> 16) & 0xff),
+		mul((color >> IM_COL32_G_SHIFT) & 0xff, (tint >> 8) & 0xff),
+		mul((color >> IM_COL32_B_SHIFT) & 0xff, tint & 0xff),
+		mul((color >> IM_COL32_A_SHIFT) & 0xff, (tint >> 24) & 0xff));
+}
+
+static CXRect Pixels(DrawContext& ctx, const CXRect& r);
+static void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXPoint& pos, const CXSize& size, const mq::MQColor& color);
+static void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXRect& pixels, const mq::MQColor& color);
+
+static bool DrawTemplateBackground(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
+{
+	const CXWndDrawTemplate* tmpl = wnd->DrawTemplate;
+	if (perf::Get().background != perf::Background_EqTexture || wnd->BGType != 1 || !tmpl || !tmpl->tiBackground.bValid)
+		return false;
+	const CUITextureInfo& tex = tmpl->tiBackground;
+	const int tw = tex.TextureSize.cx;
+	const int th = tex.TextureSize.cy;
+	if (tw <= 0 || th <= 0)
+		return false;
+
+	const uint32_t tint = !perf::Get().followEqWindow ? 0xffffffff : wnd->Enabled ? wnd->BGColor : wnd->DisabledBackground;
+	const mq::MQColor color((tint >> 16) & 0xff, (tint >> 8) & 0xff, tint & 0xff, ((tint >> 24) & 0xff) * a / 255);
+	const CXSize tile(static_cast<int>(tw * ctx.map.scale), static_cast<int>(th * ctx.map.scale));
+	const auto draw = [&](int x, int y, const CXSize& size) {
+		const ImVec2 at = ctx.map.Point(x, y);
+		mq::imgui::DrawUITexture(ctx.dl, tex, CXPoint(static_cast<int>(at.x), static_cast<int>(at.y)), size,
+			CXRect(0, 0, -1, -1), color);
+	};
+
+	ctx.dl->PushClipRect(ctx.map.Min(rect), ctx.map.Max(rect), true);
+	const int cx = rect.left + (rect.GetWidth() - tw) / 2;
+	const int cy = rect.top + (rect.GetHeight() - th) / 2;
+	switch (tmpl->nBackgroundDrawType)
+	{
+	case eDrawStretch:
+		draw(rect.left, rect.top, Pixels(ctx, rect).GetSize());
+		break;
+	case eDrawNormal:
+		draw(rect.left, rect.top, tile);
+		break;
+	case eDrawCentered:
+		draw(cx, cy, tile);
+		break;
+	case eDrawCenteredVertical:
+		draw(rect.left, cy, tile);
+		break;
+	case eDrawCenteredHorizontal:
+		draw(cx, rect.top, tile);
+		break;
+	default:
+		for (int y = rect.top; y < rect.bottom; y += th)
+			for (int x = rect.left; x < rect.right; x += tw)
+				draw(x, y, tile);
+		break;
+	}
+	ctx.dl->PopClipRect();
+	return true;
+}
+
+static void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 {
 	const Palette& p = Colors();
 	const uint32_t style = wnd->WindowStyle;
@@ -161,6 +253,8 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 
 	if (wnd->GetParentWindow())
 	{
+		if (!(style & CWS_TRANSPARENT) && DrawTemplateBackground(ctx, wnd, a, rect))
+			return;
 		if (wnd->BGType == 2 && !(style & CWS_TRANSPARENT))
 		{
 			const CXRect client = wnd->GetClientClipRect();
@@ -171,7 +265,12 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 	}
 
 	if (!(style & CWS_TRANSPARENT))
-		ctx.dl->AddRectFilled(mn, mx, WithAlpha(p.panel, a), p.rounding);
+	{
+		if (wnd->BGType == 2 && perf::Get().followEqWindow)
+			ctx.dl->AddRectFilled(mn, mx, WithAlpha(FromARGB(wnd->Enabled ? wnd->BGColor : wnd->DisabledBackground), a));
+		else if (!DrawTemplateBackground(ctx, wnd, a, rect))
+			ctx.dl->AddRectFilled(mn, mx, WithAlpha(Tinted(p.panel, wnd), a), p.rounding);
+	}
 
 	if (style & CWS_TITLE)
 	{
@@ -179,7 +278,7 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 		if (client.top > rect.top)
 		{
 			const CXRect title(rect.left, rect.top, rect.right, client.top);
-			ctx.dl->AddRectFilled(mn, ctx.map.Max(title), WithAlpha(p.title, a), p.rounding,
+			ctx.dl->AddRectFilled(mn, ctx.map.Max(title), WithAlpha(Tinted(p.title, wnd), a), p.rounding,
 				ImDrawFlags_RoundCornersTop);
 			const int buttons = ((style & CWS_CLOSE) ? 1 : 0) + ((style & CWS_MINIMIZE) ? 1 : 0);
 			const int reserved = static_cast<int>(buttons * (ImGui::GetFontSize() + 4.0f) / ctx.map.scale);
@@ -191,20 +290,21 @@ void DrawScreen(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect)
 	}
 
 	if (style & CWS_BORDER)
-		ctx.dl->AddRect(mn, mx, WithAlpha(p.panelBorder, a), p.rounding);
+		ctx.dl->AddRect(mn, mx, WithAlpha(Tinted(p.panelBorder, wnd), a), p.rounding);
 }
 
-void DrawCooldown(DrawContext& ctx, const CButtonWnd* b, ImVec2 mn, ImVec2 mx, uint8_t a)
+static void DrawCooldown(DrawContext& ctx, const CButtonWnd* b, ImVec2 mn, ImVec2 mx, uint8_t a)
 {
 	const uint32_t total = b->GetCoolDownTotalDuration();
 	if (!total)
 		return;
+	ctx.dynamic = true;
 	const uint32_t left = b->GetCoolDownTimeRemaining();
 	if (left)
 		CooldownSweep(ctx.dl, mn, mx, static_cast<float>(left) / total, WithAlpha(Colors().cooldown, a));
 }
 
-void DrawCheckbox(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect)
+static void DrawCheckbox(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect)
 {
 	const Palette& p = Colors();
 	const int box = std::min(rect.GetHeight(), 14);
@@ -232,7 +332,7 @@ void DrawCheckbox(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect
 		DrawText_NoWrap | DrawText_VCenter);
 }
 
-void DrawButton(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect)
+static void DrawButton(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect)
 {
 	const bool textured = b->DrawTemplate.ptaNormal || b->DrawTemplate.ptaNormalDecal;
 	if (b->bIsCheckbox && !textured)
@@ -255,13 +355,13 @@ void DrawButton(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect)
 		const mq::MQColor tint(255, 255, 255, a);
 		const CXRect scaled(static_cast<int>(mn.x), static_cast<int>(mn.y), static_cast<int>(mx.x), static_cast<int>(mx.y));
 		if (CTextureAnimation* ta = b->DrawTemplate.GetAnimation(down || on, hover, !enabled, false))
-			mq::imgui::DrawTextureAnimation(ctx.dl, ta, scaled, tint);
+			DrawAnim(ctx.dl, ta, scaled, tint);
 		if (CTextureAnimation* decal = b->DrawTemplate.GetAnimation(down || on, hover, !enabled, true))
 		{
 			const CXSize size = (b->DecalSize.cx > 0 && b->DecalSize.cy > 0) ? b->DecalSize : rect.GetSize();
 			const ImVec2 at = ctx.map.Point(rect.left + b->DecalOffset.x, rect.top + b->DecalOffset.y);
 			const uint32_t dt = b->DecalTint ? b->DecalTint : 0xffffffff;
-			mq::imgui::DrawTextureAnimation(ctx.dl, decal,
+			DrawAnim(ctx.dl, decal,
 				CXPoint(static_cast<int>(at.x), static_cast<int>(at.y)),
 				CXSize(static_cast<int>(size.cx * ctx.map.scale), static_cast<int>(size.cy * ctx.map.scale)),
 				mq::MQColor((dt >> 16) & 0xff, (dt >> 8) & 0xff, dt & 0xff, a));
@@ -289,7 +389,7 @@ void DrawButton(DrawContext& ctx, CButtonWnd* b, uint8_t a, const CXRect& rect)
 	DrawCooldown(ctx, b, mn, mx, a);
 }
 
-void DrawSpellGem(DrawContext& ctx, CSpellGemWnd* gem, uint8_t a, const CXRect& rect)
+static void DrawSpellGem(DrawContext& ctx, CSpellGemWnd* gem, uint8_t a, const CXRect& rect)
 {
 	const ImVec2 mn = ctx.map.Min(rect);
 	mq::imgui::DrawSpellGem(ctx.dl, gem, CXPoint(static_cast<int>(mn.x), static_cast<int>(mn.y)), gem->MouseOver);
@@ -300,7 +400,7 @@ void DrawSpellGem(DrawContext& ctx, CSpellGemWnd* gem, uint8_t a, const CXRect& 
 	DrawCooldownOverlay(ctx.dl, mn, ctx.map.Max(rect), left, total);
 }
 
-void DrawGauge(DrawContext& ctx, CGaugeWnd* g, uint8_t a)
+static void DrawGauge(DrawContext& ctx, CGaugeWnd* g, uint8_t a)
 {
 	const Palette& p = Colors();
 
@@ -322,17 +422,17 @@ void DrawGauge(DrawContext& ctx, CGaugeWnd* g, uint8_t a)
 	if (value == -2.0f)
 	{
 		value = 1000.0f;
-		fill = FromARGB(0xff800000);
+		fill = Colors().gaugeSpecial[0];
 	}
 	else if (value <= -10.0f && value >= -110.0f)
 	{
 		value = (value + 110.0f) * 10.0f;
-		fill = FromARGB(0xff800080);
+		fill = Colors().gaugeSpecial[1];
 	}
 	else if (value <= -1000.0f && value >= -2000.0f)
 	{
 		value += 2000.0f;
-		fill = FromARGB(0xffc08080);
+		fill = Colors().gaugeSpecial[2];
 	}
 
 	const CXRect client = g->GetClientRect();
@@ -351,12 +451,13 @@ void DrawGauge(DrawContext& ctx, CGaugeWnd* g, uint8_t a)
 	}
 }
 
-void DrawLabel(DrawContext& ctx, CLabel* l, uint8_t a, const CXRect& rect)
+static void DrawLabel(DrawContext& ctx, CLabel* l, uint8_t a, const CXRect& rect)
 {
 	COLORREF color = l->CRNormal;
 	CXStr text;
 	if (l->EQType > 0)
 	{
+		ctx.dynamic = true;
 		bool enabled = true;
 		reinterpret_cast<LabelFn>(__GetLabelFromEQ)(l->EQType, &text, &enabled, &color);
 	}
@@ -375,27 +476,44 @@ void DrawLabel(DrawContext& ctx, CLabel* l, uint8_t a, const CXRect& rect)
 	ControlText(ctx, FontOf(l), shown.c_str(), textRect, WithAlpha(TextColor(color, Colors().text), a), flags);
 }
 
-CXRect Pixels(DrawContext& ctx, const CXRect& r)
+static CXRect Pixels(DrawContext& ctx, const CXRect& r)
 {
 	const ImVec2 mn = ctx.map.Min(r);
 	const ImVec2 mx = ctx.map.Max(r);
 	return CXRect(static_cast<int>(mn.x), static_cast<int>(mn.y), static_cast<int>(mx.x), static_cast<int>(mx.y));
 }
 
-void DrawAnimation(DrawContext& ctx, const CTextureAnimation* ta, const CXRect& rect, uint8_t a)
+static void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXPoint& pos, const CXSize& size, const mq::MQColor& color)
 {
-	if (ta)
-		mq::imgui::DrawTextureAnimation(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect),
-			mq::MQColor(255, 255, 255, a));
+	if (!ta)
+		return;
+	if (!perf::Get().animateTextures && !ta->IsGrid() && ta->Frames.GetLength() > 1)
+	{
+		const STextureAnimationFrame& frame = ta->Frames[0];
+		mq::imgui::DrawUITexture(dl, frame.Piece.GetTextureInfo(), pos, size, frame.Piece.GetRect(), color);
+		return;
+	}
+	mq::imgui::DrawTextureAnimation(dl, ta, pos, size, color);
 }
 
-void DrawTinted(DrawContext& ctx, const CTextureAnimation* ta, const CXRect& rect, uint32_t tint, uint8_t a)
+static void DrawAnim(ImDrawList* dl, CTextureAnimation* ta, const CXRect& pixels, const mq::MQColor& color)
 {
-	mq::imgui::DrawTextureAnimation(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect),
+	DrawAnim(dl, ta, pixels.TopLeft(), pixels.GetSize(), color);
+}
+
+static void DrawAnimation(DrawContext& ctx, const CTextureAnimation* ta, const CXRect& rect, uint8_t a)
+{
+	if (ta)
+		DrawAnim(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect), mq::MQColor(255, 255, 255, a));
+}
+
+static void DrawTinted(DrawContext& ctx, const CTextureAnimation* ta, const CXRect& rect, uint32_t tint, uint8_t a)
+{
+	DrawAnim(ctx.dl, const_cast<CTextureAnimation*>(ta), Pixels(ctx, rect),
 		mq::MQColor((tint >> 16) & 0xff, (tint >> 8) & 0xff, tint & 0xff, ((tint >> 24) & 0xff) * a / 255));
 }
 
-CXRect PieceRect(const CScreenPieceTemplate* piece, const CXRect& base)
+static CXRect PieceRect(const CScreenPieceTemplate* piece, const CXRect& base)
 {
 	CXRect r = piece->rect;
 	if (piece->bAutoStretchVertical)
@@ -418,12 +536,7 @@ CXRect PieceRect(const CScreenPieceTemplate* piece, const CXRect& base)
 	return r;
 }
 
-uint16_t StaticTextFlags(const CScreenPieceTemplate* piece)
-{
-	return *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(piece) + 0xa8);
-}
-
-void DrawStaticPieces(DrawContext& ctx, CXWnd* wnd, uint8_t a)
+static void DrawStaticPieces(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 {
 	CScreenTemplate* tmpl = static_cast<CSidlScreenWnd*>(wnd)->SidlPiece;
 	if (!tmpl)
@@ -461,11 +574,11 @@ void DrawStaticPieces(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		}
 		else
 			ControlText(ctx, static_cast<int>(piece->nFont), piece->strText.c_str(), rect,
-				WithAlpha(TextColor(piece->colorText, p.text), a), StaticTextFlags(piece));
+				WithAlpha(TextColor(piece->colorText, p.text), a), static_cast<const CStaticTextTemplate*>(piece)->TextFlags);
 	}
 }
 
-uint16_t Justify(int justification)
+static uint16_t Justify(int justification)
 {
 	switch (justification)
 	{
@@ -475,7 +588,57 @@ uint16_t Justify(int justification)
 	}
 }
 
-void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
+static std::unordered_map<const void*, const CTextureAnimation*> s_animLookups[3];
+
+static const CTextureAnimation* CachedAnimation(int slot, const void* key, const std::function<CXStr()>& name)
+{
+	auto it = s_animLookups[slot].find(key);
+	if (it != s_animLookups[slot].end())
+		return it->second;
+	const CTextureAnimation* found = pSidlMgr ? pSidlMgr->FindAnimation(name()) : nullptr;
+	if (pSidlMgr)
+		s_animLookups[slot][key] = found;
+	return found;
+}
+
+static const CTextureAnimation* TreeArrow(bool expanded)
+{
+	const char* name = expanded ? "A_TreeCollapse" : "A_TreeExpand";
+	return CachedAnimation(0, name, [name] { return CXStr(name); });
+}
+
+static bool TreeExpanded(const SListWndLine& line)
+{
+	void* owner = reinterpret_cast<void*>(line.Data);
+	if (!owner)
+		return false;
+	using GetNode = void* (*)(void*, void**);
+	void* node = nullptr;
+	reinterpret_cast<GetNode>((*reinterpret_cast<void***>(owner))[0x78 / 8])(owner, &node);
+	return node && *(reinterpret_cast<const bool*>(node) + 0x38);
+}
+
+static const CTextureAnimation* Suffixed(const CTextureAnimation* ta, bool selected)
+{
+	const char* suffix = selected ? "Selected" : "Hover";
+	return CachedAnimation(selected ? 1 : 2, ta,
+		[ta, suffix] { return CXStr(std::string(ta->GetName().c_str()) + suffix); });
+}
+
+static void ThemeArrow(DrawContext& ctx, const CXRect& box, bool expanded, uint8_t a)
+{
+	const ImVec2 mn = ctx.map.Min(box);
+	const ImVec2 mx = ctx.map.Max(box);
+	const float s = std::min(mx.x - mn.x, mx.y - mn.y) * 0.3f;
+	const ImVec2 c((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+	const ImU32 color = WithAlpha(Colors().text, a);
+	if (expanded)
+		ctx.dl->AddTriangleFilled(ImVec2(c.x - s, c.y - s * 0.5f), ImVec2(c.x + s, c.y - s * 0.5f), ImVec2(c.x, c.y + s * 0.6f), color);
+	else
+		ctx.dl->AddTriangleFilled(ImVec2(c.x - s * 0.5f, c.y - s), ImVec2(c.x - s * 0.5f, c.y + s), ImVec2(c.x + s * 0.6f, c.y), color);
+}
+
+static void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 {
 	const Palette& p = Colors();
 	const int count = list->GetItemCount();
@@ -498,7 +661,7 @@ void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 		}
 	}
 
-	if (columns > 1 && list->pColumnSep)
+	if (columns > 1 && list->pColumnSep && (list->ListWndStyle & 0x200000))
 	{
 		int x = client.left;
 		for (int col = 0; col < columns - 1; ++col)
@@ -536,17 +699,50 @@ void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 		const int cells = line.Cells.GetLength();
 		for (int col = 0; col < columns && col < cells; ++col)
 		{
-			const CXRect cell = list->GetItemRect(row, col);
+			CXRect cell = list->GetItemRect(row, col);
 			const SListWndCell& c = line.Cells[col];
-			CXRect textRect = cell;
-			if (c.pTA)
+			CXRect r = cell;
+			const CTextureAnimation* ta = c.pTA;
+			if (c.bOnlyDrawTexture && ta)
 			{
-				CTextureAnimation* ta = const_cast<CTextureAnimation*>(c.pTA);
-				const int w = std::min(ta->GetWidth(), cell.GetWidth());
-				const int h = ta->GetHeight();
-				const int top = cell.top + (cell.GetHeight() - h) / 2;
-				DrawAnimation(ctx, ta, CXRect(cell.left, top, cell.left + w, top + h), a);
-				textRect.left += w + 2;
+				r.left += line.Treedata.Depth * 23 - (line.Treedata.bIsExpandable ? 20 : 0);
+				r.right = r.left + const_cast<CTextureAnimation*>(ta)->GetWidth();
+				if (perf::Get().stockControlTextures)
+				{
+					if (row == list->CurSel)
+						ta = Suffixed(ta, true);
+					else if (line.bEnabled && pWndMgr && cell.ContainsPoint(pWndMgr->MousePoint))
+						ta = Suffixed(ta, false);
+				}
+			}
+			if (ta)
+			{
+				const SListWndColumn& column = list->Columns[col];
+				if (column.TextureSize.cx && column.TextureSize.cy)
+				{
+					const int dx = (column.TextureSize.cx - r.GetWidth()) / 2;
+					const int dy = (column.TextureSize.cy - r.GetHeight()) / 2;
+					r = CXRect(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy);
+				}
+				r = CXRect(r.left + column.TextureOffset.x, r.top + column.TextureOffset.y,
+					r.right + column.TextureOffset.x, r.bottom + column.TextureOffset.y);
+				if (line.Treedata.bIsExpandable)
+				{
+					if (const CTextureAnimation* arrow = TreeArrow(TreeExpanded(line)))
+					{
+						CTextureAnimation* at = const_cast<CTextureAnimation*>(arrow);
+						const CXRect box(r.left, r.top, r.left + at->GetWidth(), r.top + at->GetHeight());
+						if (perf::Get().stockControlTextures)
+							DrawAnimation(ctx, at, box, a);
+						else
+							ThemeArrow(ctx, box, TreeExpanded(line), a);
+						r.left += at->GetWidth();
+						r.right += at->GetWidth();
+					}
+				}
+				CTextureAnimation* t = const_cast<CTextureAnimation*>(ta);
+				DrawAnimation(ctx, t, CXRect(r.left, r.top, r.left + t->GetWidth(), r.top + t->GetHeight()), a);
+				r.left += t->GetWidth();
 			}
 			if (c.bOnlyDrawTexture)
 				continue;
@@ -554,13 +750,13 @@ void DrawList(DrawContext& ctx, CListWnd* list, uint8_t a)
 			if (text.empty())
 				continue;
 			const ImU32 color = line.bEnabled ? TextColor(c.Color, p.text) : p.textDim;
-			ControlText(ctx, FontOf(list), text.c_str(), textRect, WithAlpha(color, a),
+			ControlText(ctx, FontOf(list), text.c_str(), r, WithAlpha(color, a),
 				static_cast<uint16_t>(DrawText_NoWrap | DrawText_VCenter | DrawText_Elide | Justify(static_cast<int>(list->Columns[col].Flags & 3))));
 		}
 	}
 }
 
-void DrawCombo(DrawContext& ctx, CComboWnd* combo, uint8_t a, const CXRect& rect)
+static void DrawCombo(DrawContext& ctx, CComboWnd* combo, uint8_t a, const CXRect& rect)
 {
 	const Palette& p = Colors();
 	const ImVec2 mn = ctx.map.Min(rect);
@@ -581,7 +777,7 @@ void DrawCombo(DrawContext& ctx, CComboWnd* combo, uint8_t a, const CXRect& rect
 		WithAlpha(combo->Enabled ? p.text : p.textDim, a));
 }
 
-void DrawEdit(DrawContext& ctx, CEditWnd* edit, uint8_t a, const CXRect& rect)
+static void DrawEdit(DrawContext& ctx, CEditWnd* edit, uint8_t a, const CXRect& rect)
 {
 	const Palette& p = Colors();
 	ctx.dl->AddRectFilled(ctx.map.Min(rect), ctx.map.Max(rect), WithAlpha(p.barBack, a), p.rounding);
@@ -616,7 +812,7 @@ void DrawEdit(DrawContext& ctx, CEditWnd* edit, uint8_t a, const CXRect& rect)
 	}
 }
 
-void DrawInvSlot(DrawContext& ctx, CInvSlotWnd* slot, uint8_t a, const CXRect& rect)
+static void DrawInvSlot(DrawContext& ctx, CInvSlotWnd* slot, uint8_t a, const CXRect& rect)
 {
 	const Palette& p = Colors();
 	const ImVec2 mn = ctx.map.Min(rect);
@@ -641,13 +837,13 @@ void DrawInvSlot(DrawContext& ctx, CInvSlotWnd* slot, uint8_t a, const CXRect& r
 
 	ImU32 edge = p.buttonEdge;
 	if (slot->bSelected)
-		edge = IM_COL32(255, 255, 0, 255);
+		edge = p.selected;
 	else if (slot->bFindSelected)
-		edge = IM_COL32(64, 192, 192, 255);
+		edge = p.findSelected;
 	ctx.dl->AddRect(mn, mx, WithAlpha(edge, a), p.rounding);
 }
 
-void DrawSlider(DrawContext& ctx, CSliderWnd* slider, uint8_t a)
+static void DrawSlider(DrawContext& ctx, CSliderWnd* slider, uint8_t a)
 {
 	const Palette& p = Colors();
 	const CXRect client = slider->GetClientRect();
@@ -667,23 +863,9 @@ void DrawSlider(DrawContext& ctx, CSliderWnd* slider, uint8_t a)
 	ctx.dl->AddRect(ctx.map.Min(knob), ctx.map.Max(knob), WithAlpha(p.buttonEdge, a), p.rounding);
 }
 
-struct Binned
-{
-	int       count;
-	int       pad;
-	uint32_t  mask;
-	uint32_t  shift;
-	uint8_t** chunks;
-};
-
-const uint8_t* BinnedAt(const Binned& b, int i, size_t stride)
-{
-	return b.chunks[i >> (b.shift & 0x3f)] + static_cast<size_t>(i & b.mask) * stride;
-}
-
 using StmlLines = CircularArrayClass2<STextLine>;
 
-const STextLine* StmlLine(const StmlLines& lines, int i)
+static const STextLine* StmlLine(const StmlLines& lines, int i)
 {
 	if (!lines.Chunks)
 		return nullptr;
@@ -692,12 +874,12 @@ const STextLine* StmlLine(const StmlLines& lines, int i)
 	return chunk ? chunk + (index & lines.ChunkMask) : nullptr;
 }
 
-ImU32 UserColor(int index)
+static ImU32 UserColor(int index)
 {
 	return GetColorForChatColor(index).ToImU32();
 }
 
-ImU32 StmlColor(const CStmlWnd* stml, const SFormattedText& piece)
+static ImU32 StmlColor(const CStmlWnd* stml, const SFormattedText& piece)
 {
 	const int id = piece.LinkID;
 	if (id < 0 || id >= stml->Links.GetLength())
@@ -707,10 +889,10 @@ ImU32 StmlColor(const CStmlWnd* stml, const SFormattedText& piece)
 	const bool over = id == stml->MousedOverLinkID;
 	if (over)
 	{
-		if (type == 9)
-			return FromARGB(0xff8aa3ff);
-		if (type == 10)
-			return FromARGB(0xff00ff00);
+		if (type == STML_LINK_PLAYER)
+			return Colors().playerLinkHover;
+		if (type == STML_LINK_SPAM)
+			return Colors().spamLinkHover;
 		return FromARGB(id == stml->CapturedLinkID ? stml->ALinkColor : stml->MLinkColor);
 	}
 
@@ -719,8 +901,8 @@ ImU32 StmlColor(const CStmlWnd* stml, const SFormattedText& piece)
 	case 6:
 	case 12:
 	case 15:  return UserColor(USERCOLOR_LINK);
-	case 9:   return FromARGB(piece.Font.color);
-	case 10:  return FromARGB(0xff808000);
+	case STML_LINK_PLAYER: return FromARGB(piece.Font.color);
+	case STML_LINK_SPAM:   return Colors().spamLink;
 	case 11:  return UserColor(USERCOLOR_ACHIEVEMENT);
 	case 13:
 	case 14:  return UserColor(USERCOLOR_DIALOG_LINK);
@@ -729,29 +911,24 @@ ImU32 StmlColor(const CStmlWnd* stml, const SFormattedText& piece)
 	}
 }
 
-void DrawStmlLines(DrawContext& ctx, CStmlWnd* stml, const StmlLines& lines, const CXRect& origin, uint8_t a);
+static void DrawStmlLines(DrawContext& ctx, CStmlWnd* stml, const StmlLines& lines, const CXRect& origin, uint8_t a);
 
-void DrawStmlTable(DrawContext& ctx, CStmlWnd* stml, const STextLine* line, int tableId, const CXRect& origin, uint8_t a)
+static void DrawStmlTable(DrawContext& ctx, CStmlWnd* stml, const STextLine* line, int tableId, const CXRect& origin, uint8_t a)
 {
 	if (tableId < 0 || tableId >= stml->Tables.GetLength())
 		return;
-	const uint8_t* tables = *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(&stml->Tables) + 0x08);
-	if (!tables)
-		return;
-
-	const Binned& rows = *reinterpret_cast<const Binned*>(tables + static_cast<size_t>(tableId) * 0x48);
+	const STable& table = stml->Tables[tableId];
 	int y = line->yTop + origin.top;
-	for (int r = 0; r < rows.count; ++r)
+	for (int r = 0; r < table.Rows.GetLength(); ++r)
 	{
-		const Binned& cells = *reinterpret_cast<const Binned*>(BinnedAt(rows, r, 0x20));
+		const ArrayClass2<STableCell>& cells = table.Rows[r];
 		int x = origin.left;
 		int bottom = y;
-		for (int c = 0; c < cells.count; ++c)
+		for (int c = 0; c < cells.GetLength(); ++c)
 		{
-			const uint8_t* cell = BinnedAt(cells, c, 0x40);
-			const CXRect& rel = *reinterpret_cast<const CXRect*>(cell + 0x30);
-			const CXRect rect(rel.left + x, rel.top + y, rel.right + x, rel.bottom + y);
-			DrawStmlLines(ctx, stml, *reinterpret_cast<const StmlLines*>(cell), rect, a);
+			const STableCell& cell = cells[c];
+			const CXRect rect(cell.Rect.left + x, cell.Rect.top + y, cell.Rect.right + x, cell.Rect.bottom + y);
+			DrawStmlLines(ctx, stml, cell.Lines, rect, a);
 			x = rect.right;
 			bottom = rect.bottom;
 		}
@@ -759,7 +936,7 @@ void DrawStmlTable(DrawContext& ctx, CStmlWnd* stml, const STextLine* line, int 
 	}
 }
 
-void DrawStmlLines(DrawContext& ctx, CStmlWnd* stml, const StmlLines& lines, const CXRect& origin, uint8_t a)
+static void DrawStmlLines(DrawContext& ctx, CStmlWnd* stml, const StmlLines& lines, const CXRect& origin, uint8_t a)
 {
 	const int count = lines.GetLength();
 	for (int i = 0; i < count; ++i)
@@ -805,14 +982,14 @@ void DrawStmlLines(DrawContext& ctx, CStmlWnd* stml, const StmlLines& lines, con
 	}
 }
 
-void DrawStml(DrawContext& ctx, CStmlWnd* stml, uint8_t a)
+static void DrawStml(DrawContext& ctx, CStmlWnd* stml, uint8_t a)
 {
 	if (stml->bReparseNow)
 		return;
 	DrawStmlLines(ctx, stml, stml->TextLines, stml->GetClientClipRect(), a);
 }
 
-bool BeginHost(const void* key, int part, const ImVec2& pos, const ImVec2& size, uint8_t a)
+static bool BeginHost(const void* key, int part, const ImVec2& pos, const ImVec2& size, uint8_t a)
 {
 	char name[48];
 	std::snprintf(name, sizeof(name), "##mirror%p.%d", key, part);
@@ -828,7 +1005,7 @@ bool BeginHost(const void* key, int part, const ImVec2& pos, const ImVec2& size,
 	return open;
 }
 
-bool Occluded(const DrawContext& ctx, const ImVec2& pos, const ImVec2& size)
+static bool Occluded(const DrawContext& ctx, const ImVec2& pos, const ImVec2& size)
 {
 	if (!ctx.above)
 		return false;
@@ -842,7 +1019,7 @@ bool Occluded(const DrawContext& ctx, const ImVec2& pos, const ImVec2& size)
 	return false;
 }
 
-void DrawScrollbar(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect, bool vertical)
+static void DrawScrollbar(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect, bool vertical)
 {
 	if (!ctx.hosts)
 		return;
@@ -881,7 +1058,7 @@ void DrawScrollbar(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& rect, 
 	ImGui::End();
 }
 
-void DrawTitleButtons(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& title)
+static void DrawTitleButtons(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& title)
 {
 	if (!ctx.hosts)
 		return;
@@ -918,7 +1095,7 @@ void DrawTitleButtons(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect& tit
 	ImGui::End();
 }
 
-void DrawHotButton(DrawContext& ctx, CHotButton* hot, uint8_t a, const CXRect& rect)
+static void DrawHotButton(DrawContext& ctx, CHotButton* hot, uint8_t a, const CXRect& rect)
 {
 	const Palette& p = Colors();
 	const ImVec2 mn = ctx.map.Min(rect);
@@ -956,32 +1133,31 @@ struct MapSnapshot
 	std::vector<Label> labels;
 };
 
-MapSnapshot s_mapSnapshot;
-bool        s_mapCapture = false;
-bool        s_mapHookTried = false;
-bool        s_mapHooked = false;
-uintptr_t   s_mapDrawAddress = 0;
-int         s_mapDraws = 0;
-int         s_mapPostDraws = 0;
-int         s_mapCaptures = 0;
-CXRect      s_mapInner;
-bool        s_mapActive = false;
-
-uintptr_t Resolve(uintptr_t preferred);
+static MapSnapshot s_mapSnapshot;
+static bool        s_mapCapture = false;
+static bool        s_mapHooked = false;
+static uintptr_t   s_mapDrawAddress = 0;
+static int         s_mapDraws = 0;
+static int         s_mapPostDraws = 0;
+static int         s_mapCaptures = 0;
+static CXRect      s_mapInner;
+static bool        s_mapActive = false;
+static bool        s_mapDebug = false;
+static uintptr_t   s_mapPanning = 0;
 
 template <typename T>
-T Field(const void* base, size_t offset);
+static T Field(const void* base, size_t offset);
 
-void TakeMapSnapshot(const MapViewMap* map)
+static void TakeMapSnapshot(const MapViewMap* map)
 {
 	MapSnapshot& snap = s_mapSnapshot;
 	snap.lines.clear();
 	snap.labels.clear();
 
 	std::vector<const void*> marked;
-	for (const uint8_t* node = Field<const uint8_t*>(map, 0x348); node; node = Field<const uint8_t*>(node, 0))
-		marked.push_back(Field<const void*>(node, 8));
-	const void* selected = Field<const void*>(map, 0x350);
+	for (const MapViewLineNode* node = map->markedLines; node; node = node->pNext)
+		marked.push_back(node->pLine);
+	const void* selected = map->markedLabel;
 
 	for (const MapViewLine* line = map->pLines; line; line = line->pNext)
 		snap.lines.push_back({ line->Start.X, line->Start.Y, line->End.X, line->End.Y, line->Start.Z, line->End.Z,
@@ -996,111 +1172,129 @@ void TakeMapSnapshot(const MapViewMap* map)
 class MapDrawHook
 {
 public:
-	DETOUR_TRAMPOLINE_DEF_MEMBER(MapDrawHook, void, Draw_Trampoline, (const int*))
-	void Draw_Detour(const int* rect)
+	DETOUR_TRAMPOLINE_DEF_MEMBER(MapDrawHook, int, PostDraw_Trampoline, ())
+	int PostDraw_Detour()
 	{
 		if (s_mapCapture)
 		{
 			++s_mapCaptures;
 			TakeMapSnapshot(reinterpret_cast<const MapViewMap*>(this));
-			return;
+			return 0;
 		}
-		Draw_Trampoline(rect);
+		return PostDraw_Trampoline();
 	}
 };
 
-void EnsureMapHook()
+static constexpr size_t kPostDrawSlot = 0x28 / sizeof(void*);
+
+using PreCalcRenderValuesFn = void (*)(MapViewMap*);
+
+static PreCalcRenderValuesFn s_preCalcRenderValues = nullptr;
+static uintptr_t             s_currentMapLine = 0;
+
+// MapViewMap::TransformPoint (2026-11-12 live @ 0x14047CC10)
+static ImVec2 MapPoint(const MapViewMap* map, float x, float y, const CXRect& client)
 {
-	if (s_mapHookTried)
-		return;
-	s_mapHookTried = true;
-	s_mapDrawAddress = Resolve(0x140476840);
-	s_mapHooked = EzDetour(s_mapDrawAddress, &MapDrawHook::Draw_Detour, &MapDrawHook::Draw_Trampoline);
+	x += map->mapViewMaxX;
+	y += map->mapViewMaxY;
+	if (map->zoom != 1.0f)
+	{
+		x = x * map->zoom - map->lineOffsetX;
+		y = y * map->zoom - map->lineOffsetY;
+	}
+	x *= map->mapViewScaleX;
+	y *= map->mapViewScaleY;
+	if (map->zoom == 1.0f)
+	{
+		x += map->scaleDiffX;
+		y += map->scaleDiffY;
+	}
+	else
+	{
+		x += static_cast<float>(client.right - client.left) * 0.5f;
+		y += static_cast<float>(client.bottom - client.top) * 0.5f;
+	}
+	return ImVec2(x + static_cast<float>(map->panOffsetX), y + static_cast<float>(map->panOffsetY));
 }
 
 template <typename T>
-T Field(const void* base, size_t offset)
+static T Field(const void* base, size_t offset)
 {
 	T value;
 	std::memcpy(&value, static_cast<const uint8_t*>(base) + offset, sizeof(T));
 	return value;
 }
 
-uintptr_t Resolve(uintptr_t preferred)
-{
-	return preferred - EQGamePreferredAddress + EQGameBaseAddress;
-}
-
-ImU32 Opaque(uint32_t argb)
+static ImU32 Opaque(uint32_t argb)
 {
 	return FromARGB(argb | 0xff000000);
 }
 
-void DrawPlayerIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
+static void DrawPlayerIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const bool attacking = Field<uint8_t>(wnd, 0x390) != 0;
-	if (!attacking && Field<uint8_t>(wnd, 0x391) == 0)
+	const auto* player = static_cast<const CPlayerWnd*>(wnd);
+	const bool attacking = player->bDrawAutoAttackRect;
+	if (!attacking && !player->bDrawAutoRangeAttackRect)
 		return;
-	const uint32_t pulse = Field<uint32_t>(wnd, 0x3d0);
+	const uint32_t pulse = static_cast<uint32_t>(player->AttackIndicatorPulseValue);
 	uint32_t tint = pulse << 8 | (pulse & 0xff);
-	tint = attacking ? (tint | 0xffff0000) : ((tint << 8) | 0xff0000ff);
+	tint = attacking ? (tint | ToARGB(Colors().autoAttack)) : ((tint << 8) | ToARGB(Colors().autoRange));
 
 	const CXRect base = wnd->GetClientRect();
-	for (size_t offset = 0x3a0; offset <= 0x3c0; offset += 8)
+	const CStaticAnimationTemplate* pieces[] = { player->pAttackIndicatorAnimTop, player->pAttackIndicatorAnimBottom,
+		player->pAttackIndicatorAnimLeft, player->pAttackIndicatorAnimRight, player->pAttackIndicatorAnimFill };
+	for (const auto* piece : pieces)
 	{
-		const auto* piece = Field<const CStaticAnimationTemplate*>(wnd, offset);
 		if (piece && piece->ptaTextureAnimation)
 			DrawTinted(ctx, piece->ptaTextureAnimation, PieceRect(piece, base), tint, a);
 	}
 }
 
-void DrawTargetIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
+static void DrawTargetIndicators(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const uint32_t tint = Field<uint32_t>(wnd, 0x3c0);
+	const auto* targetWnd = static_cast<const CTargetWnd*>(wnd);
+	const uint32_t tint = targetWnd->conColorRgba;
 	if (!pTarget || tint == 0)
 		return;
 	const CXRect base = wnd->GetClientRect();
-	for (size_t offset = 0x390; offset <= 0x3b0; offset += 8)
+	const CStaticAnimationTemplate* pieces[] = { targetWnd->pTargetBoxAnimTop, targetWnd->pTargetBoxAnimBottom,
+		targetWnd->pTargetBoxAnimLeft, targetWnd->pTargetBoxAnimRight, targetWnd->pTargetBoxAnimFill };
+	for (const auto* piece : pieces)
 	{
-		const auto* piece = Field<const CStaticAnimationTemplate*>(wnd, offset);
 		if (piece && piece->ptaTextureAnimation)
 			DrawTinted(ctx, piece->ptaTextureAnimation, PieceRect(piece, base), tint, a);
 	}
 }
 
-void DrawCompassMarkers(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
+static void DrawCompassMarkers(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const int count = Field<int>(wnd, 0x348);
-	const auto* markers = Field<const uint8_t* const*>(wnd, 0x350);
-	if (!markers)
-		return;
+	auto* compass = static_cast<CCompassWnd*>(wnd);
 	const CXRect inner = wnd->GetInnerRect();
-	for (int i = 0; i < count; ++i)
+	for (int i = 0; i < compass->lineData.GetLength(); ++i)
 	{
-		const uint8_t* marker = markers[i];
+		CompassLineSource* marker = compass->lineData[i];
 		if (!marker)
 			continue;
-		using Probe = uint8_t (*)(void*);
-		if (const auto probe = Field<Probe>(marker, 0x28))
-			*const_cast<uint8_t*>(marker + 0x18) = probe(Field<void*>(marker, 0x30));
-		if (!Field<uint8_t>(marker, 0x18) || !Field<uint8_t>(marker, 0x20))
+		if (marker->ShowLineCallback)
+			marker->ShowLine = marker->ShowLineCallback(marker->ShowLineContext);
+		if (!marker->ShowLine || !marker->InView)
 			continue;
 
-		const int x = Field<int>(marker, 0x1c) + inner.left;
-		const ImU32 color = WithAlpha(IM_COL32(Field<int>(marker, 0) & 0xff, Field<int>(marker, 4) & 0xff,
-			Field<int>(marker, 8) & 0xff, 255), a);
+		const int x = marker->OffsetX + inner.left;
+		const ImU32 color = WithAlpha(IM_COL32(marker->Red & 0xff, marker->Green & 0xff, marker->Blue & 0xff, 255), a);
 		for (int dx = 0; dx < 2; ++dx)
 			ctx.dl->AddLine(ctx.map.Point(x + dx, inner.top + 4), ctx.map.Point(x + dx, inner.bottom), color);
 	}
 }
 
-void DrawExtendedTargetHighlight(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
+static void DrawExtendedTargetHighlight(DrawContext& ctx, CXWnd* wnd, uint8_t a, const CXRect&)
 {
-	const int index = Field<int>(wnd, 0x8f8);
-	if (index < 0)
+	const auto* extended = static_cast<const CExtendedTargetWnd*>(wnd);
+	const int index = extended->SelectedIndex;
+	if (index < 0 || index >= MAX_EXTENDED_TARGET_SIZE)
 		return;
-	CXWnd* upper = Field<CXWnd*>(wnd, 0x2e0 + static_cast<size_t>(index) * 8);
-	CXWnd* lower = Field<CXWnd*>(wnd, 0x790 + static_cast<size_t>(index) * 8);
+	CXWnd* upper = extended->pHPGauge[index];
+	CXWnd* lower = extended->pAggroPctLbl[index];
 	if (!upper || !lower)
 		return;
 	const CXRect top = upper->GetClientRect();
@@ -1109,7 +1303,7 @@ void DrawExtendedTargetHighlight(DrawContext& ctx, CXWnd* wnd, uint8_t a, const 
 	ctx.dl->AddRect(ctx.map.Min(box), ctx.map.Max(box), WithAlpha(Opaque(upper->CRNormal), a));
 }
 
-void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
+static void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 {
 	MapViewMap* map = static_cast<MapViewMap*>(wnd);
 	const CXRect inner = wnd->GetInnerRect();
@@ -1119,24 +1313,20 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 	if (inner.GetWidth() <= 0 || inner.GetHeight() <= 0)
 		return;
 
-	if (ctx.hosts)
+	if (ctx.hosts && s_mapHooked)
 	{
-		EnsureMapHook();
-		if (s_mapHooked)
-		{
-			s_mapCapture = true;
-			++s_mapPostDraws;
-			wnd->PostDraw();
-			s_mapCapture = false;
-		}
+		s_mapCapture = true;
+		++s_mapPostDraws;
+		wnd->PostDraw();
+		s_mapCapture = false;
 	}
-	reinterpret_cast<void (*)(void*)>(Resolve(0x14047B980))(map);
-	const auto transform = reinterpret_cast<void (*)(const void*, float*)>(Resolve(0x14047CC50));
+	if (s_preCalcRenderValues)
+		s_preCalcRenderValues(map);
+	const CXRect client = wnd->GetClientRect();
 	const auto eq = [&](float x, float y)
 	{
-		float p[3] = { x, y, 0.0f };
-		transform(map, p);
-		return ImVec2(inner.left + p[0], inner.top + p[1]);
+		const ImVec2 p = MapPoint(map, x, y, client);
+		return ImVec2(inner.left + p.x, inner.top + p.y);
 	};
 	const auto project = [&](float x, float y)
 	{
@@ -1144,12 +1334,38 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		return ImVec2(at.x * ctx.map.scale, at.y * ctx.map.scale);
 	};
 
+	if (s_mapDebug && ctx.hosts)
+	{
+		const CXPoint mp = pWndMgr ? pWndMgr->MousePoint : CXPoint();
+		const ImVec2 origin = eq(0.0f, 0.0f);
+		char text[512];
+		std::snprintf(text, sizeof(text),
+			"map %p active %d panning %s\n"
+			"zoom %.3f  pan %d,%d  lineOff %.1f,%.1f\n"
+			"maxXY %.1f,%.1f  scaleDiff %.1f,%.1f  scale %.4f,%.4f\n"
+			"inner %d,%d %dx%d  client %dx%d\n"
+			"mouse %d,%d  world origin -> %.0f,%.0f  precalc %s  hooked %d  captures %d",
+			static_cast<const void*>(map), wnd->IsActive() ? 1 : 0,
+			s_mapPanning ? (*reinterpret_cast<const uint8_t*>(s_mapPanning) ? "YES" : "no") : "?",
+			map->zoom, map->panOffsetX, map->panOffsetY, map->lineOffsetX, map->lineOffsetY,
+			map->mapViewMaxX, map->mapViewMaxY, map->scaleDiffX, map->scaleDiffY, map->mapViewScaleX, map->mapViewScaleY,
+			inner.left, inner.top, inner.GetWidth(), inner.GetHeight(), client.GetWidth(), client.GetHeight(),
+			mp.x, mp.y, origin.x, origin.y, s_preCalcRenderValues ? "ok" : "MISSING", s_mapHooked ? 1 : 0, s_mapCaptures);
+		ImDrawList* fg = ImGui::GetForegroundDrawList();
+		const ImVec2 at = ctx.map.Point(inner.left + 4, inner.top + 4);
+		const ImVec2 size = ImGui::CalcTextSize(text);
+		fg->AddRectFilled(ImVec2(at.x - 2, at.y - 2), ImVec2(at.x + size.x + 2, at.y + size.y + 2), IM_COL32(0, 0, 0, 200));
+		fg->AddText(at, IM_COL32(255, 255, 0, 255), text);
+		const ImVec2 o(origin.x * ctx.map.scale, origin.y * ctx.map.scale);
+		fg->AddCircle(o, 6.0f, IM_COL32(255, 0, 255, 255), 12, 2.0f);
+	}
+
 	const PlayerClient* me = pLocalPlayer.get();
-	const bool zoneMatches = me && Field<int>(me, 0x2ec) == static_cast<int>(map->zoneId);
+	const bool zoneMatches = me && static_cast<int>(me->Zone) == static_cast<int>(map->zoneId);
 	float zLow = 0.0f, zHigh = 0.0f;
 	if (me)
 	{
-		const float feet = Field<float>(me, 0x7c) - Field<float>(me, 0x154) * 0.625f;
+		const float feet = me->Z - me->Height * 0.625f;
 		zLow = feet - static_cast<float>(map->minZ);
 		zHigh = feet + static_cast<float>(map->maxZ);
 	}
@@ -1218,7 +1434,8 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 	{
 		if (__CurrentMapLabel)
 			*reinterpret_cast<const void**>(__CurrentMapLabel) = hoverLabel ? hoverLabel->live : nullptr;
-		*reinterpret_cast<const void**>(Resolve(0x140F5AA38)) = hoverLine ? hoverLine->live : nullptr;
+		if (s_currentMapLine)
+			*reinterpret_cast<const void**>(s_currentMapLine) = hoverLine ? hoverLine->live : nullptr;
 	}
 
 	ctx.dl->PushClipRect(ctx.map.Min(inner), ctx.map.Max(inner), true);
@@ -1229,13 +1446,13 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 			continue;
 		if (zFilter && ((line.z1 < zLow && line.z2 < zLow) || (line.z1 > zHigh && line.z2 > zHigh)))
 			continue;
-		const ImU32 color = (line.marked || &line == hoverLine) ? IM_COL32(255, 255, 0, 255) : WithAlpha(Opaque(line.color), a);
+		const ImU32 color = (line.marked || &line == hoverLine) ? Colors().selected : WithAlpha(Opaque(line.color), a);
 		ctx.dl->AddLine(project(line.x1, line.y1), project(line.x2, line.y2), color);
 	}
 
 	if (map->lineActive && me)
-		ctx.dl->AddLine(project(map->currentPoint.X, map->currentPoint.Y), project(-Field<float>(me, 0x78), -Field<float>(me, 0x74)),
-			WithAlpha(Opaque(Field<uint32_t>(map, 0x324)), a));
+		ctx.dl->AddLine(project(map->currentPoint.X, map->currentPoint.Y), project(-me->X, -me->Y),
+			WithAlpha(Opaque(Field<uint32_t>(&map->currentColor, 0)), a));
 
 	for (const MapSnapshot::Label& label : s_mapSnapshot.labels)
 	{
@@ -1244,7 +1461,7 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		if (zFilter && (label.z < zLow || label.z > zHigh))
 			continue;
 		const bool highlighted = label.selected || &label == hoverLabel;
-		const ImU32 color = highlighted ? IM_COL32(255, 255, 0, 255) : WithAlpha(Opaque(label.color), a);
+		const ImU32 color = highlighted ? Colors().selected : WithAlpha(Opaque(label.color), a);
 		const ImVec2 at = project(label.x, label.y);
 		const float s = ctx.map.scale;
 		ctx.dl->AddLine(ImVec2(at.x - s, at.y), ImVec2(at.x + 2.0f * s, at.y), color);
@@ -1268,22 +1485,21 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 		ControlText(ctx, style, label.text.c_str(), CXRect(x, y, x + 300, y + label.height), color, DrawText_NoWrap);
 	}
 
-	if (map->showGroup && zoneMatches)
+	const CGroup* group = pLocalPC ? pLocalPC->Group : nullptr;
+	if (map->showGroup && zoneMatches && group)
 	{
-		const auto* pc = Field<const uint8_t*>(pLocalPC.get(), 0x2eb0);
-		for (int i = 0; pc && i < 6; ++i)
+		for (const CGroupMember* member : *group)
 		{
-			const auto* member = Field<const uint8_t*>(pc, 8 + static_cast<size_t>(i) * 8);
-			const auto* spawn = member ? Field<const uint8_t*>(member, 0x58) : nullptr;
-			if (!spawn || spawn == reinterpret_cast<const uint8_t*>(me))
+			const PlayerClient* spawn = member ? member->pPlayer : nullptr;
+			if (!spawn || spawn == me)
 				continue;
-			const ImVec2 at = project(-Field<float>(spawn, 0x78), -Field<float>(spawn, 0x74));
+			const ImVec2 at = project(-spawn->X, -spawn->Y);
 			const float s = 4.0f * ctx.map.scale;
-			const ImU32 color = WithAlpha(Opaque(Field<uint32_t>(map, 0x32c)), a);
+			const ImU32 color = WithAlpha(Opaque(Field<uint32_t>(&map->groupColor, 0)), a);
 			ctx.dl->AddQuad(ImVec2(at.x, at.y - s), ImVec2(at.x + s, at.y), ImVec2(at.x, at.y + s), ImVec2(at.x - s, at.y), color);
 			if (map->showNames)
 			{
-				const char* name = reinterpret_cast<const char*>(spawn + 0xb4);
+				const char* name = spawn->Name;
 				ControlText(ctx, 1, name, CXRect(static_cast<int>(at.x / ctx.map.scale) - 50, static_cast<int>(at.y / ctx.map.scale) - 16,
 					static_cast<int>(at.x / ctx.map.scale) + 50, static_cast<int>(at.y / ctx.map.scale)), color, DrawText_NoWrap | DrawText_HCenter);
 			}
@@ -1292,15 +1508,15 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 
 	if (map->canAddToMap && me)
 	{
-		const ImVec2 at = project(-Field<float>(me, 0x78), -Field<float>(me, 0x74));
-		const float angle = Field<float>(me, 0x90) * (6.2831853f / 512.0f);
-		const ImVec2 forward(std::sin(angle), -std::cos(angle));
+		const ImVec2 at = project(-me->X, -me->Y);
+		const float angle = me->Heading * (6.2831853f / 512.0f);
+		const ImVec2 forward(-std::sin(angle), -std::cos(angle));
 		const ImVec2 side(-forward.y, forward.x);
 		const float s = ctx.map.scale;
 		const ImVec2 tip(at.x + forward.x * 7.0f * s, at.y + forward.y * 7.0f * s);
 		const ImVec2 left(at.x - forward.x * 4.0f * s + side.x * 4.0f * s, at.y - forward.y * 4.0f * s + side.y * 4.0f * s);
 		const ImVec2 right(at.x - forward.x * 4.0f * s - side.x * 4.0f * s, at.y - forward.y * 4.0f * s - side.y * 4.0f * s);
-		ctx.dl->AddTriangleFilled(tip, left, right, WithAlpha(Opaque(Field<uint32_t>(map, 0x328)), a));
+		ctx.dl->AddTriangleFilled(tip, left, right, WithAlpha(Opaque(Field<uint32_t>(&map->myColor, 0)), a));
 	}
 
 	ctx.dl->PopClipRect();
@@ -1314,10 +1530,10 @@ void DrawMap(DrawContext& ctx, CXWnd* wnd, uint8_t a)
 	else
 		text = range;
 	ControlText(ctx, 1, text.c_str(), CXRect(inner.left, inner.bottom - 14, inner.right - 2, inner.bottom),
-		WithAlpha(IM_COL32(255, 255, 255, 255), a), DrawText_NoWrap | DrawText_RightJustify);
+		WithAlpha(TextColor(wnd->CRNormal, Colors().text), a), DrawText_NoWrap | DrawText_RightJustify);
 }
 
-void DrawTabs(DrawContext& ctx, CTabWnd* tabs, uint8_t a)
+static void DrawTabs(DrawContext& ctx, CTabWnd* tabs, uint8_t a)
 {
 	const Palette& p = Colors();
 	const CXRect page = tabs->GetPageClientRect();
@@ -1335,13 +1551,24 @@ void DrawTabs(DrawContext& ctx, CTabWnd* tabs, uint8_t a)
 		ctx.dl->AddRectFilled(ctx.map.Min(tab), ctx.map.Max(tab), WithAlpha(current ? p.buttonOn : p.button, a), p.rounding,
 			ImDrawFlags_RoundCornersTop);
 		ctx.dl->AddRect(ctx.map.Min(tab), ctx.map.Max(tab), WithAlpha(p.buttonEdge, a), p.rounding, ImDrawFlags_RoundCornersTop);
+		CXRect textRect = tab;
+		const CTextureAnimation* icon = current && tabPage->pTATabIconActive ? tabPage->pTATabIconActive : tabPage->pTATabIcon;
 		const CXStr label = tabPage->GetTabText();
-		ControlText(ctx, FontOf(tabs), label.c_str(), tab, WithAlpha(p.text, a),
-			DrawText_NoWrap | DrawText_VCenter | DrawText_HCenter | DrawText_Elide);
+		if (icon)
+		{
+			CTextureAnimation* ta = const_cast<CTextureAnimation*>(icon);
+			const int w = std::min(ta->GetWidth(), tab.GetWidth());
+			const int h = std::min(ta->GetHeight(), tab.GetHeight());
+			const int left = label.empty() ? tab.left + (tab.GetWidth() - w) / 2 : tab.left + 2;
+			const int top = tab.top + (tab.GetHeight() - h) / 2;
+			DrawAnimation(ctx, ta, CXRect(left, top, left + w, top + h), a);
+			textRect.left = left + w + 2;
+		}
+		if (!label.empty())
+			ControlText(ctx, FontOf(tabs), label.c_str(), textRect, WithAlpha(p.text, a),
+				static_cast<uint16_t>(DrawText_NoWrap | DrawText_VCenter | (icon ? 0 : DrawText_HCenter) | DrawText_Elide));
 	}
 }
-
-} // namespace
 
 std::string LabelText(int eqType)
 {
@@ -1354,8 +1581,14 @@ std::string LabelText(int eqType)
 
 void ForgetControlCache()
 {
+	ForgetUiDrawCache();
 	s_types.clear();
+	for (auto& lookups : s_animLookups)
+		lookups.clear();
 }
+
+bool MapDebug()          { return s_mapDebug; }
+void SetMapDebug(bool on) { s_mapDebug = on; }
 
 std::string MapStatus()
 {
@@ -1366,12 +1599,32 @@ std::string MapStatus()
 	return buffer;
 }
 
+void InitControls()
+{
+	const scan::Module game = scan::Game();
+	s_preCalcRenderValues = reinterpret_cast<PreCalcRenderValuesFn>(MapViewMap__PreCalcRenderValues
+		? MapViewMap__PreCalcRenderValues : scan::Find(game, sig::MapViewMap__PreCalcRenderValues));
+	if (const uintptr_t hit = scan::Find(game, sig::pinstCurrentMapLine))
+	{
+		const sig::RipRef& ref = sig::pinstCurrentMapLineRef;
+		s_currentMapLine = scan::Rip(game, hit + ref.insn, ref.disp, ref.len);
+	}
+	if (const uintptr_t hit = scan::Find(game, sig::pinstMapPanning))
+	{
+		const sig::RipRef& ref = sig::pinstMapPanningRef;
+		s_mapPanning = scan::Rip(game, hit + ref.insn, ref.disp, ref.len);
+	}
+
+	void* const* vtable = reinterpret_cast<void* const*>(MapViewMap__vftable);
+	s_mapDrawAddress = reinterpret_cast<uintptr_t>(vtable[kPostDrawSlot]);
+	s_mapHooked = EzDetour(s_mapDrawAddress, &MapDrawHook::PostDraw_Detour, &MapDrawHook::PostDraw_Trampoline);
+}
+
 void ShutdownControls()
 {
 	if (s_mapHooked)
 		RemoveDetour(s_mapDrawAddress);
 	s_mapHooked = false;
-	s_mapHookTried = false;
 }
 
 void PulseSideEffectGauges()
@@ -1391,21 +1644,31 @@ void PulseSideEffectGauges()
 
 using CustomDrawFn = void (*)(DrawContext&, CXWnd*, uint8_t, const CXRect&);
 
+using VTableFn = void* const* (*)();
+
 struct CustomDraw
 {
 	const char*  name;
-	uintptr_t    address;
+	VTableFn     vtable;
+	size_t       slot;
 	CustomDrawFn draw;
 };
 
-constexpr CustomDraw kCustomDraws[] = {
-	{ "CBuffWindow::PostDraw",     0x1403aa120, nullptr },
-	{ "CCastSpellWnd::PostDraw",   0x1403b1180, nullptr },
-	{ "CContainerWnd::PostDraw",   0x1403d7ae0, nullptr },
-	{ "CPlayerWnd::Draw",          0x1404d7180, DrawPlayerIndicators },
-	{ "CTargetWnd::Draw",          0x14053c6d0, DrawTargetIndicators },
-	{ "CCompassWnd::PostDraw",     0x1403d4660, DrawCompassMarkers },
-	{ "CExtendedTargetWnd::Draw",  0x1402bcc00, DrawExtendedTargetHighlight },
+template <typename T>
+void* const* VTableOf(const T& pointer)
+{
+	const auto* wnd = pointer.get();
+	return wnd ? *reinterpret_cast<void* const* const*>(wnd) : nullptr;
+}
+
+const CustomDraw kCustomDraws[] = {
+	{ "CBuffWindow::PostDraw",     [] { return VTableOf(pBuffWnd); },                                          0x28, nullptr },
+	{ "CCastSpellWnd::PostDraw",   [] { return VTableOf(pCastSpellWnd); },                                     0x28, nullptr },
+	{ "CContainerWnd::PostDraw",   [] { return reinterpret_cast<void* const*>(CContainerWnd__vftable); },      0x28, nullptr },
+	{ "CPlayerWnd::Draw",          [] { return VTableOf(pPlayerWnd); },                                        0x20, DrawPlayerIndicators },
+	{ "CTargetWnd::Draw",          [] { return VTableOf(pTargetWnd); },                                        0x20, DrawTargetIndicators },
+	{ "CCompassWnd::PostDraw",     [] { return VTableOf(pCompassWnd); },                                       0x28, DrawCompassMarkers },
+	{ "CExtendedTargetWnd::Draw",  [] { return VTableOf(pExtendedTargetWnd); },                                0x20, DrawExtendedTargetHighlight },
 };
 
 constexpr size_t kDrawSlots[] = { 0x18, 0x20, 0x28, 0x48 };
@@ -1421,9 +1684,8 @@ void* const* BaseVTable(Widget widget)
 
 const CustomDraw* FindCustomDraw(const void* function)
 {
-	const uintptr_t preferred = reinterpret_cast<uintptr_t>(function) - EQGameBaseAddress + EQGamePreferredAddress;
 	for (const CustomDraw& custom : kCustomDraws)
-		if (custom.address == preferred)
+		if (void* const* vtable = custom.vtable(); vtable && vtable[custom.slot / 8] == function)
 			return &custom;
 	return nullptr;
 }
@@ -1472,7 +1734,10 @@ void RunCustomDraws(DrawContext& ctx, CXWnd* wnd, Widget widget, uint8_t a, cons
 	for (const size_t slot : kDrawSlots)
 		if ((slot == 0x28) == post && vtable[slot / 8] != base[slot / 8])
 			if (const CustomDraw* custom = FindCustomDraw(vtable[slot / 8]); custom && custom->draw)
+			{
+				ctx.dynamic = true;
 				custom->draw(ctx, wnd, a, rect);
+			}
 }
 
 const char* FirstUncovered(const CXWnd* wnd)
@@ -1493,23 +1758,67 @@ const char* FirstUncovered(const CXWnd* wnd)
 	return nullptr;
 }
 
+bool HasOpenDropdown(CXWnd* wnd)
+{
+	for (CXWnd* child = wnd->GetFirstChildWnd(); child; child = child->GetNextSiblingWnd())
+	{
+		if (!child->IsVisible())
+			continue;
+		if (WidgetOf(child) == Widget::Combo)
+			if (const CListWnd* list = static_cast<CComboWnd*>(child)->pListWnd; list && list->IsVisible())
+				return true;
+		if (HasOpenDropdown(child))
+			return true;
+	}
+	return false;
+}
+
 void DrawWindowTree(DrawContext& ctx, CXWnd* wnd, uint8_t alpha)
 {
 	if (!wnd->IsVisible())
 		return;
+	if (ctx.popups && !wnd->bClipToParent && wnd->GetParentWindow())
+	{
+		auto& popups = *ctx.popups;
+		if (std::none_of(popups.begin(), popups.end(), [wnd](const auto& p) { return p.first == wnd; }))
+			popups.emplace_back(wnd, alpha);
+		return;
+	}
 	const CXRect clip = wnd->GetScreenClipRect();
 	if (wnd->bFullyScreenClipped)
 		return;
 
 	uint8_t a = alpha;
-	if (wnd->WindowStyle & CWS_USEMYALPHA)
-		a = wnd->GetAlpha();
-	if (wnd->Fades)
-		a = static_cast<uint8_t>(wnd->FadeAlpha * a / 255);
+	if (perf::Get().followEqWindow)
+	{
+		if (wnd->WindowStyle & CWS_USEMYALPHA)
+			a = wnd->GetAlpha();
+		if (wnd->Fades)
+			a = static_cast<uint8_t>(wnd->FadeAlpha * a / 255);
+	}
 
 	const CXRect rect = wnd->GetScreenRect();
 	ctx.dl->PushClipRect(ctx.map.Min(clip), ctx.map.Max(clip), true);
 	++ctx.controls;
+
+	if (ctx.hostsOnly)
+	{
+		if (WidgetOf(wnd) == Widget::Screen && !wnd->GetParentWindow() && (wnd->WindowStyle & CWS_TITLE))
+		{
+			const CXRect client = wnd->GetClientRect();
+			if (client.top > rect.top)
+				DrawTitleButtons(ctx, wnd, a, CXRect(rect.left, rect.top, rect.right, client.top));
+		}
+		if (wnd->WindowStyle & CWS_VSCROLL)
+			DrawScrollbar(ctx, wnd, a, rect, true);
+		if (wnd->WindowStyle & CWS_HSCROLL)
+			DrawScrollbar(ctx, wnd, a, rect, false);
+		if (!wnd->Minimized && WidgetOf(wnd) != Widget::HotButton)
+			for (CXWnd* child = wnd->GetFirstChildWnd(); child; child = child->GetNextSiblingWnd())
+				DrawWindowTree(ctx, child, a);
+		ctx.dl->PopClipRect();
+		return;
+	}
 
 	switch (WidgetOf(wnd))
 	{
@@ -1523,29 +1832,42 @@ void DrawWindowTree(DrawContext& ctx, CXWnd* wnd, uint8_t alpha)
 		RunCustomDraws(ctx, wnd, Widget::Button, a, rect, false);
 		break;
 	case Widget::Map:
+		ctx.dynamic = true;
 		if (wnd->BGType == 2 && !(wnd->WindowStyle & CWS_TRANSPARENT))
 			ctx.dl->AddRectFilled(ctx.map.Min(rect), ctx.map.Max(rect), WithAlpha(FromARGB(wnd->BGColor), a));
 		DrawMap(ctx, wnd, a);
 		break;
 	case Widget::SpellGem:
+		ctx.dynamic = true;
 		DrawSpellGem(ctx, static_cast<CSpellGemWnd*>(wnd), a, rect);
 		break;
 	case Widget::Gauge:
+		ctx.dynamic = true;
 		DrawGauge(ctx, static_cast<CGaugeWnd*>(wnd), a);
 		break;
 	case Widget::Label:
 		DrawLabel(ctx, static_cast<CLabel*>(wnd), a, rect);
 		break;
 	case Widget::List:
+		if (!wnd->bClipToParent)
+		{
+			const Palette& p = Colors();
+			if (!(wnd->WindowStyle & CWS_TRANSPARENT) && !DrawTemplateBackground(ctx, wnd, a, rect))
+				ctx.dl->AddRectFilled(ctx.map.Min(rect), ctx.map.Max(rect), WithAlpha(Tinted(p.panel, wnd), a), p.rounding);
+			if (wnd->WindowStyle & CWS_BORDER)
+				ctx.dl->AddRect(ctx.map.Min(rect), ctx.map.Max(rect), WithAlpha(Tinted(p.panelBorder, wnd), a), p.rounding);
+		}
 		DrawList(ctx, static_cast<CListWnd*>(wnd), a);
 		break;
 	case Widget::Combo:
 		DrawCombo(ctx, static_cast<CComboWnd*>(wnd), a, rect);
 		break;
 	case Widget::Edit:
+		ctx.dynamic = true;
 		DrawEdit(ctx, static_cast<CEditWnd*>(wnd), a, rect);
 		break;
 	case Widget::InvSlot:
+		ctx.dynamic = true;
 		DrawInvSlot(ctx, static_cast<CInvSlotWnd*>(wnd), a, rect);
 		break;
 	case Widget::Slider:
@@ -1558,6 +1880,7 @@ void DrawWindowTree(DrawContext& ctx, CXWnd* wnd, uint8_t alpha)
 		DrawStml(ctx, static_cast<CStmlWnd*>(wnd), a);
 		break;
 	case Widget::HotButton:
+		ctx.dynamic = true;
 		DrawHotButton(ctx, static_cast<CHotButton*>(wnd), a, rect);
 		break;
 	default:

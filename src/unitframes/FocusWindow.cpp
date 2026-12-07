@@ -6,8 +6,6 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
 class FocusWindow : public UnitWindow
 {
 public:
@@ -74,8 +72,6 @@ private:
 	bool  m_pet = true;
 	bool  m_buttons = true;
 };
-
-} // namespace
 
 UnitWindow* CreateFocusWindow()
 {

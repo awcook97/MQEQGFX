@@ -4,12 +4,10 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
-constexpr Pair kLullaby { { 0.85f, 0.80f, 1.00f, 0.95f }, { 0.45f, 0.35f, 0.90f, 0.80f } };
-constexpr Pair kMarch   { { 1.00f, 0.75f, 0.30f, 0.95f }, { 0.80f, 0.15f, 0.10f, 0.85f } };
-constexpr Pair kHush    { { 0.80f, 0.82f, 0.90f, 0.70f }, { 0.40f, 0.42f, 0.55f, 0.40f } };
-constexpr Pair kMelody  { { 0.80f, 1.00f, 0.85f, 0.95f }, { 1.00f, 0.80f, 0.35f, 0.85f } };
+static constexpr Pair kLullaby { { 0.85f, 0.80f, 1.00f, 0.95f }, { 0.45f, 0.35f, 0.90f, 0.80f } };
+static constexpr Pair kMarch   { { 1.00f, 0.75f, 0.30f, 0.95f }, { 0.80f, 0.15f, 0.10f, 0.85f } };
+static constexpr Pair kHush    { { 0.80f, 0.82f, 0.90f, 0.70f }, { 0.40f, 0.42f, 0.55f, 0.40f } };
+static constexpr Pair kMelody  { { 0.80f, 1.00f, 0.85f, 0.95f }, { 1.00f, 0.80f, 0.35f, 0.85f } };
 
 LOOK(kBrdSilence, "silence",
 	Notes(kHush),
@@ -357,6 +355,7 @@ LOOK(kAaNoteworthyDisguise, "noteworthy disguise",
 	Notes(kSea, 2.4f),
 	F(IM, FxForm_Bloom, 1.6f, 3.0f, 64, 3, 0, 0, 0, FIX, kSea, 2.0f, 0.05f));
 
+namespace {
 enum Line : int
 {
 	Silence, Lullaby, Slumber, WaveSleep, Voice, Binding, Assonant, Cantata, Chorus, Pulse, Fatesong,
@@ -370,8 +369,9 @@ enum Line : int
 	ThousandBlades, FrenziedKicks,
 	NoteworthyDisguise,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Silence (pacify)",                &kBrdSilence },
 	{ "Lullaby (mesmerize)",             &kBrdLullaby },
 	{ "Slumber (mesmerize)",             &kBrdSlumber },
@@ -447,7 +447,7 @@ const LineLook kLines[] = {
 	{ "AA: Noteworthy Disguise",  &kAaNoteworthyDisguise },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Silence },     { 1, Lullaby },     { 2, Cantata },     { 4, Fatesong },    { 6, Dirge },
 	{ 7, Aria },        { 8, Chorus },      { 9, Absolution },  { 10, Voice },      { 11, Slumber },
 	{ 13, Crescendo },  { 15, Denon },      { 18, Sonata },     { 19, Potency },    { 20, HasteAria },
@@ -462,7 +462,7 @@ const GroupLine kNumbered[] = {
 	{ 69, Sticks },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Silence },    { 20, Lullaby },    { 40, Fatesong },   { 50, Dirge },      { 60, Aria },
 	{ 70, Chorus },     { 90, Voice },      { 100, Slumber },   { 110, Crescendo }, { 130, Sonata },
 	{ 140, Potency },   { 150, HasteAria }, { 160, ChantDisease }, { 170, ChantFrost }, { 180, ChantPoison },
@@ -473,14 +473,14 @@ const GroupLine kModern[] = {
 	{ 500, Insult },    { 510, Assonant },  { 520, Reciprocal }, { 530, Voice },    { 540, Sticks },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 8000, Silence },  { 8004, Lullaby },  { 8006, Cantata },  { 8008, Barrier },  { 8010, Fatesong },
 	{ 8011, Fermata },  { 8012, Dirge },    { 8013, Potency },  { 8014, Chorus },   { 8015, Absolution },
 	{ 8016, Voice },    { 8018, Lullaby },  { 8019, Accelerando }, { 8020, Crescendo }, { 8022, Denon },
 	{ 8023, HasteAria }, { 8024, Accelerando }, { 8025, Sonata }, { 1508042, Selo },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "boastful bellow",             Boastful },
 	{ "vainglorious shout",          Vainglorious },
 	{ "bladed song",                 BladedSong },
@@ -512,8 +512,6 @@ const NamedLine kAbilities[] = {
 	{ "frenzied kicks",              FrenziedKicks },
 	{ "noteworthy disguise: blue drake",  NoteworthyDisguise },
 };
-
-} // namespace
 
 const ClassCatalogue& BardCatalogue()
 {

@@ -6,26 +6,24 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kNcVenom   { { 0.75f, 1.00f, 0.35f, 0.95f }, { 0.20f, 0.55f, 0.05f, 0.85f } };
+static constexpr Pair kNcPlague  { { 0.88f, 0.86f, 0.38f, 0.90f }, { 0.38f, 0.30f, 0.08f, 0.85f } };
+static constexpr Pair kNcCurse   { { 0.82f, 0.42f, 1.00f, 0.90f }, { 0.25f, 0.05f, 0.40f, 0.85f } };
+static constexpr Pair kNcPyre    { { 0.72f, 1.00f, 0.50f, 0.95f }, { 0.10f, 0.45f, 0.10f, 0.85f } };
+static constexpr Pair kNcBloodfire { { 1.00f, 0.55f, 0.25f, 0.95f }, { 0.55f, 0.02f, 0.05f, 0.85f } };
+static constexpr Pair kNcLife    { { 1.00f, 0.35f, 0.38f, 0.95f }, { 0.45f, 0.00f, 0.10f, 0.85f } };
+static constexpr Pair kNcSoul    { { 0.75f, 1.00f, 0.92f, 0.80f }, { 0.20f, 0.60f, 0.55f, 0.60f } };
+static constexpr Pair kNcGrave   { { 0.58f, 0.62f, 0.52f, 0.95f }, { 0.20f, 0.22f, 0.18f, 0.90f } };
+static constexpr Pair kNcShade   { { 0.48f, 0.36f, 0.62f, 0.85f }, { 0.05f, 0.02f, 0.10f, 0.85f } };
+static constexpr Pair kNcEmerald { { 0.60f, 1.00f, 0.72f, 0.95f }, { 0.05f, 0.50f, 0.25f, 0.85f } };
+static constexpr Pair kNcRot     { { 0.85f, 1.00f, 0.55f, 0.90f }, { 0.40f, 0.30f, 0.05f, 0.85f } };
+static constexpr Pair kNcRime    { { 0.88f, 0.96f, 1.00f, 0.95f }, { 0.35f, 0.55f, 0.75f, 0.85f } };
+static constexpr Pair kNcLich    { { 0.55f, 1.00f, 0.95f, 0.95f }, { 0.15f, 0.25f, 0.60f, 0.85f } };
+static constexpr Pair kNcMind    { { 0.70f, 0.85f, 1.00f, 0.90f }, { 0.35f, 0.10f, 0.60f, 0.80f } };
+static constexpr Pair kNcDusk    { { 0.95f, 0.55f, 0.85f, 0.90f }, { 0.20f, 0.05f, 0.30f, 0.85f } };
 
-constexpr Pair kNcVenom   { { 0.75f, 1.00f, 0.35f, 0.95f }, { 0.20f, 0.55f, 0.05f, 0.85f } };
-constexpr Pair kNcPlague  { { 0.88f, 0.86f, 0.38f, 0.90f }, { 0.38f, 0.30f, 0.08f, 0.85f } };
-constexpr Pair kNcCurse   { { 0.82f, 0.42f, 1.00f, 0.90f }, { 0.25f, 0.05f, 0.40f, 0.85f } };
-constexpr Pair kNcPyre    { { 0.72f, 1.00f, 0.50f, 0.95f }, { 0.10f, 0.45f, 0.10f, 0.85f } };
-constexpr Pair kNcBloodfire { { 1.00f, 0.55f, 0.25f, 0.95f }, { 0.55f, 0.02f, 0.05f, 0.85f } };
-constexpr Pair kNcLife    { { 1.00f, 0.35f, 0.38f, 0.95f }, { 0.45f, 0.00f, 0.10f, 0.85f } };
-constexpr Pair kNcSoul    { { 0.75f, 1.00f, 0.92f, 0.80f }, { 0.20f, 0.60f, 0.55f, 0.60f } };
-constexpr Pair kNcGrave   { { 0.58f, 0.62f, 0.52f, 0.95f }, { 0.20f, 0.22f, 0.18f, 0.90f } };
-constexpr Pair kNcShade   { { 0.48f, 0.36f, 0.62f, 0.85f }, { 0.05f, 0.02f, 0.10f, 0.85f } };
-constexpr Pair kNcEmerald { { 0.60f, 1.00f, 0.72f, 0.95f }, { 0.05f, 0.50f, 0.25f, 0.85f } };
-constexpr Pair kNcRot     { { 0.85f, 1.00f, 0.55f, 0.90f }, { 0.40f, 0.30f, 0.05f, 0.85f } };
-constexpr Pair kNcRime    { { 0.88f, 0.96f, 1.00f, 0.95f }, { 0.35f, 0.55f, 0.75f, 0.85f } };
-constexpr Pair kNcLich    { { 0.55f, 1.00f, 0.95f, 0.95f }, { 0.15f, 0.25f, 0.60f, 0.85f } };
-constexpr Pair kNcMind    { { 0.70f, 0.85f, 1.00f, 0.90f }, { 0.35f, 0.10f, 0.60f, 0.80f } };
-constexpr Pair kNcDusk    { { 0.95f, 0.55f, 0.85f, 0.90f }, { 0.20f, 0.05f, 0.30f, 0.85f } };
-
-constexpr uint32_t DARK = OVER;
-constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
+static constexpr uint32_t DARK = OVER;
+static constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
 
 LOOK(kNecPetBones, "cavorting bones",
 	F(RE, FxForm_Cracks, 2.6f, 0, 48, 6, 1.2f, 0, 0, FIX, kNcGrave, 4.0f, 0.08f, DARK),
@@ -602,6 +600,7 @@ LOOK(kAaBloodMagic, "blood magic",
 	F(RE, FxForm_Vortex, 1.3f, 6.0f, 72, 4, 1.2f, 2.0f, -3.0f, FIX, kBlood, 2.4f, 0.05f),
 	F(RE, FxForm_Sparkle, 1.2f, 7.0f, 32, 16, 0.12f, 2, 0, FIX, kMana, 2.4f));
 
+namespace {
 enum Line : int
 {
 	PetBones, PetSkeleton, PetCharred, PetSpecter, PetShade, PetAssassin, Skeletons, Scapegoat, Smoldering,
@@ -618,8 +617,9 @@ enum Line : int
 	CascadeRot, FormDeath, FleshBone, SummonRemains, Whisperwind, Levant, Convergence, Floating, InvisUndead,
 	BloodMagic,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Skeleton (early pet)",            &kNecPetBones },
 	{ "Skeleton (pet)",                  &kNecPetSkeleton },
 	{ "Charred skeleton (pet)",          &kNecPetCharred },
@@ -741,7 +741,7 @@ const LineLook kLines[] = {
 	{ "AA: Blood Magic",  &kAaBloodMagic },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Venin },       { 2, Bulwark },     { 3, Decay },       { 4, Blood },       { 6, Essence },
 	{ 8, Sigil },       { 9, Curse },       { 10, Grasp },      { 12, Scent },      { 13, Darkness },
 	{ 14, Shriek },     { 15, Ward },       { 16, Skin },       { 17, Manacles },   { 18, Mending },
@@ -756,7 +756,7 @@ const GroupLine kNumbered[] = {
 	{ 63, Paroxysm },   { 64, Echo },       { 65, GripDecay },  { 66, Malevolent },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Venin },      { 20, Decay },      { 30, Blood },      { 40, Essence },    { 50, Sigil },
 	{ 60, Curse },      { 70, Grasp },      { 80, Scent },      { 90, Darkness },   { 100, Shriek },
 	{ 120, Skin },      { 130, Manacles },  { 140, Mending },   { 150, Pyre },      { 160, Haze },
@@ -769,7 +769,7 @@ const GroupLine kModern[] = {
 	{ 570, Malevolent }, { 600, Reaper },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 9000, Venin },    { 9002, Bulwark },  { 9003, Decay },    { 9004, Blood },    { 9006, Essence },
 	{ 9008, Essence },  { 9011, Sigil },    { 9012, Curse },    { 9013, Grasp },    { 9015, Scent },
 	{ 9016, Darkness }, { 9017, Shriek },   { 9019, Ward },     { 9020, Skin },     { 9021, Manacles },
@@ -786,7 +786,7 @@ const GroupLine kOther[] = {
 	{ 2305994, Reaper }, { 2405994, Reaper },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "swarm of decay",                  SwarmDecay },
 	{ "rise of bones",                   RiseBones },
 	{ "wake the dead",                   WakeDead },
@@ -842,7 +842,7 @@ const NamedLine kAbilities[] = {
 	{ "blood magic",  BloodMagic },
 };
 
-const NamedLine kOlder[] = {
+static const NamedLine kOlder[] = {
 	{ "neurotoxin", Venin },             { "ancient: lifebane", Venin },      { "acikin", Venin },
 	{ "call for blood", Blood },
 	{ "lifetap", Essence },              { "lifespike", Essence },            { "lifedraw", Essence },
@@ -907,12 +907,7 @@ const NamedLine kOlder[] = {
 	{ "smoldering bones", Smoldering },
 };
 
-bool Contains(std::string_view s, std::string_view part)
-{
-	return s.find(part) != std::string_view::npos;
-}
-
-int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 {
 	const std::string_view extra(sp->Extra, strnlen(sp->Extra, sizeof(sp->Extra)));
 	if (StartsWith(extra, "PCPetNec"))
@@ -938,8 +933,6 @@ int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 		return PetForm;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& NecromancerCatalogue()
 {

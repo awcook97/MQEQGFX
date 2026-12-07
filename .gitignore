@@ -6,3 +6,4 @@
 *.dll
 .luarc.json
 deploy.sh
+tools/promote.sh

@@ -6,18 +6,16 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
-constexpr Pair kVie       { { 0.90f, 0.97f, 1.00f, 0.95f }, { 0.50f, 0.72f, 1.00f, 0.85f } };
-constexpr Pair kSanctum   { { 1.00f, 0.97f, 0.88f, 0.95f }, { 0.70f, 0.80f, 1.00f, 0.80f } };
-constexpr Pair kMartyr    { { 1.00f, 0.80f, 0.60f, 0.95f }, { 0.75f, 0.05f, 0.12f, 0.85f } };
-constexpr Pair kPurge     { { 1.00f, 1.00f, 1.00f, 0.95f }, { 0.70f, 0.45f, 0.95f, 0.75f } };
-constexpr Pair kTranquil  { { 0.88f, 0.90f, 1.00f, 0.85f }, { 0.60f, 0.62f, 0.95f, 0.60f } };
-constexpr Pair kDawn      { { 1.00f, 0.96f, 0.80f, 0.95f }, { 1.00f, 0.55f, 0.50f, 0.80f } };
-constexpr Pair kHallowed  { { 1.00f, 0.90f, 0.55f, 0.95f }, { 0.50f, 0.38f, 0.20f, 0.90f } };
-constexpr Pair kAwe       { { 1.00f, 1.00f, 1.00f, 1.00f }, { 1.00f, 0.85f, 0.25f, 0.90f } };
-constexpr Pair kSpiritual { { 0.95f, 0.95f, 1.00f, 0.95f }, { 0.62f, 0.50f, 1.00f, 0.85f } };
-constexpr Pair kLifespring{ { 0.80f, 1.00f, 0.90f, 0.95f }, { 0.35f, 0.85f, 0.75f, 0.80f } };
+static constexpr Pair kVie       { { 0.90f, 0.97f, 1.00f, 0.95f }, { 0.50f, 0.72f, 1.00f, 0.85f } };
+static constexpr Pair kSanctum   { { 1.00f, 0.97f, 0.88f, 0.95f }, { 0.70f, 0.80f, 1.00f, 0.80f } };
+static constexpr Pair kMartyr    { { 1.00f, 0.80f, 0.60f, 0.95f }, { 0.75f, 0.05f, 0.12f, 0.85f } };
+static constexpr Pair kPurge     { { 1.00f, 1.00f, 1.00f, 0.95f }, { 0.70f, 0.45f, 0.95f, 0.75f } };
+static constexpr Pair kTranquil  { { 0.88f, 0.90f, 1.00f, 0.85f }, { 0.60f, 0.62f, 0.95f, 0.60f } };
+static constexpr Pair kDawn      { { 1.00f, 0.96f, 0.80f, 0.95f }, { 1.00f, 0.55f, 0.50f, 0.80f } };
+static constexpr Pair kHallowed  { { 1.00f, 0.90f, 0.55f, 0.95f }, { 0.50f, 0.38f, 0.20f, 0.90f } };
+static constexpr Pair kAwe       { { 1.00f, 1.00f, 1.00f, 1.00f }, { 1.00f, 0.85f, 0.25f, 0.90f } };
+static constexpr Pair kSpiritual { { 0.95f, 0.95f, 1.00f, 0.95f }, { 0.62f, 0.50f, 1.00f, 0.85f } };
+static constexpr Pair kLifespring{ { 0.80f, 1.00f, 0.90f, 0.95f }, { 0.35f, 0.85f, 0.75f, 0.80f } };
 
 LOOK(kCleRemedy, "remedy",
 	G(IM, Glyph_Cross, 0.9f, 8.5f, 4, 1, GA_Drop, 0, FIX, kHoly, 1.8f),
@@ -592,6 +590,7 @@ LOOK(kAaBattleFrenzy, "battle frenzy",
 	F(IM, FxForm_Flame, 1.0f, 6.5f, 80, 18, 0.6f, 1.2f, 0, FIX, kHolyFire, 2.4f, 0.08f),
 	F(IM, FxForm_Burst, 2.0f, 0.5f, 64, 2, 0.6f, 12, 0, FIX, kZeal, 1.0f, 0.09f));
 
+namespace {
 enum Line : int
 {
 	Remedy, Light, Elixir, GroupElixir, Promised, Renewal, Eleventh, WordCure, Word, Syllable,
@@ -609,8 +608,9 @@ enum Line : int
 	SpireVicar, TurnUndead, Veturika, WardPurity, HolyStep, TouchDivine,
 	BattleFrenzy,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Remedy (fast heal)",              &kCleRemedy },
 	{ "Light (single heal)",             &kCleLight },
 	{ "Elixir (heal over time)",         &kCleElixir },
@@ -722,7 +722,7 @@ const LineLook kLines[] = {
 	{ "AA: Battle Frenzy",  &kAaBattleFrenzy },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Benediction },    { 1, Remedy },        { 2, Symbol },         { 3, WardAC },       { 4, Awe },
 	{ 6, Aegolism },       { 8, Elixir },        { 9, Reproach },       { 10, Vie },         { 11, Light },
 	{ 12, Sound },         { 13, Order },        { 14, Promised },      { 15, Vow },         { 17, Mark },
@@ -739,7 +739,7 @@ const GroupLine kNumbered[] = {
 	{ 75, BlessingProc },  { 76, BlessingProc }, { 77, Response },      { 78, Alliance },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Benediction },   { 20, Remedy },       { 30, Symbol },        { 40, WardAC },      { 50, Awe },
 	{ 60, ResistCorruption }, { 70, Aegolism },  { 90, Elixir },        { 100, Reproach },   { 110, Vie },
 	{ 120, Light },        { 130, Sound },       { 140, Order },        { 150, Promised },   { 160, Vow },
@@ -755,7 +755,7 @@ const GroupLine kModern[] = {
 	{ 730, Response },     { 740, Alliance },    { 900, Remedy },       { 910, GroupAegolism },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 1002, Remedy },      { 1003, Symbol },     { 1004, WardAC },      { 1005, Awe },       { 1007, ResistCorruption },
 	{ 1009, Aegolism },    { 1010, Benediction }, { 1011, Elixir },     { 1012, Reproach },  { 1013, Vie },
 	{ 1014, Light },       { 1015, Sound },      { 1017, Promised },    { 1019, Vow },       { 1021, Mark },
@@ -769,7 +769,7 @@ const GroupLine kOther[] = {
 	{ 4141, FoolFallen },  { 4241, FoolFallen }, { 4243, Providence },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "beacon of life",                       BeaconLife },
 	{ "blessed chains",                       BlessedChains },
 	{ "blessing of resurrection",             BlessingRes },
@@ -815,20 +815,7 @@ const NamedLine kAbilities[] = {
 	{ "yaulping",       Yaulp },
 };
 
-bool Contains(std::string_view s, std::string_view part)
-{
-	return s.find(part) != std::string_view::npos;
-}
-
-bool AnyOf(std::string_view base, std::initializer_list<std::string_view> names)
-{
-	for (std::string_view n : names)
-		if (base == n)
-			return true;
-	return false;
-}
-
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	if (EndsWith(base, " retort effect") || EndsWith(base, " channeled mark"))
 		return RetortProc;
@@ -837,9 +824,9 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 	if (base == "root")
 		return BlessedChains;
 	if (base == "reviviscence" || EndsWith(base, " reviviscence")
-		|| AnyOf(base, { "resurrection", "revive", "reanimation", "reconstitution", "restoration", "resuscitate", "reparation" }))
+		|| EqualsAny(base, { "resurrection", "revive", "reanimation", "reconstitution", "restoration", "resuscitate", "reparation" }))
 		return Rez;
-	if (AnyOf(base, { "sunskin", "sun cloak", "fool the fallen", "distract the departed" }))
+	if (EqualsAny(base, { "sunskin", "sun cloak", "fool the fallen", "distract the departed" }))
 		return FoolFallen;
 	if (StartsWith(base, "symbol of "))
 		return Symbol;
@@ -857,25 +844,25 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return GroupElixir;
 	if (EndsWith(base, " elixir"))
 		return Elixir;
-	if (AnyOf(base, { "word divine", "the unspoken word", "stun command", "the silent command", "silent dictation" }))
+	if (EqualsAny(base, { "word divine", "the unspoken word", "stun command", "the silent command", "silent dictation" }))
 		return Silent;
 	if (StartsWith(base, "word of "))
 		return WordCure;
-	if (AnyOf(base, { "blessing of aegolism", "ancient: gift of aegolism", "heroic bond", "hand of virtue",
+	if (EqualsAny(base, { "blessing of aegolism", "ancient: gift of aegolism", "heroic bond", "hand of virtue",
 		"hand of conviction" }))
 		return GroupAegolism;
-	if (AnyOf(base, { "aegolism", "virtue", "faith", "confidence", "heroism", "fortitude", "courage", "center",
+	if (EqualsAny(base, { "aegolism", "virtue", "faith", "confidence", "heroism", "fortitude", "courage", "center",
 		"daring", "bravery", "valor", "resolution" }))
 		return Aegolism;
-	if (AnyOf(base, { "blessing of reverence", "blessing of devotion", "blessing of faith" }))
+	if (EqualsAny(base, { "blessing of reverence", "blessing of devotion", "blessing of faith" }))
 		return Benediction;
-	if (AnyOf(base, { "aura of reverence", "aura of devotion" }))
+	if (EqualsAny(base, { "aura of reverence", "aura of devotion" }))
 		return HandHaste;
-	if (AnyOf(base, { "aura of the pious", "aura of the zealot" }))
+	if (EqualsAny(base, { "aura of the pious", "aura of the zealot" }))
 		return ReverentAura;
-	if (AnyOf(base, { "ward of retribution", "ward of vengeance", "ward of rebuke", "ward of the divine" }))
+	if (EqualsAny(base, { "ward of retribution", "ward of vengeance", "ward of rebuke", "ward of the divine" }))
 		return WardRetort;
-	if (AnyOf(base, { "ward of gallantry", "ward of valiance", "bulwark of faith", "aegis", "guard", "armor of faith",
+	if (EqualsAny(base, { "ward of gallantry", "ward of valiance", "bulwark of faith", "aegis", "guard", "armor of faith",
 		"shield of words", "holy armor", "spirit armor" }))
 		return WardAC;
 	if (StartsWith(base, "armor of the ") || base == "blessed armor of the risen"
@@ -885,29 +872,29 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return Sermon;
 	if (StartsWith(base, "sound of "))
 		return Sound;
-	if (AnyOf(base, { "enforced reverence", "shock of wonder", "tarnation" }))
+	if (EqualsAny(base, { "enforced reverence", "shock of wonder", "tarnation" }))
 		return Awe;
-	if (AnyOf(base, { "upheaval", "catastrophe", "calamity", "earthquake" }))
+	if (EqualsAny(base, { "upheaval", "catastrophe", "calamity", "earthquake" }))
 		return Tectonic;
-	if (AnyOf(base, { "deistic voice", "deistic bellow", "deistic howl", "cower the dead", "death's despair",
+	if (EqualsAny(base, { "deistic voice", "deistic bellow", "deistic howl", "cower the dead", "death's despair",
 		"revulsion of death", "trepidation", "dread of night", "spook the dead", "rebuke the dead" }))
 		return UndeadFear;
 	if (EndsWith(base, " undead") || base == "death's regret" || base == "banishment of shadows")
 		return Undead;
 	if (base == "chromastrike")
 		return Chroma;
-	if (AnyOf(base, { "reckoning", "judgment", "condemnation", "order", "ancient: chaos censure",
+	if (EqualsAny(base, { "reckoning", "judgment", "condemnation", "order", "ancient: chaos censure",
 		"ancient: pious conscience", "strike", "smite", "wrath" }))
 		return Reproach;
 	if (StartsWith(base, "unswerving hammer"))
 		return HammerPet;
 	if (StartsWith(base, "hammer of "))
 		return HammerSmite;
-	if (AnyOf(base, { "pacification", "placate", "wake of tranquility", "calm", "soothe", "lull" }))
+	if (EqualsAny(base, { "pacification", "placate", "wake of tranquility", "calm", "soothe", "lull" }))
 		return Glow;
 	if (Contains(base, "immobilize") || EndsWith(base, "ing earth"))
 		return Shackle;
-	if (AnyOf(base, { "pure blood", "puratus", "antidote", "remove greater curse" }) || StartsWith(base, "eradicate "))
+	if (EqualsAny(base, { "pure blood", "puratus", "antidote", "remove greater curse" }) || StartsWith(base, "eradicate "))
 		return BloodCure;
 	if (base == "death pact" || base == "divine intervention")
 		return Intercession;
@@ -915,8 +902,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return Shining;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& ClericCatalogue()
 {

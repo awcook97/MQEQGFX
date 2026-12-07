@@ -9,7 +9,7 @@ MQEQGFX provides unit frame windows for you, your target, your focus, your group
 | Player | `/eqgfx uf player` | You: health, mana, endurance, pet health, aggro. |
 | Target | `/eqgfx uf target` | Your target, its target, and your hate on it. |
 | Focus | `/eqgfx uf focus` | Your focus (secondary target), its cast bar and buffs. |
-| Group | `/eqgfx uf group` | Your group, with roles, aggro, pet health and a role menu. |
+| Group | `/eqgfx uf group` | Your group, with roles, aggro, pet health, a role menu, and what the main assist is targeting. |
 | Raid | `/eqgfx uf raid` | The raid, by group. |
 | Pet | `/eqgfx uf pet` | Your pet, what it is attacking, and your pet buttons. |
 | Extended Targets | `/eqgfx uf xtarget` | Your extended target list, with the role of each slot and per-slot aggro. |
@@ -101,14 +101,30 @@ A button with a toggle expression is lit while the expression is `TRUE`; the `${
 
 `/eqgfx options`, or **Plugin options...** at the bottom of any window's panel, opens the settings that are not tied to one window:
 
+* **Set to defaults**: quality presets that set every effect option at once, from no spell effects at all to every effect including the inner demon. Performance, targeting and unit frame settings are not changed.
 * **Windows**: which windows are open, locked and click-through, their sizes, and a shortcut to each options panel.
-* **Native UI** and **UI layouts**: see [Stock windows](native-ui.md).
+* **Native UI**, **UI layouts** and **Colours**: see [Stock windows](native-ui.md).
+* **Missing buffs**: see [Missing buffs](#missing-buffs).
 * **Attack indicator**: how auto attack is shown, from a simple icon or badge, through a flashing border or pulsing ring, to animated effects between you and your target.
 * **Target ring**: the ring under your target: shown, size, color, red while attacking, pulse, glow, visible through walls, hidden on yourself.
 * **Targeting**: world hover, focus marker and fallback.
 * **World effects**: class animations and their range, spawn limit, opacity and motion; GPU effects; the test ring.
-* **Performance**: nametag batching, UI text batching, animation distance reduction, GPU particles and their budget.
-* **Spell animations**: the settings behind `/eqgfx spells`.
+* **Performance**: nametag batching, UI text batching, animation distance reduction, GPU particles and their budget, and **render in background**: when off, a client that isn't the active window skips every effect, the mirrored UI and the overlays, so switching between clients stays fast.
+* **Spell animations**: the settings behind `/eqgfx spells`, plus **effect quality** (low: plain lines; medium: soft cores and finer curves; high: glow halos and afterimages; ultra: wide halos, shimmer and the densest particles) and **bones only** (only the effects attached to a character's moving bones, such as vines, wings, burning fists and frost).
+* **Inner demon** and **Blood**: the settings behind `/eqgfx demon` and `/eqgfx blood`.
+
+## Missing buffs
+
+The player, target and focus windows can list the buffs a unit is missing instead of the buffs it has:
+
+```eqcommand
+/eqgfx ui missing on
+/eqgfx ui missing add Aegolism
+/eqgfx ui missing add Symbol=Unity of Gezat, Symbol of Gezat
+/eqgfx ui missing off
+```
+
+`add <buff>` adds one buff to watch. `add <label>=<buff>, <buff>, ...` adds a line shown as `<label>` that counts as present when any of the listed buffs is, for spells with several versions. Rank suffixes (`Rk. II`, `Rk. III`) are ignored. The list is also under **Missing buffs** in the plugin options window.
 
 ## Buffs on other units
 

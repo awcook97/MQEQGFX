@@ -3,6 +3,7 @@
 #include "eqg.h"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace eqgfx::wld {
 
@@ -13,6 +14,22 @@ struct BoneXform
 	int   index = -1;
 	bool  valid = false;
 };
+
+struct AnimFrame
+{
+	float q[4] = { 0, 0, 0, 1 };
+	float t[3] = { 0, 0, 0 };
+};
+
+struct Animation
+{
+	std::string                         code;
+	int                                 frames = 0;
+	std::vector<std::vector<AnimFrame>> bones;
+};
+
+bool ParseAnimations(const uint8_t* data, size_t size, const std::string& raceCode, size_t boneCount,
+	std::vector<Animation>& out, std::string& err);
 
 bool ParseCharacter(const uint8_t* data, size_t size, const std::string& raceCode,
 	eqg::Model& out, std::string& err, BoneXform* outHeadBone = nullptr);

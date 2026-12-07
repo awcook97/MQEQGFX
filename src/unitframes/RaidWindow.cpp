@@ -10,8 +10,6 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
 class RaidWindow : public UnitWindow
 {
 public:
@@ -145,7 +143,7 @@ private:
 		{
 		case Sort::Distance:
 			std::stable_sort(v.begin(), v.end(), [](const T& a, const T& b) {
-				return GetDistanceSquared3D(pLocalPlayer.get(), a.sp) < GetDistanceSquared3D(pLocalPlayer.get(), b.sp); });
+				return DistanceTo(a.sp) < DistanceTo(b.sp); });
 			break;
 		case Sort::HealthLow:
 			std::stable_sort(v.begin(), v.end(), [](const T& a, const T& b) {
@@ -176,8 +174,6 @@ private:
 	bool m_showOffline = false;
 	int  m_sort = Sort::None;
 };
-
-} // namespace
 
 UnitWindow* CreateRaidWindow()
 {

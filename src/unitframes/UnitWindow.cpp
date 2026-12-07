@@ -1,5 +1,6 @@
 #include "UnitWindow.h"
 #include "../ui/ClassProfile.h"
+#include "../ui/Widgets.h"
 
 #include <imgui.h>
 
@@ -12,11 +13,9 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
+static std::array<std::unique_ptr<UnitWindow>, kWindowCount> s_windows;
 
-std::array<std::unique_ptr<UnitWindow>, kWindowCount> s_windows;
-
-void EnsureWindows()
+static void EnsureWindows()
 {
 	if (s_windows[0])
 		return;
@@ -30,12 +29,10 @@ void EnsureWindows()
 	s_windows[static_cast<int>(Window::XTarget)].reset(CreateXTargetWindow());
 }
 
-bool Inside(const ImVec4& r, const ImVec2& p, float pad)
+static bool Inside(const ImVec4& r, const ImVec2& p, float pad)
 {
 	return p.x >= r.x - pad && p.x <= r.z + pad && p.y >= r.y - pad && p.y <= r.w + pad;
 }
-
-} // namespace
 
 UnitWindow& WindowFor(Window id)
 {
@@ -145,6 +142,13 @@ void UnitWindow::Draw()
 	}
 
 	m_frameOpen = true;
+
+	const FrameColors& chromeCol = m_config.colors;
+	const ImVec4 dimText(chromeCol.name.x * 0.65f, chromeCol.name.y * 0.65f, chromeCol.name.z * 0.65f,
+		chromeCol.name.w);
+	const ui::ChromeScope chrome(ImGui::GetColorU32(chromeCol.windowBg), ImGui::GetColorU32(chromeCol.windowBorder),
+		ImGui::GetColorU32(chromeCol.titleBg), ImGui::GetColorU32(chromeCol.name), ImGui::GetColorU32(dimText),
+		m_config.bar.rounding, m_config.text.scale);
 
 	ImGuiWindowFlags flags = m_flags;
 	if (!m_config.scrollbar)

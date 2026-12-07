@@ -13,34 +13,33 @@
 
 namespace eqgfx::ui {
 
-namespace {
+static HotButton s_buttons[kHotBars][kHotPages][kHotSlots];
+static int       s_loadedSerial = -1;
+static bool      s_needImport = false;
 
-HotButton s_buttons[kHotBars][kHotPages][kHotSlots];
-int       s_loadedSerial = -1;
-bool      s_needImport = false;
-
-constexpr double kReadingAge = 0.25;
-
-struct Reading
+struct TimerSource
 {
-	double   at = -100.0;
-	uint32_t ms = 0;
+	double          at = -100.0;
+	ItemGlobalIndex where;
+	int             itemId = 0;
+	uint32_t        itemUntil = 0;
+	const EQ_Spell* spell = nullptr;
 };
-std::unordered_map<std::string, Reading> s_readings;
+static std::unordered_map<std::string, TimerSource> s_sources;
 
 struct CachedAA
 {
 	CAltAbilityData* ability = nullptr;
 	double           checked = -100.0;
 };
-std::unordered_map<std::string, CachedAA> s_aa;
+static std::unordered_map<std::string, CachedAA> s_aa;
 
-std::string TimerId(const HotButton& b)
+static std::string TimerId(const HotButton& b)
 {
 	return std::to_string(static_cast<int>(b.timer)) + '|' + b.timerKey;
 }
 
-HotButton Decode(const std::string& in)
+static HotButton Decode(const std::string& in)
 {
 	std::string fields[6];
 	int f = 0;
@@ -67,7 +66,7 @@ HotButton Decode(const std::string& in)
 	return b;
 }
 
-settings::json& HotBarsNode()
+static settings::json& HotBarsNode()
 {
 	settings::json& bars = ProfileRoot()["HotBars"];
 	if (!bars.is_array())
@@ -75,7 +74,7 @@ settings::json& HotBarsNode()
 	return bars;
 }
 
-void SavePage(int bar, int page)
+static void SavePage(int bar, int page)
 {
 	settings::json& bars = HotBarsNode();
 	while (static_cast<int>(bars.size()) <= bar)
@@ -95,7 +94,7 @@ void SavePage(int bar, int page)
 	MarkProfileDirty();
 }
 
-void LoadAll()
+static void LoadAll()
 {
 	bool any = false;
 	const settings::json& bars = HotBarsNode();
@@ -122,7 +121,7 @@ void LoadAll()
 	s_needImport = !any && (imported == root.end() || !settings::AsBool(*imported, false));
 }
 
-void SetSpell(HotButton& b, const EQ_Spell* spell)
+static void SetSpell(HotButton& b, const EQ_Spell* spell)
 {
 	b.label = spell->Name;
 	b.cmd = std::string("/cast \"") + spell->Name + "\"";
@@ -132,7 +131,7 @@ void SetSpell(HotButton& b, const EQ_Spell* spell)
 	b.timerKey = spell->Name;
 }
 
-void SetItem(HotButton& b, const char* name, int iconId)
+static void SetItem(HotButton& b, const char* name, int iconId)
 {
 	b.label = name;
 	b.cmd = std::string("/useitem \"") + name + "\"";
@@ -145,7 +144,7 @@ void SetItem(HotButton& b, const char* name, int iconId)
 	b.timerKey = name;
 }
 
-void SetSocial(HotButton& b, int index, const char* label)
+static void SetSocial(HotButton& b, int index, const char* label)
 {
 	b.label = label;
 	constexpr int kSocials = NUM_SOCIAL_PAGES * SOCIALS_PER_PAGE;
@@ -173,7 +172,7 @@ void SetSocial(HotButton& b, int index, const char* label)
 	}
 }
 
-void SetAbility(HotButton& b, const char* label, bool disc)
+static void SetAbility(HotButton& b, const char* label, bool disc)
 {
 	b.label = label;
 	if (disc)
@@ -191,7 +190,7 @@ void SetAbility(HotButton& b, const char* label, bool disc)
 		b.cmd = std::string("/doability \"") + label + "\"";
 }
 
-HotButton FromEQ(const HotButtonData& d)
+static HotButton FromEQ(const HotButtonData& d)
 {
 	HotButton b;
 	const char* label = d.Label[0] ? d.Label : d.ItemName;
@@ -226,7 +225,7 @@ HotButton FromEQ(const HotButtonData& d)
 	return b;
 }
 
-void ImportFromEQ()
+static void ImportFromEQ()
 {
 	s_needImport = false;
 	if (!pEverQuestInfo)
@@ -250,7 +249,7 @@ void ImportFromEQ()
 	MarkProfileDirty();
 }
 
-constexpr const char* kButtonPayload = "EQGFX_BUTTON";
+static constexpr const char* kButtonPayload = "EQGFX_BUTTON";
 
 struct ButtonPayload
 {
@@ -262,7 +261,7 @@ struct ButtonPayload
 	uint8_t timer;
 };
 
-int GemWithSpell(const std::string& name)
+static int GemWithSpell(const std::string& name)
 {
 	for (int gem = 0; gem < NUM_SPELL_GEMS; ++gem)
 		if (EQ_Spell* spell = GetSpellByID(GetMemorizedSpell(gem)))
@@ -271,7 +270,7 @@ int GemWithSpell(const std::string& name)
 	return -1;
 }
 
-CAltAbilityData* FindAA(const std::string& name)
+static CAltAbilityData* FindAA(const std::string& name)
 {
 	CachedAA& cache = s_aa[name];
 	const double now = ImGui::GetTime();
@@ -297,26 +296,198 @@ CAltAbilityData* FindAA(const std::string& name)
 	return nullptr;
 }
 
-uint32_t LeftMs(const HotButton& b)
+static int AAIcon(const CAltAbilityData* ability)
 {
+	if (!ability || ability->SpellID <= 0)
+		return -1;
+	const EQ_Spell* spell = GetSpellByID(ability->SpellID);
+	return spell && spell->SpellIcon > 0 ? spell->SpellIcon : -1;
+}
+
+static CAltAbilityData* AAByGroup(int group)
+{
+	if (!pAltAdvManager || !pLocalPC || group <= 0)
+		return nullptr;
+	if (CAltAbilityData* owned = pAltAdvManager->GetOwnedAbilityFromGroupID(pLocalPC, group))
+		return owned;
+	if (!pAltAdvManager->abilities)
+		return nullptr;
+	for (CAltAbilityData** it = pAltAdvManager->abilities->WalkFirst(); it; it = pAltAdvManager->abilities->WalkNext(it))
+		if (*it && (*it)->GroupID == group)
+			return *it;
+	return nullptr;
+}
+
+static std::string_view Trim(std::string_view v)
+{
+	while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r'))
+		v.remove_prefix(1);
+	while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r'))
+		v.remove_suffix(1);
+	return v;
+}
+
+static std::string_view Word(std::string_view& v)
+{
+	v = Trim(v);
+	if (!v.empty() && v.front() == '"')
+	{
+		const size_t end = v.find('"', 1);
+		const std::string_view w = v.substr(1, end == std::string_view::npos ? std::string_view::npos : end - 1);
+		v = end == std::string_view::npos ? std::string_view() : v.substr(end + 1);
+		return w;
+	}
+	const size_t end = v.find_first_of(" \t");
+	const std::string_view w = v.substr(0, end);
+	v = end == std::string_view::npos ? std::string_view() : v.substr(end);
+	return w;
+}
+
+static bool IsNumber(std::string_view v)
+{
+	return !v.empty() && std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+static ButtonIcon IconFromName(const std::string& name, bool tryAA, bool trySpell, bool tryItem, int& icon)
+{
+	if (name.empty())
+		return ButtonIcon::None;
+	if (tryAA)
+	{
+		if (const int i = AAIcon(FindAA(name)); i >= 0)
+		{
+			icon = i;
+			return ButtonIcon::Spell;
+		}
+	}
+	if (trySpell)
+	{
+		if (const EQ_Spell* spell = GetSpellByName(name); spell && spell->SpellIcon > 0)
+		{
+			icon = spell->SpellIcon;
+			return ButtonIcon::Spell;
+		}
+	}
+	if (tryItem)
+	{
+		if (ItemClient* item = FindItemByName(name.c_str(), true); item && item->GetIconID() >= 500)
+		{
+			icon = item->GetIconID() - 500;
+			return ButtonIcon::Item;
+		}
+	}
+	return ButtonIcon::None;
+}
+
+static ButtonIcon IconFromLine(std::string_view line, int& icon)
+{
+	const std::string verb(Word(line));
+	if (ci_equals(verb, "/alt") || ci_equals(verb, "/aa"))
+	{
+		const std::string_view sub = Word(line);
+		if (sub.size() < 3 || !ci_equals(std::string(sub.substr(0, 3)), "act"))
+			return ButtonIcon::None;
+		const std::string_view arg = Trim(line);
+		if (IsNumber(arg))
+		{
+			if (const int i = AAIcon(AAByGroup(std::atoi(std::string(arg).c_str()))); i >= 0)
+			{
+				icon = i;
+				return ButtonIcon::Spell;
+			}
+			return ButtonIcon::None;
+		}
+		std::string_view rest = arg;
+		return IconFromName(std::string(Word(rest)), true, false, false, icon);
+	}
+	if (ci_equals(verb, "/casting"))
+	{
+		const std::string name(Word(line));
+		const std::string_view kind = Trim(line);
+		const bool alt = kind.empty() || ci_find_substr(std::string(kind), "alt") != -1;
+		const bool item = kind.empty() || ci_find_substr(std::string(kind), "item") != -1;
+		const bool gem = kind.empty() || ci_find_substr(std::string(kind), "gem") != -1 || IsNumber(kind);
+		if (IsNumber(name))
+		{
+			if (const int i = AAIcon(AAByGroup(std::atoi(name.c_str()))); alt && i >= 0)
+			{
+				icon = i;
+				return ButtonIcon::Spell;
+			}
+			return ButtonIcon::None;
+		}
+		return IconFromName(name, alt, gem || alt, item, icon);
+	}
+	if (ci_equals(verb, "/useitem") || ci_equals(verb, "/itemnotify"))
+		return IconFromName(std::string(Word(line)), false, false, true, icon);
+	if (ci_equals(verb, "/disc") || ci_equals(verb, "/cast"))
+	{
+		const std::string_view arg = Trim(line);
+		std::string_view rest = arg;
+		const std::string name = !arg.empty() && arg.front() == '"' ? std::string(Word(rest)) : std::string(arg);
+		return IconFromName(name, false, true, false, icon);
+	}
+	return ButtonIcon::None;
+}
+
+struct ResolvedIconEntry
+{
+	ButtonIcon type = ButtonIcon::None;
+	int        icon = 0;
+	double     at = -100.0;
+};
+
+static std::unordered_map<std::string, ResolvedIconEntry> s_resolvedIcons;
+
+static uint32_t ItemUntil(const std::string& name, TimerSource& src, bool stale)
+{
+	if (!stale)
+	{
+		if (!src.itemId)
+			return src.itemUntil;
+		if (ItemPtr item = pLocalPC->GetItemByGlobalIndex(src.where); item && item->GetID() == src.itemId)
+			return pLocalPC->GetItemRecastTimer(item, ItemSpellType_Clicky);
+	}
+	src.at = ImGui::GetTime();
+	src.itemId = 0;
+	src.itemUntil = 0;
+	ItemClient* found = FindItemByName(name.c_str(), true);
+	if (!found)
+		return 0;
+	src.itemUntil = pLocalPC->GetItemRecastTimer(found, ItemSpellType_Clicky);
+	if (ItemPtr item = pLocalPC->GetItemByGlobalIndex(found->GetItemLocation()); item && item->GetID() == found->GetID())
+	{
+		src.where = found->GetItemLocation();
+		src.itemId = found->GetID();
+	}
+	return src.itemUntil;
+}
+
+static uint32_t UntilSecond(const HotButton& b, TimerSource& src)
+{
+	if (!pLocalPC)
+		return 0;
+	const bool stale = ImGui::GetTime() - src.at >= 1.0;
 	switch (b.timer)
 	{
 	case ButtonTimer::Item:
-		if (ItemClient* item = FindItemByName(b.timerKey.c_str(), true))
-			return GetItemTimer(item) * 1000;
-		return 0;
+		return ItemUntil(b.timerKey, src, stale);
 	case ButtonTimer::AA:
 	{
-		if (CAltAbilityData* ability = FindAA(b.timerKey))
-		{
-			int reuse = 0;
-			pAltAdvManager->IsAbilityReady(pLocalPC, ability, &reuse);
-			return reuse > 0 ? static_cast<uint32_t>(reuse) * 1000 : 0;
-		}
-		return 0;
+		CAltAbilityData* ability = FindAA(b.timerKey);
+		if (!ability || !pAltAdvManager)
+			return 0;
+		int reuse = 0;
+		pAltAdvManager->IsAbilityReady(pLocalPC, ability, &reuse);
+		return reuse > 0 ? static_cast<uint32_t>(GetFastTime()) + static_cast<uint32_t>(reuse) : 0;
 	}
 	case ButtonTimer::Disc:
-		return DiscCooldown(GetSpellByName(b.timerKey));
+		if (stale)
+		{
+			src.at = ImGui::GetTime();
+			src.spell = GetSpellByName(b.timerKey);
+		}
+		return src.spell ? pLocalPC->GetCombatAbilityTimer(src.spell->ReuseTimerIndex, src.spell->SpellGroup) : 0;
 	default:
 		return 0;
 	}
@@ -328,10 +499,8 @@ struct StoredSet
 	bool                   stored = false;
 };
 
-std::unordered_map<std::string, StoredSet> s_sets;
-int s_setsSerial = -1;
-
-} // namespace
+static std::unordered_map<std::string, StoredSet> s_sets;
+static int s_setsSerial = -1;
 
 std::vector<HotButton>& ButtonSet(const std::string& name, bool* stored)
 {
@@ -526,9 +695,9 @@ uint32_t DiscCooldown(const EQ_Spell* spell)
 {
 	if (!spell || !pLocalPC)
 		return 0;
-	const uint32_t ready = pLocalPC->GetCombatAbilityTimer(spell->ReuseTimerIndex, spell->SpellGroup);
-	const uint32_t now = static_cast<uint32_t>(std::time(nullptr));
-	return ready > now ? (ready - now) * 1000 : 0;
+	uint32_t total = 0;
+	return FastTimeLeft(std::string("disc|") + spell->Name,
+		pLocalPC->GetCombatAbilityTimer(spell->ReuseTimerIndex, spell->SpellGroup), total);
 }
 
 void DragButtonSource(const HotButton& b)
@@ -605,18 +774,49 @@ uint32_t ButtonCooldown(const HotButton& b, uint32_t& totalMs)
 	}
 
 	const std::string id = TimerId(b);
-	uint32_t reading;
+	return FastTimeLeft(id, UntilSecond(b, s_sources[id]), totalMs);
+}
+
+ButtonIcon ResolvedIcon(const HotButton& b, int& icon)
+{
+	icon = b.icon;
+	if (b.iconType != ButtonIcon::None || b.Empty())
+		return b.iconType;
+
+	const std::string key = std::to_string(static_cast<int>(b.timer)) + '|' + b.timerKey + '|' + b.label + '|' + b.cmd;
+	ResolvedIconEntry& entry = s_resolvedIcons[key];
+	const double now = ImGui::GetTime();
+	if (entry.type != ButtonIcon::None || now - entry.at < 10.0)
 	{
-		Reading& r = s_readings[id];
-		const double now = ImGui::GetTime();
-		if (now - r.at >= kReadingAge)
-		{
-			r.ms = LeftMs(b);
-			r.at = now;
-		}
-		reading = r.ms;
+		icon = entry.icon;
+		return entry.type;
 	}
-	return Countdown(id, reading, totalMs, 1100);
+	entry.at = now;
+
+	int found = 0;
+	ButtonIcon type = ButtonIcon::None;
+	if (b.timer == ButtonTimer::AA)
+		type = IconFromName(b.timerKey, true, false, false, found);
+	else if (b.timer == ButtonTimer::Disc || b.timer == ButtonTimer::SpellGem)
+		type = IconFromName(b.timerKey, false, true, false, found);
+	else if (b.timer == ButtonTimer::Item)
+		type = IconFromName(b.timerKey, false, false, true, found);
+
+	std::string_view cmds(b.cmd);
+	while (type == ButtonIcon::None && !cmds.empty())
+	{
+		const size_t nl = cmds.find('\n');
+		type = IconFromLine(cmds.substr(0, nl), found);
+		cmds = nl == std::string_view::npos ? std::string_view() : cmds.substr(nl + 1);
+	}
+
+	if (type == ButtonIcon::None)
+		type = IconFromName(b.label, true, false, false, found);
+
+	entry.type = type;
+	entry.icon = found;
+	icon = found;
+	return type;
 }
 
 } // namespace eqgfx::ui

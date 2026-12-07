@@ -4,22 +4,20 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
-constexpr Pair kKi      { { 1.00f, 0.90f, 0.55f, 0.95f }, { 1.00f, 0.55f, 0.10f, 0.85f } };
-constexpr Pair kSaffron { { 1.00f, 0.80f, 0.40f, 0.95f }, { 0.85f, 0.35f, 0.10f, 0.85f } };
-constexpr Pair kChi     { { 0.70f, 1.00f, 0.90f, 0.90f }, { 0.15f, 0.70f, 0.60f, 0.80f } };
-constexpr Pair kJade    { { 0.75f, 1.00f, 0.75f, 0.95f }, { 0.10f, 0.55f, 0.35f, 0.85f } };
-constexpr Pair kTiger   { { 1.00f, 0.70f, 0.20f, 0.95f }, { 0.35f, 0.12f, 0.02f, 0.90f } };
-constexpr Pair kCrane   { { 1.00f, 1.00f, 1.00f, 0.95f }, { 0.90f, 0.15f, 0.15f, 0.85f } };
-constexpr Pair kDragon  { { 0.60f, 1.00f, 0.55f, 0.95f }, { 1.00f, 0.75f, 0.15f, 0.85f } };
-constexpr Pair kVoid    { { 0.55f, 0.45f, 0.85f, 0.75f }, { 0.05f, 0.02f, 0.15f, 0.70f } };
-constexpr Pair kAsh     { { 0.85f, 0.82f, 0.78f, 0.90f }, { 0.35f, 0.32f, 0.30f, 0.80f } };
-constexpr Pair kCrimson { { 1.00f, 0.45f, 0.30f, 0.95f }, { 0.60f, 0.02f, 0.05f, 0.90f } };
-constexpr Pair kLunar   { { 0.90f, 0.94f, 1.00f, 0.90f }, { 0.45f, 0.50f, 0.85f, 0.75f } };
-constexpr Pair kStorm   { { 0.85f, 0.95f, 1.00f, 0.95f }, { 0.30f, 0.35f, 0.60f, 0.85f } };
-constexpr Pair kWasp    { { 1.00f, 0.92f, 0.20f, 0.95f }, { 0.20f, 0.15f, 0.05f, 0.90f } };
-constexpr Pair kHex     { { 0.85f, 0.45f, 1.00f, 0.90f }, { 0.30f, 0.05f, 0.40f, 0.85f } };
+static constexpr Pair kKi      { { 1.00f, 0.90f, 0.55f, 0.95f }, { 1.00f, 0.55f, 0.10f, 0.85f } };
+static constexpr Pair kSaffron { { 1.00f, 0.80f, 0.40f, 0.95f }, { 0.85f, 0.35f, 0.10f, 0.85f } };
+static constexpr Pair kChi     { { 0.70f, 1.00f, 0.90f, 0.90f }, { 0.15f, 0.70f, 0.60f, 0.80f } };
+static constexpr Pair kJade    { { 0.75f, 1.00f, 0.75f, 0.95f }, { 0.10f, 0.55f, 0.35f, 0.85f } };
+static constexpr Pair kTiger   { { 1.00f, 0.70f, 0.20f, 0.95f }, { 0.35f, 0.12f, 0.02f, 0.90f } };
+static constexpr Pair kCrane   { { 1.00f, 1.00f, 1.00f, 0.95f }, { 0.90f, 0.15f, 0.15f, 0.85f } };
+static constexpr Pair kDragon  { { 0.60f, 1.00f, 0.55f, 0.95f }, { 1.00f, 0.75f, 0.15f, 0.85f } };
+static constexpr Pair kVoid    { { 0.55f, 0.45f, 0.85f, 0.75f }, { 0.05f, 0.02f, 0.15f, 0.70f } };
+static constexpr Pair kAsh     { { 0.85f, 0.82f, 0.78f, 0.90f }, { 0.35f, 0.32f, 0.30f, 0.80f } };
+static constexpr Pair kCrimson { { 1.00f, 0.45f, 0.30f, 0.95f }, { 0.60f, 0.02f, 0.05f, 0.90f } };
+static constexpr Pair kLunar   { { 0.90f, 0.94f, 1.00f, 0.90f }, { 0.45f, 0.50f, 0.85f, 0.75f } };
+static constexpr Pair kStorm   { { 0.85f, 0.95f, 1.00f, 0.95f }, { 0.30f, 0.35f, 0.60f, 0.85f } };
+static constexpr Pair kWasp    { { 1.00f, 0.92f, 0.20f, 0.95f }, { 0.20f, 0.15f, 0.05f, 0.90f } };
+static constexpr Pair kHex     { { 0.85f, 0.45f, 1.00f, 0.90f }, { 0.30f, 0.05f, 0.40f, 0.85f } };
 
 LOOK(kMnkFists, "fists",
 	G(IM, Glyph_Claw, 0.9f, 6.0f, 4, 1, GA_PopRoll, 0, FIX, kTiger, 1.2f),
@@ -450,6 +448,7 @@ LOOK(kAaVehementRage, "vehement rage",
 	G(IM, Glyph_ArrowUp, 0.35f, 5.0f, 0, 3, GA_Orbit, 1.1f, FIX, kCrimson, 2.6f),
 	F(IM, FxForm_Burst, 2.4f, 0.3f, 64, 2, 0.3f, 14, 0, FIX, kBlood, 0.9f, 0.10f));
 
+namespace {
 enum Line : int
 {
 	Fists, Synergy, Phantom, Fang, Sting, Shuriken, Precision, Through, Echo, Apparition, Curse,
@@ -463,8 +462,9 @@ enum Line : int
 	StunningKick, ResonantKick, Thunderfoot, SweepingKick, FistsOfFury, MastersSynergy,
 	PurifiedProtection, PurifyBody, VehementRage,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Fists (tiger claw strikes)",     &kMnkFists },
 	{ "Synergy (flying kicks)",         &kMnkSynergy },
 	{ "Phantom (phantasmal fists)",     &kMnkPhantom },
@@ -548,7 +548,7 @@ const LineLook kLines[] = {
 	{ "AA: Vehement Rage",              &kAaVehementRage },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Echo },        { 2, Synergy },     { 4, Fists },       { 5, Apparition },  { 6, Breaths },
 	{ 9, Projection },  { 10, Death },      { 11, Palm },       { 12, Shuriken },   { 13, Flinch },
 	{ 14, Drunken },    { 15, Phantom },    { 16, Ironfist },   { 17, VoidBody },   { 18, Heel },
@@ -557,14 +557,14 @@ const GroupLine kNumbered[] = {
 	{ 31, Form },       { 32, Curse },      { 33, Alliance },   { 34, Precision },  { 73, Heel },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Echo },       { 20, Synergy },    { 30, Fists },      { 40, Apparition }, { 50, Breaths },
 	{ 80, Death },      { 130, Phantom },   { 170, Poise },     { 210, Reflexes },  { 220, Fang },
 	{ 240, Sting },     { 250, Technique }, { 260, Counter },      { 270, Form },      { 271, Form },
 	{ 280, Curse },     { 290, Alliance },  { 300, Precision },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 15000, Echo },      { 15002, Earthforce }, { 15004, Fists },     { 15005, Apparition }, { 15006, Breaths },
 	{ 15007, Ironfist },  { 4690, Earthforce },  { 45120, Innerflame },
 	{ 15211, Through },   { 15311, Through },    { 15611, Through },   { 15911, Through },
@@ -575,7 +575,7 @@ const GroupLine kOther[] = {
 	{ 8421, Crane },      { 8821, Crane },       { 8521, EyeStorm },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "imitate death",                 ImitateDeath },
 	{ "five point palm",               FivePointPalm },
 	{ "five point palm focusing",      FivePointPalm },
@@ -612,7 +612,7 @@ const NamedLine kAbilities[] = {
 	{ "vehement rage",                 VehementRage },
 };
 
-const NamedLine kUngrouped[] = {
+static const NamedLine kUngrouped[] = {
 	{ "focused will discipline",       FocusedWill },
 	{ "healing will discipline",       FocusedWill },
 	{ "resistant discipline",          Resistant },
@@ -643,15 +643,13 @@ const NamedLine kUngrouped[] = {
 	{ "ancient: phantom chaos",        Apparition },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	for (const NamedLine& n : kUngrouped)
 		if (base == n.name)
 			return n.line;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& MonkCatalogue()
 {

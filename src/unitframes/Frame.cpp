@@ -1,3 +1,4 @@
+#include "BuffTypes.h"
 #include "UnitWindow.h"
 
 #include "../MQEQGFX.h"
@@ -23,20 +24,18 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
+static std::atomic<int> s_hoverWindow{ -1 };
 
-std::atomic<int> s_hoverWindow{ -1 };
+static constexpr float kMenuHoldSeconds = 0.35f;
 
-constexpr float kMenuHoldSeconds = 0.35f;
+static ImGuiID s_rightPressRow = 0;
+static bool    s_rightPressHandled = false;
 
-ImGuiID s_rightPressRow = 0;
-bool    s_rightPressHandled = false;
+static std::vector<ImVec4> s_rowRects[kWindowCount];
 
-std::vector<ImVec4> s_rowRects[kWindowCount];
+static std::vector<int> s_rowIds[kWindowCount];
 
-std::vector<int> s_rowIds[kWindowCount];
-
-int s_menuWindow = -1;
+static int s_menuWindow = -1;
 
 struct RowAnim
 {
@@ -47,10 +46,10 @@ struct RowAnim
 	double seen = 0.0;
 };
 
-std::unordered_map<int, RowAnim> s_anim;
-double s_lastSweep = 0.0;
+static std::unordered_map<int, RowAnim> s_anim;
+static double s_lastSweep = 0.0;
 
-RowAnim& AnimFor(int spawnId, double now)
+static RowAnim& AnimFor(int spawnId, double now)
 {
 	if (now - s_lastSweep > 5.0)
 	{
@@ -64,12 +63,10 @@ RowAnim& AnimFor(int spawnId, double now)
 	return a;
 }
 
-constexpr ImGuiID kChanHp = 0x48500001u;
+static constexpr ImGuiID kChanHp = 0x48500001u;
 
-iam_context* s_animCtx = nullptr;
-iam_context* s_animPrev = nullptr;
-
-} // namespace
+static iam_context* s_animCtx = nullptr;
+static iam_context* s_animPrev = nullptr;
 
 void BeginAnimContext()
 {
@@ -85,35 +82,33 @@ void EndAnimContext()
 	s_animPrev = nullptr;
 }
 
-namespace {
-
-float Ratio(int64_t current, int64_t max)
+static float Ratio(int64_t current, int64_t max)
 {
 	if (max <= 0)
 		return 0.0f;
 	return std::clamp(static_cast<float>(current) / static_cast<float>(max), 0.0f, 1.0f);
 }
 
-ImVec4 Lerp(const ImVec4& a, const ImVec4& b, float t)
+static ImVec4 Lerp(const ImVec4& a, const ImVec4& b, float t)
 {
 	t = std::clamp(t, 0.0f, 1.0f);
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
 		a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t};
 }
 
-ImVec4 HealthColor(float pct, const FrameColors& c)
+static ImVec4 HealthColor(float pct, const FrameColors& c)
 {
 	if (pct > 0.5f)
 		return Lerp(c.hpMid, c.hpHigh, (pct - 0.5f) * 2.0f);
 	return Lerp(c.hpLow, c.hpMid, pct * 2.0f);
 }
 
-ImVec4 U32ToVec4(ImU32 col)
+static ImVec4 U32ToVec4(ImU32 col)
 {
 	return ImGui::ColorConvertU32ToFloat4(col);
 }
 
-float CastProgress(int spawnId, int& spellIdOut, float& secondsLeft)
+static float CastProgress(int spawnId, int& spellIdOut, float& secondsLeft)
 {
 	spellIdOut = 0;
 	secondsLeft = 0.0f;
@@ -134,7 +129,7 @@ float CastProgress(int spawnId, int& spellIdOut, float& secondsLeft)
 	return static_cast<float>(elapsed) / static_cast<float>(uc.castMs);
 }
 
-void DrawAuxBar(ImDrawList* dl, const ImVec2& lo, float width, float height, float pct,
+static void DrawAuxBar(ImDrawList* dl, const ImVec2& lo, float width, float height, float pct,
 	const ImVec4& color, const ImVec4& back, bool reverse)
 {
 	const ImVec2 hi(lo.x + width, lo.y + height);
@@ -148,7 +143,7 @@ void DrawAuxBar(ImDrawList* dl, const ImVec2& lo, float width, float height, flo
 		dl->AddRectFilled(lo, ImVec2(lo.x + width * pct, hi.y), ImGui::GetColorU32(color), 1.0f);
 }
 
-void DrawFill(ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, const ImVec4& color,
+static void DrawFill(ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, const ImVec4& color,
 	int style, float rounding)
 {
 	const ImU32 base = ImGui::GetColorU32(color);
@@ -210,7 +205,7 @@ void DrawFill(ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, const ImVec4& 
 	}
 }
 
-float TextX(float lo, float hi, float textWidth, int align)
+static float TextX(float lo, float hi, float textWidth, int align)
 {
 	switch (align)
 	{
@@ -221,21 +216,21 @@ float TextX(float lo, float hi, float textWidth, int align)
 	}
 }
 
-float SnapSize(float size, const TextStyle& ts)
+static float SnapSize(float size, const TextStyle& ts)
 {
 	if (!ts.pixelSnap)
 		return size;
 	return std::max(1.0f, std::floor(size + 0.5f));
 }
 
-ImVec2 SnapPos(const ImVec2& p, const TextStyle& ts)
+static ImVec2 SnapPos(const ImVec2& p, const TextStyle& ts)
 {
 	if (!ts.pixelSnap)
 		return p;
 	return {std::floor(p.x + 0.5f), std::floor(p.y + 0.5f)};
 }
 
-void DrawLabel(ImDrawList* dl, const ImVec2& rawPos, ImU32 col, const char* text,
+static void DrawLabel(ImDrawList* dl, const ImVec2& rawPos, ImU32 col, const char* text,
 	float size, const TextStyle& ts, ImU32 edgeCol)
 {
 	ImFont* font = ImGui::GetFont();
@@ -266,7 +261,7 @@ void DrawLabel(ImDrawList* dl, const ImVec2& rawPos, ImU32 col, const char* text
 	dl->AddText(font, size, pos, col, text);
 }
 
-void FormatDuration(int ms, char* out, size_t size)
+static void FormatDuration(int ms, char* out, size_t size)
 {
 	if (ms < 0)
 	{
@@ -305,15 +300,15 @@ struct BuffCache
 	uint32_t             seen = 0;
 };
 
-std::unordered_map<int, BuffCache> s_buffCache;
-uint32_t s_buffSweep = 0;
+static std::unordered_map<int, BuffCache> s_buffCache;
+static uint32_t s_buffSweep = 0;
 
-constexpr size_t kMaxPendingDrops = 256;
-std::atomic<bool> s_flushAll{ false };
-std::mutex        s_dropMutex;
-std::vector<int>  s_dropIds;
+static constexpr size_t kMaxPendingDrops = 256;
+static std::atomic<bool> s_flushAll{ false };
+static std::mutex        s_dropMutex;
+static std::vector<int>  s_dropIds;
 
-PlayerClient* LiveSpawn(PlayerClient* sp)
+static PlayerClient* LiveSpawn(PlayerClient* sp)
 {
 	if (!sp)
 		return nullptr;
@@ -323,13 +318,13 @@ PlayerClient* LiveSpawn(PlayerClient* sp)
 	return nullptr;
 }
 
-bool IsMyPet(const PlayerClient* sp)
+static bool IsMyPet(const PlayerClient* sp)
 {
 	const PlayerClient* me = pLocalPlayer.get();
 	return me && sp && me->PetID > 0 && static_cast<int>(me->PetID) == sp->SpawnID;
 }
 
-void AppendAffect(const EQ_Affect& affect, int slot, std::vector<RowBuff>& out)
+static void AppendAffect(const EQ_Affect& affect, int slot, std::vector<RowBuff>& out)
 {
 	if (affect.SpellID <= 0)
 		return;
@@ -350,7 +345,7 @@ void AppendAffect(const EQ_Affect& affect, int slot, std::vector<RowBuff>& out)
 	out.push_back(b);
 }
 
-void AppendMyBuffs(std::vector<RowBuff>& out)
+static void AppendMyBuffs(std::vector<RowBuff>& out)
 {
 	PcProfile* profile = GetPcProfile();
 	if (!profile)
@@ -361,7 +356,7 @@ void AppendMyBuffs(std::vector<RowBuff>& out)
 		AppendAffect(profile->GetEffect(i), i, out);
 }
 
-void AppendCachedBuffs(PlayerClient* sp, std::vector<RowBuff>& out)
+static void AppendCachedBuffs(PlayerClient* sp, std::vector<RowBuff>& out)
 {
 	const char* myName = pLocalPlayer ? pLocalPlayer->Name : "";
 
@@ -382,7 +377,7 @@ void AppendCachedBuffs(PlayerClient* sp, std::vector<RowBuff>& out)
 	}
 }
 
-void AppendPetBuffs(std::vector<RowBuff>& out)
+static void AppendPetBuffs(std::vector<RowBuff>& out)
 {
 	CPetInfoWnd* wnd = pPetInfoWnd.get();
 	if (!wnd)
@@ -417,7 +412,7 @@ void AppendPetBuffs(std::vector<RowBuff>& out)
 	}
 }
 
-void BuildBuffs(PlayerClient* sp, const BuffStyle& bs, std::vector<RowBuff>& out)
+static void BuildBuffs(PlayerClient* sp, const BuffStyle& bs, std::vector<RowBuff>& out)
 {
 	out.clear();
 	if (!sp)
@@ -449,7 +444,7 @@ void BuildBuffs(PlayerClient* sp, const BuffStyle& bs, std::vector<RowBuff>& out
 		UnitsWantBuffs(sp->SpawnID);
 }
 
-const std::vector<RowBuff>& BuffsFor(PlayerClient* sp, const BuffStyle& bs)
+static const std::vector<RowBuff>& BuffsFor(PlayerClient* sp, const BuffStyle& bs)
 {
 	static const std::vector<RowBuff> empty;
 	if (!sp)
@@ -476,7 +471,46 @@ const std::vector<RowBuff>& BuffsFor(PlayerClient* sp, const BuffStyle& bs)
 	return c.list;
 }
 
-std::string Scramble(const char* name)
+struct MissingCache
+{
+	std::vector<MissingLine> lines;
+	uint32_t                 built = 0;
+	uint32_t                 seen = 0;
+};
+
+static std::unordered_map<int, MissingCache> s_missingCache;
+
+static const std::vector<MissingLine>& MissingLinesFor(PlayerClient* sp, const BuffStyle& bs)
+{
+	const uint32_t now = static_cast<uint32_t>(EQGetTime());
+	static uint32_t s_missingSweep = 0;
+	if (now - s_missingSweep >= 1000)
+	{
+		s_missingSweep = now;
+		for (auto it = s_missingCache.begin(); it != s_missingCache.end(); )
+			it = (now - it->second.seen > 30000) ? s_missingCache.erase(it) : std::next(it);
+	}
+	MissingCache& c = s_missingCache[sp->SpawnID];
+	c.seen = now;
+	if (c.built == 0 || now - c.built >= static_cast<uint32_t>(std::max(bs.refreshMs, 250)))
+	{
+		BuffStyle all = bs;
+		all.mineOnly = false;
+		all.filter = BuffFilter::All;
+		all.maxIcons = 200;
+		std::vector<RowBuff> list;
+		BuildBuffs(sp, all, list);
+		std::vector<int> ids;
+		ids.reserve(list.size());
+		for (const RowBuff& b : list)
+			ids.push_back(b.spellId);
+		MissingFor(sp, ids, c.lines);
+		c.built = now;
+	}
+	return c.lines;
+}
+
+static std::string Scramble(const char* name)
 {
 	std::string s(name ? name : "");
 	uint32_t h = 2166136261u;
@@ -491,8 +525,6 @@ std::string Scramble(const char* name)
 	return s;
 }
 
-} // namespace
-
 float PctHP(const PlayerClient* sp)
 {
 	return sp ? Ratio(sp->HPCurrent, sp->HPMax) : 0.0f;
@@ -506,6 +538,14 @@ float PctMana(const PlayerClient* sp)
 float PctEndurance(const PlayerClient* sp)
 {
 	return sp ? Ratio(sp->EnduranceCurrent, sp->EnduranceMax) : 0.0f;
+}
+
+float DistanceTo(const PlayerClient* sp)
+{
+	const PlayerClient* me = pLocalPlayer.get();
+	if (!me || !sp)
+		return 0.0f;
+	return Distance3DToSpawn(me, sp);
 }
 
 ImU32 ClassColor(const PlayerClient* sp, float alpha)
@@ -779,12 +819,43 @@ bool FireRotation(const Rotation& r, int spawnId)
 	return CastAtSpawn(spawnId, gem);
 }
 
-void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg)
+void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg, Window src)
 {
 	if (!sp || !cfg.buffs.show)
 		return;
 
 	const BuffStyle& bs = cfg.buffs;
+
+	if (bs.mode == BuffMode::Missing)
+	{
+		const std::vector<MissingLine>& lines = MissingLinesFor(sp, bs);
+		CTextureAnimation* sheet = ui::SpellIconSheet();
+		const float sz = bs.iconSize;
+		const float textSize = SnapSize(std::max(9.0f, sz * 0.62f), cfg.text);
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		int shown = 0;
+		for (const MissingLine& m : lines)
+		{
+			if (shown >= bs.maxIcons)
+				break;
+			const ImVec2 lo = ImGui::GetCursorScreenPos();
+			ImGui::Dummy(ImVec2(sz, sz));
+			NoteHotItem(src);
+			if (m.icon >= 0)
+				ui::Icon(dl, sheet, m.icon, lo, ImVec2(lo.x + sz, lo.y + sz));
+			else
+				dl->AddRectFilled(lo, ImVec2(lo.x + sz, lo.y + sz), ImGui::GetColorU32(
+					m.debuff ? cfg.colors.buffBorderDet : cfg.colors.buffBorderBen), 2.0f);
+			char text[96];
+			std::snprintf(text, sizeof(text), "%s %s", m.debuff ? "Needs" : "Missing", m.label.c_str());
+			const ImVec4 col = m.debuff ? cfg.colors.needsText : cfg.colors.missingText;
+			DrawLabel(dl, ImVec2(lo.x + sz + 4.0f, lo.y + (sz - textSize) * 0.5f), ImGui::GetColorU32(col), text, textSize,
+				cfg.text, ImGui::GetColorU32(cfg.colors.nameShadow));
+			++shown;
+		}
+		return;
+	}
+
 	const std::vector<RowBuff>& buffs = BuffsFor(sp, bs);
 	if (buffs.empty())
 		return;
@@ -829,10 +900,11 @@ void DrawBuffIcons(PlayerClient* sp, const WindowSettings& cfg)
 				ImVec2(bs.iconSize, bs.iconSize));
 		}
 
+		NoteHotItem(src);
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 
 		if (bs.dimOthers && !b.mine)
-			dl->AddRectFilled(lo, hi, ImGui::GetColorU32(ImVec4(0, 0, 0, 0.45f)));
+			dl->AddRectFilled(lo, hi, ImGui::GetColorU32(cfg.colors.buffDim));
 
 		if (bs.borders)
 		{
@@ -1019,7 +1091,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 		const float t = 1.0f - static_cast<float>((now - anim.flashAt) / cfg.anim.flashDur);
 		ImVec4 flash = col.flash;
 		if (anim.flashHeal)
-			flash = ImVec4(0.4f, 1.0f, 0.5f, flash.w);
+			flash = ImVec4(col.healFlash.x, col.healFlash.y, col.healFlash.z, flash.w);
 		flash.w *= t;
 		dl->AddRectFilled(start, bandEnd, ImGui::GetColorU32(flash), bar.rounding);
 	}
@@ -1109,7 +1181,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 		if (cfg.text.showClass && !opts.nameOnly)
 			n += std::snprintf(nameLine + n, sizeof(nameLine) - n, " %s", ClassShort(sp));
 		if (cfg.text.showDistance && !opts.nameOnly)
-			n += std::snprintf(nameLine + n, sizeof(nameLine) - n, " %.0fm", GetDistance3D(pLocalPlayer.get(), sp));
+			n += std::snprintf(nameLine + n, sizeof(nameLine) - n, " %.0fm", DistanceTo(sp));
 		if (cfg.text.showGuild && !opts.nameOnly
 			&& sp->GuildID != 0 && sp->GuildID != static_cast<uint64_t>(-1))
 		{
@@ -1302,7 +1374,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 			}
 			if (t.distance)
 			{
-				std::snprintf(buf, sizeof(buf), "%.0f away", GetDistance3D(pLocalPlayer.get(), sp));
+				std::snprintf(buf, sizeof(buf), "%.0f away", DistanceTo(sp));
 				line(buf);
 			}
 			if (t.guild && sp->GuildID != 0 && sp->GuildID != static_cast<uint64_t>(-1))
@@ -1414,11 +1486,7 @@ RowResult DrawUnitRow(PlayerClient* sp, Window src, const RowOptions& opts, floa
 
 	if (opts.buffs)
 	{
-		const ImVec2 top = ImGui::GetCursorScreenPos();
-		DrawBuffIcons(sp, cfg);
-		const float bottom = ImGui::GetCursorScreenPos().y;
-		if (bottom > top.y)
-			NoteHotRect(src, top, ImVec2(top.x + width, bottom));
+		DrawBuffIcons(sp, cfg, src);
 	}
 
 	if (bar.rowSpacing > 0.0f)

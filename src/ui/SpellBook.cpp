@@ -9,13 +9,11 @@
 
 namespace eqgfx::ui {
 
-namespace {
+static std::vector<BookCategory> s_tree;
+static uint64_t s_bookHash = 0;
+static double   s_checkedAt = -1.0;
 
-std::vector<BookCategory> s_tree;
-uint64_t s_bookHash = 0;
-double   s_checkedAt = -1.0;
-
-uint64_t HashBook(const PcProfile* profile)
+static uint64_t HashBook(const PcProfile* profile)
 {
 	uint64_t h = 1469598103934665603ull;
 	for (int i = 0; i < NUM_BOOK_SLOTS; ++i)
@@ -23,13 +21,13 @@ uint64_t HashBook(const PcProfile* profile)
 	return h;
 }
 
-const char* CategoryName(int id)
+static const char* CategoryName(int id)
 {
 	const char* name = id > 0 && pDBStr ? pDBStr->GetString(id, eSpellCategory) : nullptr;
 	return name && *name ? name : "Other";
 }
 
-void Build(const PcProfile* profile)
+static void Build(const PcProfile* profile)
 {
 	const int cls = pLocalPlayer ? pLocalPlayer->GetClass() : 0;
 	std::map<std::string, std::map<std::string, std::vector<BookSpell>>> grouped;
@@ -57,15 +55,13 @@ void Build(const PcProfile* profile)
 	}
 }
 
-void SpellItem(int gem, const BookSpell& s)
+static void SpellItem(int gem, const BookSpell& s)
 {
 	char item[160];
 	std::snprintf(item, sizeof(item), "%3d  %s", s.level, s.spell->Name);
 	if (ImGui::MenuItem(item))
 		MemorizeSpell(gem, s.spell);
 }
-
-} // namespace
 
 const std::vector<BookCategory>& BookTree()
 {

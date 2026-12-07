@@ -8,8 +8,8 @@
 namespace eqgfx::ui {
 
 namespace {
-
 enum class Kind { CastGem, ForgetGem, InspectSpell, InspectItem, RemoveMyBuff, RemovePetBuff, TurnPage };
+}
 
 struct Action
 {
@@ -18,21 +18,21 @@ struct Action
 	int  b;
 };
 
-std::mutex          s_queueMutex;
-std::vector<Action> s_queue;
+static std::mutex          s_queueMutex;
+static std::vector<Action> s_queue;
 
-void Queue(Kind kind, int a, int b = 0)
+static void Queue(Kind kind, int a, int b = 0)
 {
 	std::scoped_lock lock(s_queueMutex);
 	s_queue.push_back(Action{ kind, a, b });
 }
 
-CHotButtonWnd* Hotbar(int bar)
+static CHotButtonWnd* Hotbar(int bar)
 {
 	return bar >= 0 && bar < MAX_HOTBUTTON_WNDS ? pHotButtonWnds[bar].get() : nullptr;
 }
 
-void Run(const Action& act)
+static void Run(const Action& act)
 {
 	PlayerClient* me = pLocalPlayer.get();
 	if (!me || !pLocalPC)
@@ -93,8 +93,6 @@ void Run(const Action& act)
 		break;
 	}
 }
-
-} // namespace
 
 void CastGem(int gem)                         { Queue(Kind::CastGem, gem); }
 void ForgetGem(int gem)                       { Queue(Kind::ForgetGem, gem); }

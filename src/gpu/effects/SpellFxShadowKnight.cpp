@@ -4,19 +4,17 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kSkBlood    { { 1.00f, 0.30f, 0.25f, 0.95f }, { 0.40f, 0.00f, 0.05f, 0.90f } };
+static constexpr Pair kSkShadow   { { 0.55f, 0.20f, 0.75f, 0.90f }, { 0.08f, 0.00f, 0.12f, 0.85f } };
+static constexpr Pair kSkBile     { { 0.70f, 1.00f, 0.40f, 0.90f }, { 0.20f, 0.35f, 0.05f, 0.85f } };
+static constexpr Pair kSkSoul     { { 0.80f, 0.95f, 1.00f, 0.80f }, { 0.30f, 0.20f, 0.60f, 0.60f } };
+static constexpr Pair kSkEmber    { { 1.00f, 0.55f, 0.20f, 1.00f }, { 0.45f, 0.02f, 0.02f, 0.90f } };
+static constexpr Pair kSkMend     { { 1.00f, 0.45f, 0.40f, 0.90f }, { 0.30f, 0.90f, 0.40f, 0.80f } };
+static constexpr Pair kSkChitin   { { 0.50f, 0.30f, 0.60f, 0.95f }, { 0.10f, 0.05f, 0.15f, 0.90f } };
+static constexpr Pair kSkVine     { { 0.35f, 0.05f, 0.08f, 0.95f }, { 0.80f, 0.10f, 0.15f, 0.95f } };
+static constexpr Pair kSkBatWing  { { 0.35f, 0.10f, 0.40f, 0.90f }, { 0.05f, 0.00f, 0.08f, 0.80f } };
 
-constexpr Pair kSkBlood    { { 1.00f, 0.30f, 0.25f, 0.95f }, { 0.40f, 0.00f, 0.05f, 0.90f } };
-constexpr Pair kSkShadow   { { 0.55f, 0.20f, 0.75f, 0.90f }, { 0.08f, 0.00f, 0.12f, 0.85f } };
-constexpr Pair kSkBile     { { 0.70f, 1.00f, 0.40f, 0.90f }, { 0.20f, 0.35f, 0.05f, 0.85f } };
-constexpr Pair kSkSoul     { { 0.80f, 0.95f, 1.00f, 0.80f }, { 0.30f, 0.20f, 0.60f, 0.60f } };
-constexpr Pair kSkEmber    { { 1.00f, 0.55f, 0.20f, 1.00f }, { 0.45f, 0.02f, 0.02f, 0.90f } };
-constexpr Pair kSkMend     { { 1.00f, 0.45f, 0.40f, 0.90f }, { 0.30f, 0.90f, 0.40f, 0.80f } };
-constexpr Pair kSkChitin   { { 0.50f, 0.30f, 0.60f, 0.95f }, { 0.10f, 0.05f, 0.15f, 0.90f } };
-constexpr Pair kSkVine     { { 0.35f, 0.05f, 0.08f, 0.95f }, { 0.80f, 0.10f, 0.15f, 0.95f } };
-constexpr Pair kSkBatWing  { { 0.35f, 0.10f, 0.40f, 0.90f }, { 0.05f, 0.00f, 0.08f, 0.80f } };
-
-constexpr uint32_t DARK = OVER;
+static constexpr uint32_t DARK = OVER;
 
 LOOK(kSkTouch, "touch",
 	G(IM, Glyph_Hand, 0.9f, 7.0f, 4, 1, GlyphAnim_Pop, 0, FIX, kSkBlood, 1.6f, 0, DARK),
@@ -395,6 +393,7 @@ LOOK(kAaUnbridledFear, "unbridled strike of fear",
 	G(IM, Glyph_Skull, 1.0f, 7.5f, 4, 1, GlyphAnim_Pop | GlyphAnim_Wiggle, 0, FIX, kCorrupt, 2.0f),
 	F(IM, FxForm_Burst, 2.4f, 1.5f, 72, 2, 1.0f, 16, 0, FIX, kCorrupt, 1.0f, 0.10f));
 
+namespace {
 enum Line : int
 {
 	Touch, Siphon, Dire, Bond, Bite, Recourse, Insidious, BloodNuke, Spear, Plague, Blight, Darkness,
@@ -409,8 +408,9 @@ enum Line : int
 	VoiceThule, MortalCoil, HandDeath,
 	DarkLordUnity, DeathsEffigy, UnbridledFear,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Touch (lifetap)",               &kSkTouch },
 	{ "Siphon (lifetap)",              &kSkSiphon },
 	{ "Dire (big lifetap)",            &kSkDire },
@@ -497,7 +497,7 @@ const LineLook kLines[] = {
 	{ "AA: Unbridled Strike of Fear",  &kAaUnbridledFear },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Touch },       { 1, Bond },        { 3, Bite },        { 4, Recourse },    { 5, Shroud },
 	{ 6, Terror },      { 7, Power },       { 9, BloodNuke },   { 10, Minion },     { 11, PetGift },
 	{ 12, Covenant },   { 13, Spear },      { 14, Revile },     { 15, Drape },      { 16, LastBreath },
@@ -510,7 +510,7 @@ const GroupLine kNumbered[] = {
 	{ 53, Bloodletting },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Touch },      { 11, GiftProc },   { 20, Bond },       { 30, Bite },       { 31, Recourse },
 	{ 40, Shroud },     { 50, Terror },     { 60, Power },      { 70, BloodNuke },  { 80, Minion },
 	{ 90, PetGift },    { 100, Covenant },  { 110, Spear },     { 120, Revile },    { 130, Drape },
@@ -521,7 +521,7 @@ const GroupLine kModern[] = {
 	{ 390, Torrent },   { 400, ProcHeal },  { 420, Fang },      { 430, Disruption }, { 440, Bloodletting },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 6000, Touch },    { 6002, Bond },     { 6006, Bite },     { 6008, Shroud },   { 6010, Terror },
 	{ 6011, Power },    { 6015, BloodNuke }, { 6016, Siphon },  { 6018, PetGift },  { 6019, Covenant },
 	{ 6020, Spear },    { 6021, Revile },   { 6024, Drape },    { 6026, LastBreath }, { 6029, Demeanor },
@@ -533,7 +533,7 @@ const GroupLine kOther[] = {
 	{ 125110600, Reaper },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "harm touch",                  HarmTouch },
 	{ "leech touch",                 LeechTouch },
 	{ "hate's attraction",           HatesAttraction },
@@ -571,7 +571,7 @@ const NamedLine kAbilities[] = {
 	{ "unbridled strike of fear",  UnbridledFear },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	if (EndsWith(base, " recourse"))
 		return Recourse;
@@ -579,8 +579,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return ProcHeal;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& ShadowKnightCatalogue()
 {

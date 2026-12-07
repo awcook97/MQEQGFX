@@ -1,22 +1,64 @@
+#include "MissingBuffs.h"
 #include "NativeUi.h"
 #include "Suppress.h"
+#include "Widgets.h"
 
 #include "../SettingsFile.h"
 #include "../MQEQGFX.h"
+#include "../PerfOptions.h"
+
+#include "../unitframes/UnitWindow.h"
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
 namespace eqgfx::ui {
 
-namespace {
+static constexpr const char* kSection = "UI";
+static constexpr const char* kColorSection = "Colors";
 
-constexpr const char* kSection = "UI";
+static bool     s_loaded = false;
+static bool     s_dirty = false;
+static uint32_t s_changedAt = 0;
+static int      s_colorTheme = 0;
+static float    s_textScale = 1.0f;
+static char     s_colorFilter[64] = {};
 
-bool     s_loaded = false;
-bool     s_dirty = false;
-uint32_t s_changedAt = 0;
+static std::string HexOf(ImU32 color)
+{
+	char text[16];
+	std::snprintf(text, sizeof(text), "%08X", ToARGB(color));
+	return text;
+}
 
-void Write()
+static bool ReadHex(const std::string& text, ImU32& out)
+{
+	if (text.empty())
+		return false;
+	char* end = nullptr;
+	const unsigned long value = std::strtoul(text.c_str(), &end, 16);
+	if (end == text.c_str())
+		return false;
+	out = FromARGB(static_cast<uint32_t>(value));
+	return true;
+}
+
+static void WriteColors()
+{
+	settings::Section section;
+	Palette& p = MutableColors();
+	for (const PaletteField& f : PaletteFields(p))
+		section.Put(f.key, HexOf(*f.color));
+	section.PutFloat("Rounding", p.rounding);
+	section.PutInt("Theme", s_colorTheme);
+	settings::Global().SetSection(kColorSection, std::move(section));
+}
+
+static void Write()
 {
 	std::string list;
 	for (const SkinnedWindow& w : SkinnedWindows())
@@ -29,9 +71,111 @@ void Write()
 	}
 	settings::Global().Set(kSection, "Replace", list);
 	settings::Global().Set(kSection, "Mirror", MirrorEnabled());
+	settings::Global().Set(kSection, "TextScale", s_textScale);
+	WriteColors();
 }
 
-const char* SkinName(Skin skin)
+static ImVec4 Shade(ImU32 color, float alpha)
+{
+	ImVec4 v = ImGui::ColorConvertU32ToFloat4(color);
+	v.w = std::clamp(alpha, 0.0f, 1.0f);
+	return v;
+}
+
+static ImVec4 Deepen(ImU32 color, float k, float alpha)
+{
+	ImVec4 v = ImGui::ColorConvertU32ToFloat4(color);
+	return ImVec4(v.x * k, v.y * k, v.z * k, std::clamp(alpha, 0.0f, 1.0f));
+}
+
+static unitframes::FrameColors FramesFromSeed(const ColorSeed& s)
+{
+	unitframes::FrameColors c;
+	c.bg = Shade(s.panel, 0.85f);
+	c.hpHigh = Shade(s.good, 0.90f);
+	c.hpMid = Shade(s.warn, 0.90f);
+	c.hpLow = Shade(s.bad, 0.90f);
+	c.hpFixed = Shade(s.good, 0.90f);
+	c.mana = Shade(s.mana, 0.90f);
+	c.endurance = Shade(s.endur, 0.90f);
+	c.petHp = Shade(s.good, 0.90f);
+	c.auxBack = Shade(s.back, 0.55f);
+	c.name = Shade(s.text, 0.95f);
+	c.nameShadow = Deepen(s.back, 0.4f, 0.90f);
+	c.hpTextColor = Shade(s.text, 0.90f);
+	c.castFill = Shade(s.accent, 0.95f);
+	c.castBack = Shade(s.back, 0.60f);
+	c.castText = Shade(s.text, 0.90f);
+	c.hoverBorder = Shade(s.text, 0.95f);
+	c.targetBorder = Shade(s.highlight, 0.90f);
+	c.focusBorder = Shade(s.accent, 0.95f);
+	c.idleBorder = Shade(s.edge, 0.60f);
+	c.flash = Shade(s.text, 0.65f);
+	c.lowHp = Shade(s.bad, 0.90f);
+	c.dead = Deepen(s.bad, 0.35f, 0.85f);
+	c.aggroHigh = Shade(s.bad, 1.00f);
+	c.aggroMid = Shade(s.warn, 1.00f);
+	c.aggroLow = Shade(s.textDim, 0.90f);
+	c.buffBorderBen = Shade(s.good, 0.90f);
+	c.buffBorderDet = Shade(s.bad, 0.90f);
+	c.buffBorderMine = Shade(s.highlight, 1.00f);
+	c.tag = Shade(s.accent, 1.00f);
+	c.healFlash = Shade(s.good, 0.65f);
+	c.buffDim = Shade(s.back, 0.45f);
+	c.missingText = Shade(s.bad, 1.00f);
+	c.needsText = Shade(s.warn, 1.00f);
+	c.windowBg = Shade(s.panel, 0.94f);
+	c.windowBorder = Shade(s.edge, 0.60f);
+	c.titleBg = Deepen(s.panel, 0.7f, 1.00f);
+	return c;
+}
+
+static void DrawColorEditor()
+{
+	Palette& p = MutableColors();
+	ImGui::SetNextItemWidth(130.0f);
+	if (ImGui::BeginCombo("colour theme", ColorThemeName(s_colorTheme)))
+	{
+		for (int i = 0; i < ColorThemeCount(); ++i)
+			if (ImGui::Selectable(ColorThemeName(i), i == s_colorTheme))
+				s_colorTheme = i;
+		ImGui::EndCombo();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("apply to everything"))
+		ApplyColorTheme(s_colorTheme);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("recolours the windows we draw for EQ and every unit frame at once");
+	ImGui::SameLine();
+	if (ImGui::Button("mirrored windows only"))
+	{
+		BuildPalette(ColorThemeSeed(s_colorTheme), p);
+		MarkUiSettingsDirty();
+	}
+
+	ImGui::SetNextItemWidth(160.0f);
+	if (ImGui::SliderFloat("corner rounding", &p.rounding, 0.0f, 12.0f, "%.1f"))
+		MarkUiSettingsDirty();
+	ImGui::SetNextItemWidth(160.0f);
+	ImGui::InputTextWithHint("##colorfilter", "find a colour", s_colorFilter, sizeof(s_colorFilter));
+
+	for (const PaletteField& f : PaletteFields(p))
+	{
+		if (s_colorFilter[0] && ci_find_substr(f.label, s_colorFilter) == -1)
+			continue;
+		ImVec4 value = ImGui::ColorConvertU32ToFloat4(*f.color);
+		ImGui::PushID(f.key);
+		if (ImGui::ColorEdit4(f.label, &value.x, ImGuiColorEditFlags_AlphaBar
+			| ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_NoInputs))
+		{
+			*f.color = ImGui::ColorConvertFloat4ToU32(value);
+			MarkUiSettingsDirty();
+		}
+		ImGui::PopID();
+	}
+}
+
+static const char* SkinName(Skin skin)
 {
 	switch (skin)
 	{
@@ -53,7 +197,7 @@ const char* SkinName(Skin skin)
 	return "";
 }
 
-void DrawWindowRows(bool debug)
+static void DrawWindowRows(bool debug)
 {
 	const int columns = debug ? 5 : 2;
 	if (!ImGui::BeginTable("##nativeui", columns, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
@@ -113,14 +257,65 @@ void DrawWindowRows(bool debug)
 	ImGui::EndTable();
 }
 
-void SetAll(bool on)
+static void DrawMirrorOptions()
+{
+	perf::Options o = perf::Get();
+	bool changed = false;
+
+	static const char* const kBackgrounds[] = { "EQ texture", "flat" };
+	int background = o.background;
+	ImGui::SetNextItemWidth(160.0f);
+	if (ImGui::Combo("background", &background, kBackgrounds, perf::Background_Count))
+	{
+		o.background = static_cast<perf::Background>(background);
+		changed = true;
+	}
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("EQ texture: the window's own tinted background, closest to stock\n"
+			"flat: one filled panel, the cheapest");
+	changed |= ImGui::Checkbox("follow EQ window settings", &o.followEqWindow);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("use each window's tint, alpha and fade from EQ's window menu; off uses the theme's colours");
+	changed |= ImGui::Checkbox("stock textures in controls", &o.stockControlTextures);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("EQ's tree arrows and selected/hover cell textures; off draws the theme's own");
+	changed |= ImGui::Checkbox("mirror menus and dropdowns", &o.mirrorMenus);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("off: context menus stay stock, and a window with an open dropdown goes stock until it closes");
+	if (changed)
+		perf::Set(o);
+
+	if (ImGui::TreeNode("keep stock"))
+	{
+		ImGui::TextDisabled("checked windows are never mirrored");
+		if (ImGui::BeginTable("##keepstock", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
+		{
+			for (const MirrorRow& row : MirrorReport())
+			{
+				if (row.ours || row.name == "(unnamed)")
+					continue;
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				bool keep = perf::KeepStock(row.name);
+				if (ImGui::Checkbox(("##keep" + row.name).c_str(), &keep))
+					perf::SetKeepStock(row.name, keep);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(row.name.c_str());
+				ImGui::TableNextColumn();
+				ImGui::TextDisabled("%s", row.mirrored ? "mirror" : row.reason.c_str());
+			}
+			ImGui::EndTable();
+		}
+		ImGui::TreePop();
+	}
+}
+
+static void SetAll(bool on)
 {
 	for (SkinnedWindow& w : SkinnedWindows())
 		w.replace = on;
 	MarkUiSettingsDirty();
 }
-
-} // namespace
 
 void LoadUiSettings()
 {
@@ -129,8 +324,50 @@ void LoadUiSettings()
 		if (SkinnedWindow* w = TryAddSkinned(name))
 			w->replace = true;
 	SetMirror(settings::Global().GetBool(kSection, "Mirror", false));
+	s_textScale = std::clamp(settings::Global().GetFloat(kSection, "TextScale", 1.0f), 0.5f, 3.0f);
+
+	Palette& p = MutableColors();
+	s_colorTheme = std::clamp(settings::Global().GetInt(kColorSection, "Theme", 0), 0, ColorThemeCount() - 1);
+	for (const PaletteField& f : PaletteFields(p))
+		ReadHex(settings::Global().GetString(kColorSection, f.key, ""), *f.color);
+	p.rounding = std::clamp(settings::Global().GetFloat(kColorSection, "Rounding", p.rounding), 0.0f, 12.0f);
+
 	s_loaded = true;
 	s_dirty = false;
+}
+
+float SkinTextScale()
+{
+	return s_textScale;
+}
+
+void SetSkinTextScale(float scale)
+{
+	s_textScale = std::clamp(scale, 0.5f, 3.0f);
+	MarkUiSettingsDirty();
+}
+
+void ApplyColorTheme(int index)
+{
+	const ColorSeed& seed = ColorThemeSeed(index);
+	s_colorTheme = std::clamp(index, 0, ColorThemeCount() - 1);
+	BuildPalette(seed, MutableColors());
+
+	const unitframes::FrameColors colors = FramesFromSeed(seed);
+	for (int i = 0; i < unitframes::kWindowCount; ++i)
+		unitframes::SettingsFor(static_cast<unitframes::Window>(i)).colors = colors;
+	unitframes::MarkSettingsDirty();
+	unitframes::SaveSettings();
+	MarkUiSettingsDirty();
+}
+
+void DrawColorOptions()
+{
+	ImGui::PushID("colours");
+	ImGui::TextWrapped("One palette paints every window we redraw for EQ; applying a theme also writes the unit "
+		"frames' own colours. Every colour here can be set on its own.");
+	DrawColorEditor();
+	ImGui::PopID();
 }
 
 void MarkUiSettingsDirty()
@@ -162,10 +399,22 @@ void DrawNativeUiOptions()
 		SetMirror(mirror);
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("redraw every other stock window in place; a window with a control we cannot draw yet stays stock");
+	if (mirror)
+	{
+		ImGui::Indent();
+		DrawMirrorOptions();
+		ImGui::Unindent();
+	}
 	ImGui::TextWrapped("Checked windows are hidden. The unit frames stand in for the player, target, group, "
 		"pet, raid, buff and casting windows; spell gems, hot bars and the spell book get windows of our own "
 		"that act directly, laid out and stored per class; anything else is redrawn in place and still "
 		"clicks through to the game.");
+	float text = s_textScale;
+	ImGui::SetNextItemWidth(160.0f);
+	if (ImGui::SliderFloat("text size", &text, 0.5f, 3.0f, "%.2fx"))
+		SetSkinTextScale(text);
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("font size inside the windows we draw for EQ; a theme sets it from its own scale");
 	if (ImGui::Button("draw every window"))
 		SetAll(true);
 	ImGui::SameLine();

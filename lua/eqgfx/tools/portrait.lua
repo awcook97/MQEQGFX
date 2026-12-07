@@ -1,8 +1,6 @@
 local mq    = require('mq')
 local eqgfx = require('eqgfx')
 
-print('\ag[eqgfx]\ax portrait: \ao(in development)\ax')
-
 local SLOT   = 1
 local open   = true
 local sized  = false

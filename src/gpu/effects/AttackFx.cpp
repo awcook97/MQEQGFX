@@ -13,56 +13,75 @@
 #include <string>
 #include <vector>
 
+namespace eqgfx {
+
 using eqgfx::gpu::FxInstance;
 
-namespace {
+float SpellFxGroundZ(const PlayerClient* sp);
 
-constexpr const char* kSection = "Attack";
-constexpr float kPi = 3.14159265f;
+static constexpr const char* kSection = "Attack";
+static constexpr float kPi = 3.14159265f;
 
-constexpr const char* kPlain[] = { "off", "crossed swords", "ATTACKING badge", "swords over the target" };
-constexpr const char* kStandard[] = { "off", "flashing border", "edge glow", "ring under the target" };
-constexpr const char* kFancy[] = { "off", "blade storm", "lightning duel", "meteor assault" };
-constexpr const char* kBar[] = { "off", "flash", "chase", "flash and chase" };
+static constexpr const char* kPlain[] = { "off", "crossed swords", "ATTACKING badge", "swords over the target" };
+static constexpr const char* kStandard[] = { "off", "flashing border", "edge glow", "ring under the target" };
+static constexpr const char* kFancy[] = { "off", "blade storm", "lightning duel", "meteor assault" };
+static constexpr const char* kBar[] = { "off", "flash", "chase", "flash and chase" };
 
-std::atomic<int>   s_plain{ 0 };
-std::atomic<int>   s_standard{ 1 };
-std::atomic<int>   s_fancy{ 0 };
-std::atomic<float> s_intensity{ 1.0f };
-std::atomic<float> s_anchorX{ 0.5f };
-std::atomic<float> s_anchorY{ 0.12f };
-std::atomic<double> s_previewUntil{ 0.0 };
+static std::atomic<int>   s_plain{ 0 };
+static std::atomic<int>   s_standard{ 1 };
+static std::atomic<int>   s_fancy{ 0 };
+static std::atomic<float> s_intensity{ 1.0f };
+static std::atomic<float> s_anchorX{ 0.5f };
+static std::atomic<float> s_anchorY{ 0.12f };
+static std::atomic<double> s_previewUntil{ 0.0 };
 
-std::atomic<int>      s_barStyle{ 0 };
-std::atomic<uint32_t> s_barColorA{ IM_COL32(255, 40, 40, 255) };
-std::atomic<uint32_t> s_barColorB{ IM_COL32(255, 255, 255, 255) };
-std::atomic<float>    s_barFlashHz{ 4.0f };
-std::atomic<bool>     s_barFlashHard{ true };
-std::atomic<float>    s_barChaseSpeed{ 160.0f };
-std::atomic<float>    s_barChaseLength{ 12.0f };
-std::atomic<float>    s_barThickness{ 2.0f };
-std::atomic<float>    s_barFill{ 0.25f };
+static std::atomic<int>      s_barStyle{ 0 };
+static std::atomic<uint32_t> s_barColorA{ IM_COL32(255, 40, 40, 255) };
+static std::atomic<uint32_t> s_barColorB{ IM_COL32(255, 255, 255, 255) };
+static std::atomic<uint32_t> s_rangeBarColorA{ IM_COL32(40, 110, 255, 255) };
+static std::atomic<uint32_t> s_rangeBarColorB{ IM_COL32(255, 255, 255, 255) };
+static std::atomic<float>    s_barFlashHz{ 4.0f };
+static std::atomic<bool>     s_barFlashHard{ true };
+static std::atomic<float>    s_barChaseSpeed{ 160.0f };
+static std::atomic<float>    s_barChaseLength{ 12.0f };
+static std::atomic<float>    s_barThickness{ 2.0f };
+static std::atomic<float>    s_barFill{ 0.25f };
 
-bool Attacking()
+static bool Ranged()
+{
+	return pEverQuestInfo && pEverQuestInfo->bAutoRangeAttack && !pEverQuestInfo->bAutoAttack;
+}
+
+static bool AttackingPulse()
+{
+	return pEverQuestInfo && (pEverQuestInfo->bAutoAttack || pEverQuestInfo->bAutoRangeAttack) && pTarget;
+}
+
+static bool Attacking()
 {
 	if (ImGui::GetCurrentContext() && ImGui::GetTime() < s_previewUntil.load())
 		return true;
-	return pEverQuestInfo && pEverQuestInfo->bAutoAttack && pTarget;
+	return AttackingPulse();
 }
 
-bool AttackingPulse()
+static void Tint(float out[3], float r, float g, float b)
 {
-	return pEverQuestInfo && pEverQuestInfo->bAutoAttack && pTarget;
+	if (Ranged())
+	{
+		out[0] = b; out[1] = g; out[2] = r;
+	}
+	else
+	{
+		out[0] = r; out[1] = g; out[2] = b;
+	}
 }
 
-float FeetZ(const PlayerClient* sp)
+static float FeetZ(const PlayerClient* sp)
 {
-	const float h = sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
-	const float gap = sp->Z - sp->FloorHeight;
-	return (gap >= -1.0f && gap <= h) ? sp->FloorHeight : sp->Z;
+	return SpellFxGroundZ(sp);
 }
 
-float ChestZ(const PlayerClient* sp)
+static float ChestZ(const PlayerClient* sp)
 {
 	const float h = sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
 	return FeetZ(sp) + h * 0.6f;
@@ -76,22 +95,22 @@ struct Strike
 	bool       atFeet;
 };
 
-std::mutex          s_strikesMutex;
-std::vector<Strike> s_strikes;
+static std::mutex          s_strikesMutex;
+static std::vector<Strike> s_strikes;
 
-void SetColor(FxInstance& fx, float r, float g, float b, float a)
+static void SetColor(FxInstance& fx, float r, float g, float b, float a)
 {
 	fx.rgba[0] = r; fx.rgba[1] = g; fx.rgba[2] = b; fx.rgba[3] = a;
 }
 
-void AddStrike(const FxInstance& fx, int targetId, bool fromMe, bool atFeet)
+static void AddStrike(const FxInstance& fx, int targetId, bool fromMe, bool atFeet)
 {
 	std::scoped_lock lock(s_strikesMutex);
 	if (s_strikes.size() < 256)
 		s_strikes.push_back({ fx, targetId, fromMe, atFeet });
 }
 
-FxInstance Base(uint32_t form, float life, float birth)
+static FxInstance Base(uint32_t form, float life, float birth)
 {
 	FxInstance fx = {};
 	fx.form = form;
@@ -102,7 +121,7 @@ FxInstance Base(uint32_t form, float life, float birth)
 	return fx;
 }
 
-void StrikeFor(int style, int targetId, bool crit, float k)
+static void StrikeFor(int style, int targetId, bool crit, float k)
 {
 	const float now = FxClockNow();
 	const float big = crit ? 1.6f : 1.0f;
@@ -191,7 +210,7 @@ void StrikeFor(int style, int targetId, bool crit, float k)
 	}
 }
 
-void Steady(std::vector<FxInstance>& out, PlayerClient* me, PlayerClient* target, float k)
+static void Steady(std::vector<FxInstance>& out, PlayerClient* me, PlayerClient* target, float k)
 {
 	const float now = FxClockNow();
 	const int standard = s_standard.load();
@@ -208,7 +227,9 @@ void Steady(std::vector<FxInstance>& out, PlayerClient* me, PlayerClient* target
 		ring.p1 = 0.6f; ring.p2 = 1.0f; ring.p3 = 0.3f;
 		ring.flags |= eqgfx::gpu::FxFlag_Comet;
 		const float pulse = 0.55f + 0.45f * std::sin(now * 5.0f);
-		SetColor(ring, 1.0f, 0.15f, 0.1f, pulse);
+		float c[3];
+		Tint(c, 1.0f, 0.15f, 0.1f);
+		SetColor(ring, c[0], c[1], c[2], pulse);
 		out.push_back(ring);
 	}
 
@@ -226,7 +247,9 @@ void Steady(std::vector<FxInstance>& out, PlayerClient* me, PlayerClient* target
 		drain.width = 0.08f;
 		drain.speed = 1.6f;
 		drain.p0 = 3.0f; drain.p1 = 0.8f; drain.p2 = 8.0f;
-		SetColor(drain, 1.0f, 0.2f, 0.15f, 0.7f);
+		float c[3];
+		Tint(c, 1.0f, 0.2f, 0.15f);
+		SetColor(drain, c[0], c[1], c[2], 0.7f);
 		out.push_back(drain);
 		break;
 	}
@@ -252,7 +275,9 @@ void Steady(std::vector<FxInstance>& out, PlayerClient* me, PlayerClient* target
 		rune.width = 0.08f;
 		rune.speed = 0.6f;
 		rune.p0 = 5.0f; rune.p1 = 2.0f; rune.p2 = 10.0f;
-		SetColor(rune, 1.0f, 0.4f, 0.1f, 0.75f);
+		float c[3];
+		Tint(c, 1.0f, 0.4f, 0.1f);
+		SetColor(rune, c[0], c[1], c[2], 0.75f);
 		out.push_back(rune);
 		break;
 	}
@@ -261,7 +286,7 @@ void Steady(std::vector<FxInstance>& out, PlayerClient* me, PlayerClient* target
 	}
 }
 
-void Swords(ImDrawList* dl, ImVec2 c, float size, ImU32 col)
+static void Swords(ImDrawList* dl, ImVec2 c, float size, ImU32 col)
 {
 	for (int side = -1; side <= 1; side += 2)
 	{
@@ -276,12 +301,11 @@ void Swords(ImDrawList* dl, ImVec2 c, float size, ImU32 col)
 	}
 }
 
-ImU32 Red(float a)
+static ImU32 Red(float a)
 {
-	return IM_COL32(230, 40, 30, static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+	const int alpha = static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f);
+	return Ranged() ? IM_COL32(40, 110, 255, alpha) : IM_COL32(230, 40, 30, alpha);
 }
-
-} // namespace
 
 void AttackFxNoteHit(int attackerId, int targetId, int damage, uint32_t flags)
 {
@@ -289,7 +313,7 @@ void AttackFxNoteHit(int attackerId, int targetId, int damage, uint32_t flags)
 	const int fancy = s_fancy.load();
 	if (!fancy || !pLocalPlayer || attackerId != static_cast<int>(pLocalPlayer->SpawnID) || !AttackingPulse())
 		return;
-	StrikeFor(fancy, targetId, (flags & HitFlag_Critical) != 0, s_intensity.load());
+	StrikeFor(fancy, targetId, (flags & SuccessfulHitFlag_Critical) != 0, s_intensity.load());
 }
 
 void BuildAttackFx(std::vector<FxInstance>& out)
@@ -326,9 +350,7 @@ void BuildAttackFx(std::vector<FxInstance>& out)
 	}
 }
 
-namespace {
-
-ImU32 MixColor(ImU32 a, ImU32 b, float t)
+static ImU32 MixColor(ImU32 a, ImU32 b, float t)
 {
 	const ImVec4 va = ImGui::ColorConvertU32ToFloat4(a);
 	const ImVec4 vb = ImGui::ColorConvertU32ToFloat4(b);
@@ -336,14 +358,14 @@ ImU32 MixColor(ImU32 a, ImU32 b, float t)
 		va.z + (vb.z - va.z) * t, va.w + (vb.w - va.w) * t));
 }
 
-ImU32 ScaleAlpha(ImU32 c, float k)
+static ImU32 ScaleAlpha(ImU32 c, float k)
 {
 	ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
 	v.w *= k;
 	return ImGui::ColorConvertFloat4ToU32(v);
 }
 
-float FlashMix(double t)
+static float FlashMix(double t)
 {
 	const double phase = std::fmod(t * std::max(s_barFlashHz.load(), 0.1f), 1.0);
 	if (s_barFlashHard.load())
@@ -351,7 +373,7 @@ float FlashMix(double t)
 	return 0.5f + 0.5f * std::sin(static_cast<float>(phase) * 2.0f * kPi);
 }
 
-ImVec2 PerimeterAt(const ImVec2& lo, const ImVec2& hi, float s)
+static ImVec2 PerimeterAt(const ImVec2& lo, const ImVec2& hi, float s)
 {
 	const float w = hi.x - lo.x, h = hi.y - lo.y;
 	if (s < w)
@@ -366,7 +388,7 @@ ImVec2 PerimeterAt(const ImVec2& lo, const ImVec2& hi, float s)
 	return {lo.x, hi.y - s};
 }
 
-void PerimeterRun(ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, float a, float b, ImU32 col, float thick)
+static void PerimeterRun(ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, float a, float b, ImU32 col, float thick)
 {
 	const float w = hi.x - lo.x, h = hi.y - lo.y;
 	const float corners[] = { w, w + h, w + w + h };
@@ -380,8 +402,6 @@ void PerimeterRun(ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, float a, f
 	dl->AddPolyline(pts, n, col, ImDrawFlags_None, thick);
 }
 
-} // namespace
-
 void DrawAttackHealthBar(ImDrawList* dl, float x0, float y0, float x1, float y1, float rounding)
 {
 	const int style = s_barStyle.load();
@@ -389,7 +409,9 @@ void DrawAttackHealthBar(ImDrawList* dl, float x0, float y0, float x1, float y1,
 		return;
 
 	const double t = ImGui::GetTime();
-	const ImU32 a = s_barColorA.load(), b = s_barColorB.load();
+	const bool ranged = Ranged();
+	const ImU32 a = ranged ? s_rangeBarColorA.load() : s_barColorA.load();
+	const ImU32 b = ranged ? s_rangeBarColorB.load() : s_barColorB.load();
 	const bool flash = style == 1 || style == 3;
 	const bool chase = style == 2 || style == 3;
 	const float mix = flash ? FlashMix(t) : 0.0f;
@@ -468,13 +490,15 @@ void DrawAttackOverlay()
 		break;
 	case 2:
 	{
-		const char* text = "ATTACKING";
+		const char* text = Ranged() ? "AUTOFIRE" : "ATTACKING";
 		const ImVec2 ts = ImGui::CalcTextSize(text);
 		const ImVec2 mn(anchor.x - ts.x * 0.5f - 8.0f, anchor.y - ts.y * 0.5f - 4.0f);
 		const ImVec2 mx(anchor.x + ts.x * 0.5f + 8.0f, anchor.y + ts.y * 0.5f + 4.0f);
-		dl->AddRectFilled(mn, mx, IM_COL32(120, 10, 10, static_cast<int>(170 + 60 * pulse)), 4.0f);
+		const int fillAlpha = static_cast<int>(170 + 60 * pulse);
+		dl->AddRectFilled(mn, mx, Ranged() ? IM_COL32(10, 30, 120, fillAlpha) : IM_COL32(120, 10, 10, fillAlpha), 4.0f);
 		dl->AddRect(mn, mx, Red(0.9f), 4.0f, 0, 1.5f);
-		dl->AddText(ImVec2(anchor.x - ts.x * 0.5f, anchor.y - ts.y * 0.5f), IM_COL32(255, 230, 220, 255), text);
+		dl->AddText(ImVec2(anchor.x - ts.x * 0.5f, anchor.y - ts.y * 0.5f),
+			Ranged() ? IM_COL32(220, 230, 255, 255) : IM_COL32(255, 230, 220, 255), text);
 		break;
 	}
 	case 3:
@@ -517,6 +541,8 @@ void DrawAttackOptions()
 	int barStyle = s_barStyle.load();
 	ImVec4 barA = ImGui::ColorConvertU32ToFloat4(s_barColorA.load());
 	ImVec4 barB = ImGui::ColorConvertU32ToFloat4(s_barColorB.load());
+	ImVec4 rangeA = ImGui::ColorConvertU32ToFloat4(s_rangeBarColorA.load());
+	ImVec4 rangeB = ImGui::ColorConvertU32ToFloat4(s_rangeBarColorB.load());
 	float flashHz = s_barFlashHz.load(), chaseSpeed = s_barChaseSpeed.load(), chaseLen = s_barChaseLength.load();
 	float barThick = s_barThickness.load(), barFill = s_barFill.load();
 	bool flashHard = s_barFlashHard.load();
@@ -529,6 +555,9 @@ void DrawAttackOptions()
 		changed |= ImGui::ColorEdit4("bar color 1", &barA.x, ImGuiColorEditFlags_NoInputs);
 		ImGui::SameLine();
 		changed |= ImGui::ColorEdit4("bar color 2", &barB.x, ImGuiColorEditFlags_NoInputs);
+		changed |= ImGui::ColorEdit4("autofire color 1", &rangeA.x, ImGuiColorEditFlags_NoInputs);
+		ImGui::SameLine();
+		changed |= ImGui::ColorEdit4("autofire color 2", &rangeB.x, ImGuiColorEditFlags_NoInputs);
 		if (barStyle == 1 || barStyle == 3)
 		{
 			ImGui::SetNextItemWidth(200.0f);
@@ -569,6 +598,8 @@ void DrawAttackOptions()
 		s_barStyle = barStyle;
 		s_barColorA = ImGui::ColorConvertFloat4ToU32(barA);
 		s_barColorB = ImGui::ColorConvertFloat4ToU32(barB);
+		s_rangeBarColorA = ImGui::ColorConvertFloat4ToU32(rangeA);
+		s_rangeBarColorB = ImGui::ColorConvertFloat4ToU32(rangeB);
 		s_barFlashHz = flashHz;
 		s_barFlashHard = flashHard;
 		s_barChaseSpeed = chaseSpeed;
@@ -579,16 +610,14 @@ void DrawAttackOptions()
 	}
 }
 
-namespace {
-
-std::string FormatColor(ImU32 c)
+static std::string FormatColor(ImU32 c)
 {
 	char buf[16];
 	std::snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, (c >> 24) & 0xFF);
 	return buf;
 }
 
-ImU32 ParseColor(const std::string& text, ImU32 fallback)
+static ImU32 ParseColor(const std::string& text, ImU32 fallback)
 {
 	const char* p = text.c_str();
 	if (*p == '#')
@@ -602,8 +631,6 @@ ImU32 ParseColor(const std::string& text, ImU32 fallback)
 	return IM_COL32((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
 }
 
-} // namespace
-
 void LoadAttackSettings()
 {
 	s_plain = std::clamp(eqgfx::settings::Global().GetInt(kSection, "Plain", s_plain.load()), 0, 3);
@@ -615,6 +642,8 @@ void LoadAttackSettings()
 	s_barStyle = std::clamp(eqgfx::settings::Global().GetInt(kSection, "Bar", s_barStyle.load()), 0, 3);
 	s_barColorA = ParseColor(eqgfx::settings::Global().GetString(kSection, "BarColor1", ""), s_barColorA.load());
 	s_barColorB = ParseColor(eqgfx::settings::Global().GetString(kSection, "BarColor2", ""), s_barColorB.load());
+	s_rangeBarColorA = ParseColor(eqgfx::settings::Global().GetString(kSection, "AutofireBarColor1", ""), s_rangeBarColorA.load());
+	s_rangeBarColorB = ParseColor(eqgfx::settings::Global().GetString(kSection, "AutofireBarColor2", ""), s_rangeBarColorB.load());
 	s_barFlashHz = std::clamp(eqgfx::settings::Global().GetFloat(kSection, "BarFlashSpeed", s_barFlashHz.load()), 0.1f, 60.0f);
 	s_barFlashHard = eqgfx::settings::Global().GetBool(kSection, "BarFlashHard", s_barFlashHard.load());
 	s_barChaseSpeed = std::clamp(eqgfx::settings::Global().GetFloat(kSection, "BarChaseSpeed", s_barChaseSpeed.load()), 0.0f, 5000.0f);
@@ -635,6 +664,8 @@ void FlushAttackSettings()
 	sec.PutInt("Bar", s_barStyle.load());
 	sec.Put("BarColor1", FormatColor(s_barColorA.load()));
 	sec.Put("BarColor2", FormatColor(s_barColorB.load()));
+	sec.Put("AutofireBarColor1", FormatColor(s_rangeBarColorA.load()));
+	sec.Put("AutofireBarColor2", FormatColor(s_rangeBarColorB.load()));
 	sec.PutFloat("BarFlashSpeed", s_barFlashHz.load());
 	sec.PutBool("BarFlashHard", s_barFlashHard.load());
 	sec.PutFloat("BarChaseSpeed", s_barChaseSpeed.load());
@@ -643,3 +674,5 @@ void FlushAttackSettings()
 	sec.PutFloat("BarFillTint", s_barFill.load());
 	eqgfx::settings::Global().SetSection(kSection, std::move(sec));
 }
+
+} // namespace eqgfx

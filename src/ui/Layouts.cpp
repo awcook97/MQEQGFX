@@ -2,6 +2,7 @@
 
 #include "ClassProfile.h"
 #include "Suppress.h"
+#include "Themes.h"
 
 #include "../MQEQGFX.h"
 #include "../SettingsFile.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <iterator>
 #include <system_error>
@@ -19,14 +21,12 @@ namespace eqgfx::ui {
 
 using settings::json;
 
-namespace {
-
-std::filesystem::path Folder()
+static std::filesystem::path Folder()
 {
 	return settings::LayoutsDir();
 }
 
-std::string Clean(const std::string& name)
+static std::string Clean(const std::string& name)
 {
 	std::string out;
 	for (char c : name)
@@ -38,24 +38,22 @@ std::string Clean(const std::string& name)
 	return out;
 }
 
-std::filesystem::path FileFor(const std::string& name)
+static std::filesystem::path FileFor(const std::string& name)
 {
 	return Folder() / (Clean(name) + ".json");
 }
 
-bool Travels(std::string_view key, bool withButtons)
+static bool Travels(std::string_view key, bool withButtons)
 {
 	if (key == "ImportedEqBars")
 		return false;
 	return withButtons || (key != "HotBars" && key != "ButtonSets");
 }
 
-void Say(const char* fmt, const std::string& name)
+static void Say(const char* fmt, const std::string& name)
 {
 	WriteChatf(fmt, name.c_str());
 }
-
-} // namespace
 
 std::vector<std::string> LayoutNames()
 {
@@ -143,6 +141,24 @@ bool DeleteLayout(const std::string& name)
 	return gone;
 }
 
+bool IsThemeBackup(const std::string& name)
+{
+	return ci_starts_with(name, "before theme ");
+}
+
+int DeleteThemeBackups()
+{
+	int gone = 0;
+	for (const std::string& n : LayoutNames())
+	{
+		std::error_code ec;
+		if (IsThemeBackup(n) && std::filesystem::remove(FileFor(n), ec))
+			++gone;
+	}
+	WriteChatf("\ag[MQEQGFX]\ax deleted %d theme backup%s", gone, gone == 1 ? "" : "s");
+	return gone;
+}
+
 void DrawLayoutOptions()
 {
 	static char s_name[64] = {};
@@ -168,6 +184,70 @@ void DrawLayoutOptions()
 		return;
 	}
 
+	static int s_theme = static_cast<int>(Theme::Optimal);
+	static int s_size = static_cast<int>(ThemeSize::Medium);
+	static int s_side = static_cast<int>(BarSide::Bottom);
+	static bool s_addButtons = true;
+	static ThemeScale s_scale;
+	ImGui::SeparatorText("default themes");
+	ImGui::TextWrapped("A theme lays every window out for this screen with no two overlapping. The current layout is "
+		"saved first as \"before theme <date time>\", so you can load it back.");
+	ImGui::SetNextItemWidth(110.0f);
+	if (ImGui::BeginCombo("theme", ThemeName(static_cast<Theme>(s_theme))))
+	{
+		for (int i = 0; i < static_cast<int>(Theme::Count); ++i)
+			if (ImGui::Selectable(ThemeName(static_cast<Theme>(i)), i == s_theme))
+				s_theme = i;
+		ImGui::EndCombo();
+	}
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(110.0f);
+	if (ImGui::BeginCombo("size", ThemeSizeName(static_cast<ThemeSize>(s_size))))
+	{
+		for (int i = 0; i < static_cast<int>(ThemeSize::Count); ++i)
+			if (ImGui::Selectable(ThemeSizeName(static_cast<ThemeSize>(i)), i == s_size))
+				s_size = i;
+		ImGui::EndCombo();
+	}
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(110.0f);
+	if (ImGui::BeginCombo("hot bars", BarSideName(static_cast<BarSide>(s_side))))
+	{
+		for (int i = 0; i < static_cast<int>(BarSide::Count); ++i)
+			if (ImGui::Selectable(BarSideName(static_cast<BarSide>(i)), i == s_side))
+				s_side = i;
+		ImGui::EndCombo();
+	}
+	ImGui::SetNextItemWidth(220.0f);
+	ImGui::SliderFloat("master scale", &s_scale.master, 0.4f, 3.0f, "%.2fx");
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("on top of the screen height and the size above: everything the theme sizes moves with it");
+	if (ImGui::TreeNode("scale each piece"))
+	{
+		ImGui::SetNextItemWidth(220.0f);
+		ImGui::SliderFloat("hot bars##scale", &s_scale.bars, 0.4f, 2.5f, "%.2fx");
+		ImGui::SetNextItemWidth(220.0f);
+		ImGui::SliderFloat("spell gems##scale", &s_scale.gems, 0.4f, 2.5f, "%.2fx");
+		ImGui::SetNextItemWidth(220.0f);
+		ImGui::SliderFloat("chat##scale", &s_scale.chat, 0.4f, 2.5f, "%.2fx");
+		ImGui::SetNextItemWidth(220.0f);
+		ImGui::SliderFloat("panels##scale", &s_scale.panels, 0.4f, 2.5f, "%.2fx");
+		ImGui::SetNextItemWidth(220.0f);
+		ImGui::SliderFloat("unit frames##scale", &s_scale.units, 0.4f, 2.5f, "%.2fx");
+		if (ImGui::SmallButton("even out"))
+			s_scale = ThemeScale{ s_scale.master, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+		ImGui::TreePop();
+	}
+	ImGui::Checkbox("also add missing AA/disc buttons", &s_addButtons);
+	ImGui::SameLine();
+	if (ImGui::Button("apply"))
+	{
+		ApplyTheme(static_cast<Theme>(s_theme), static_cast<BarSide>(s_side), s_addButtons,
+			static_cast<ThemeSize>(s_size), s_scale);
+		s_listed = -10.0;
+	}
+	ImGui::SeparatorText("saved layouts");
+
 	ImGui::SetNextItemWidth(180.0f);
 	const bool enter = ImGui::InputTextWithHint("##name", "layout name", s_name, sizeof(s_name),
 		ImGuiInputTextFlags_EnterReturnsTrue);
@@ -182,6 +262,19 @@ void DrawLayoutOptions()
 	ImGui::SameLine();
 	ImGui::Checkbox("with hot buttons", &s_withButtons);
 
+	const int backups = static_cast<int>(std::count_if(s_names.begin(), s_names.end(), IsThemeBackup));
+	ImGui::BeginDisabled(backups == 0);
+	char label[48];
+	std::snprintf(label, sizeof(label), "delete all backups (%d)###deletebackups", backups);
+	if (ImGui::Button(label))
+	{
+		DeleteThemeBackups();
+		s_listed = -10.0;
+	}
+	ImGui::EndDisabled();
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		ImGui::SetTooltip("deletes every \"before theme <date time>\" layout; your own named layouts stay");
+
 	if (s_names.empty())
 		ImGui::TextDisabled("no layouts saved yet");
 	for (const std::string& n : s_names)
@@ -194,20 +287,12 @@ void DrawLayoutOptions()
 			SaveLayout(n, s_withButtons);
 		ImGui::SameLine();
 		if (ImGui::SmallButton("delete"))
-			ImGui::OpenPopup("##confirm");
+		{
+			DeleteLayout(n);
+			s_listed = -10.0;
+		}
 		ImGui::SameLine();
 		ImGui::TextUnformatted(n.c_str());
-		if (ImGui::BeginPopup("##confirm"))
-		{
-			ImGui::Text("delete %s?", n.c_str());
-			if (ImGui::Button("delete"))
-			{
-				DeleteLayout(n);
-				s_listed = -10.0;
-				ImGui::CloseCurrentPopup();
-			}
-			ImGui::EndPopup();
-		}
 		ImGui::PopID();
 	}
 	ImGui::PopID();
@@ -215,6 +300,11 @@ void DrawLayoutOptions()
 
 bool LayoutCommand(const char* szLine)
 {
+	char kind[MAX_STRING] = { 0 };
+	GetArg(kind, szLine, 2);
+	if (ci_equals(kind, "theme"))
+		return ThemeCommand(szLine);
+
 	char verb[MAX_STRING] = { 0 };
 	GetArg(verb, szLine, 3);
 	std::string name = GetNextArg(szLine, 3);
@@ -228,9 +318,14 @@ bool LayoutCommand(const char* szLine)
 			WriteChatf("\ag[MQEQGFX]\ax   %s", n.c_str());
 		return true;
 	}
+	if (ci_equals(verb, "deletebackups"))
+	{
+		DeleteThemeBackups();
+		return true;
+	}
 	if (Clean(name).empty())
 	{
-		WriteChatf("\ag[MQEQGFX]\ax usage: /eqgfx ui layout <save|savebuttons|load|delete|list> <name>");
+		WriteChatf("\ag[MQEQGFX]\ax usage: /eqgfx ui layout <save|savebuttons|load|delete|list> <name> | deletebackups");
 		return true;
 	}
 	if (ci_equals(verb, "save"))
@@ -245,7 +340,7 @@ bool LayoutCommand(const char* szLine)
 			WriteChatf("\ag[MQEQGFX]\ax no layout named \ay%s\ax", name.c_str());
 	}
 	else
-		WriteChatf("\ag[MQEQGFX]\ax usage: /eqgfx ui layout <save|savebuttons|load|delete|list> <name>");
+		WriteChatf("\ag[MQEQGFX]\ax usage: /eqgfx ui layout <save|savebuttons|load|delete|list> <name> | deletebackups");
 	return true;
 }
 

@@ -6,22 +6,20 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kWarder    { { 0.70f, 1.00f, 0.85f, 0.90f }, { 0.25f, 0.65f, 0.55f, 0.80f } };
+static constexpr Pair kPrimal    { { 1.00f, 0.78f, 0.40f, 0.95f }, { 0.60f, 0.30f, 0.08f, 0.85f } };
+static constexpr Pair kSavage    { { 1.00f, 0.55f, 0.25f, 0.95f }, { 0.50f, 0.04f, 0.04f, 0.85f } };
+static constexpr Pair kPelt      { { 0.85f, 0.70f, 0.50f, 0.95f }, { 0.45f, 0.32f, 0.18f, 0.90f } };
+static constexpr Pair kMoon      { { 0.92f, 0.94f, 1.00f, 0.90f }, { 0.50f, 0.56f, 0.95f, 0.75f } };
+static constexpr Pair kIceFang   { { 0.92f, 1.00f, 1.00f, 0.95f }, { 0.40f, 0.82f, 1.00f, 0.85f } };
+static constexpr Pair kFrostVen  { { 0.80f, 1.00f, 0.95f, 0.95f }, { 0.30f, 0.80f, 0.35f, 0.80f } };
+static constexpr Pair kVenom     { { 0.80f, 1.00f, 0.35f, 0.95f }, { 0.25f, 0.45f, 0.05f, 0.85f } };
+static constexpr Pair kParagon   { { 0.85f, 0.95f, 1.00f, 0.95f }, { 1.00f, 0.80f, 0.35f, 0.85f } };
+static constexpr Pair kSpiritBst { { 0.75f, 1.00f, 0.95f, 0.90f }, { 0.30f, 0.70f, 0.95f, 0.80f } };
+static constexpr Pair kSloth     { { 0.78f, 0.86f, 0.72f, 0.85f }, { 0.36f, 0.44f, 0.32f, 0.70f } };
+static constexpr Pair kShaPanther{ { 0.70f, 0.60f, 0.85f, 0.90f }, { 0.18f, 0.12f, 0.30f, 0.85f } };
 
-constexpr Pair kWarder    { { 0.70f, 1.00f, 0.85f, 0.90f }, { 0.25f, 0.65f, 0.55f, 0.80f } };
-constexpr Pair kPrimal    { { 1.00f, 0.78f, 0.40f, 0.95f }, { 0.60f, 0.30f, 0.08f, 0.85f } };
-constexpr Pair kSavage    { { 1.00f, 0.55f, 0.25f, 0.95f }, { 0.50f, 0.04f, 0.04f, 0.85f } };
-constexpr Pair kPelt      { { 0.85f, 0.70f, 0.50f, 0.95f }, { 0.45f, 0.32f, 0.18f, 0.90f } };
-constexpr Pair kMoon      { { 0.92f, 0.94f, 1.00f, 0.90f }, { 0.50f, 0.56f, 0.95f, 0.75f } };
-constexpr Pair kIceFang   { { 0.92f, 1.00f, 1.00f, 0.95f }, { 0.40f, 0.82f, 1.00f, 0.85f } };
-constexpr Pair kFrostVen  { { 0.80f, 1.00f, 0.95f, 0.95f }, { 0.30f, 0.80f, 0.35f, 0.80f } };
-constexpr Pair kVenom     { { 0.80f, 1.00f, 0.35f, 0.95f }, { 0.25f, 0.45f, 0.05f, 0.85f } };
-constexpr Pair kParagon   { { 0.85f, 0.95f, 1.00f, 0.95f }, { 1.00f, 0.80f, 0.35f, 0.85f } };
-constexpr Pair kSpiritBst { { 0.75f, 1.00f, 0.95f, 0.90f }, { 0.30f, 0.70f, 0.95f, 0.80f } };
-constexpr Pair kSloth     { { 0.78f, 0.86f, 0.72f, 0.85f }, { 0.36f, 0.44f, 0.32f, 0.70f } };
-constexpr Pair kShaPanther{ { 0.70f, 0.60f, 0.85f, 0.90f }, { 0.18f, 0.12f, 0.30f, 0.85f } };
-
-constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
+static constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
 
 LOOK(kBstWarder, "warder",
 	F(RE, FxForm_Vortex, 1.8f, 7.0f, 112, 5, 1.2f, 2.5f, 4.0f, FIX, kWarder, 4.0f, 0.07f),
@@ -465,6 +463,7 @@ LOOK(kAaMendCompanion, "mend companion",
 	F(IM, FxForm_Flame, 0.8f, 7.0f, 64, 16, 0.1f, 2.2f, 0, FIX, kHeal, 1.8f, 0.06f, ADD, 1, 0.3f),
 	G(IM, Glyph_Paw, 0.3f, 4.0f, 0, 3, GA_Orbit, 1.2f, FIX, kWarder, 2.2f));
 
+namespace {
 enum Line : int
 {
 	Warder, Moon, FeralCall, Empathy, Feralgia, Salve, Mending, Melioration, Miracle, Promised, ProcHeal,
@@ -479,8 +478,9 @@ enum Line : int
 	PrimalistSynergy, ProtectionWarder, RavensClaw, RoarThunder, RoaringStrike, Spire, Bloodrage,
 	WarderGift, WarderBenevolence, WarderShielding, MendCompanion,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Warder (pet)",                     &kBstWarder },
 	{ "At the Moon (wolf swarm)",         &kBstMoon },
 	{ "Feralgia's Call (beast swarm)",    &kBstFeralCall },
@@ -572,7 +572,7 @@ const LineLook kLines[] = {
 	{ "AA: Mend Companion",               &kAaMendCompanion },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Salve },       { 1, Blood },        { 2, Mending },     { 3, Focus },       { 4, Vivacity },
 	{ 5, Promised },    { 6, ProcHeal },     { 7, Velocity },    { 8, SpiritBuff },  { 10, Jaws },
 	{ 12, Lance },      { 13, Epiphany },    { 14, Rampart },    { 15, Endemic },    { 16, Ferocity },
@@ -585,7 +585,7 @@ const GroupLine kNumbered[] = {
 	{ 51, Dicho },      { 52, Dicho },       { 53, VenomAlliance },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Salve },      { 20, Blood },       { 30, Mending },    { 40, Focus },      { 50, Vivacity },
 	{ 60, Promised },   { 61, ProcHeal },    { 70, Velocity },   { 80, SpiritBuff }, { 100, Lance },
 	{ 110, Epiphany },  { 130, Endemic },    { 150, Bite },      { 160, Spellbreaker }, { 161, ProcHeal },
@@ -597,7 +597,7 @@ const GroupLine kModern[] = {
 	{ 440, Dicho },     { 441, Dicho },      { 450, VenomAlliance }, { 460, Vindication },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 7000, Salve },     { 7001, Blood },     { 7004, Mending },   { 7005, Focus },     { 7006, Vivacity },
 	{ 7007, Promised },  { 7009, Velocity },  { 7010, SpiritBuff }, { 7012, Jaws },     { 7014, Lance },
 	{ 7016, Epiphany },  { 7017, Rampart },   { 7019, Endemic },   { 7020, Ferocity },  { 7021, Bite },
@@ -616,7 +616,7 @@ const GroupLine kOther[] = {
 	{ 8233, Savage },    { 51820, Unity },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "attack of the warder",                  AttackWarder },
 	{ "bestial alignment",                     BestialAlignment },
 	{ "bestial alignment form",                BestialAlignment },
@@ -666,12 +666,7 @@ const NamedLine kAbilities[] = {
 	{ "sha's reprisal",                        ShaReprisal },
 };
 
-bool Contains(std::string_view s, std::string_view part)
-{
-	return s.find(part) != std::string_view::npos;
-}
-
-int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 {
 	const std::string_view extra(sp->Extra, strnlen(sp->Extra, sizeof(sp->Extra)));
 	if (StartsWith(extra, "PCPetBst"))
@@ -724,8 +719,6 @@ int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 		return Lance;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& BeastlordCatalogue()
 {

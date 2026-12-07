@@ -1,5 +1,5 @@
 #include "Suppress.h"
-#include "../Detours.h"
+#include "MissingBuffs.h"
 #include "Actions.h"
 #include "ChatLog.h"
 #include "ClassProfile.h"
@@ -7,15 +7,17 @@
 #include "HotButtons.h"
 #include "Layouts.h"
 #include "NativeUi.h"
+#include "../Detours.h"
+#include "../PerfOptions.h"
+#include "../PerfStats.h"
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace eqgfx::ui {
-
-namespace {
 
 struct KnownWindow
 {
@@ -23,7 +25,7 @@ struct KnownWindow
 	Skin        skin;
 };
 
-constexpr KnownWindow kKnownWindows[] = {
+static constexpr KnownWindow kKnownWindows[] = {
 	{ "PlayerWindow", Skin::Hide },
 	{ "TargetWindow", Skin::Hide },
 	{ "TargetOfTargetWindow", Skin::Hide },
@@ -49,32 +51,52 @@ constexpr KnownWindow kKnownWindows[] = {
 	{ kBagsName, Skin::Bags },
 };
 
-constexpr size_t kMaxSkinned = 128;
-constexpr size_t kMaxWindowName = 200;
+static constexpr size_t kMaxSkinned = 128;
+static constexpr size_t kMaxWindowName = 200;
 
-std::vector<SkinnedWindow> s_windows;
-UiDebug s_debug;
+static std::vector<SkinnedWindow> s_windows;
+static UiDebug s_debug;
 
-constexpr size_t kMaxHidden = 64;
-std::array<const CXWnd*, kMaxHidden> s_hidden = {};
-size_t s_hiddenCount = 0;
+static constexpr size_t kMaxHidden = 64;
+static std::array<const CXWnd*, kMaxHidden> s_hidden = {};
+static size_t s_hiddenCount = 0;
 
-bool s_mirror = false;
-std::unordered_set<const CXWnd*> s_mirrored;
+static bool s_mirror = false;
+static std::unordered_set<const CXWnd*> s_mirrored;
+struct MirrorCheck
+{
+	const void* vtable = nullptr;
+	uint32_t    at = 0;
+	bool        covered = false;
+};
+static std::unordered_map<const CXWnd*, MirrorCheck> s_mirrorChecks;
 
-bool s_hookInstalled = false;
-bool s_hookTried = false;
-std::vector<CXWnd*> s_chatTops;
-std::vector<CXWnd*> s_bagWnds;
-bool s_hotButtonHookInstalled = false;
-bool s_hotButtonHookTried = false;
+static bool s_hookInstalled = false;
+static bool s_hookTried = false;
+static std::vector<CXWnd*> s_chatTops;
+static std::vector<CXWnd*> s_bagWnds;
+static std::unordered_set<CXWnd*> s_flagged;
+static bool s_hotButtonHookInstalled = false;
+static bool s_hotButtonHookTried = false;
 
-bool IsHidden(const CXWnd* wnd)
+static bool IsHidden(const CXWnd* wnd)
 {
 	for (size_t i = 0; i < s_hiddenCount; ++i)
 		if (s_hidden[i] == wnd)
 			return true;
 	return false;
+}
+
+static void RefreshClipRects(CXWnd* wnd)
+{
+	if (!wnd->IsVisible())
+		return;
+	if (wnd->IsScreenClipRectDirty())
+		wnd->GetScreenClipRect();
+	if (wnd->IsMinimized())
+		return;
+	for (CXWnd* child = wnd->GetFirstChildWnd(); child; child = child->GetNextSiblingWnd())
+		RefreshClipRects(child);
 }
 
 class CXWndDrawHook
@@ -83,19 +105,22 @@ public:
 	DETOUR_TRAMPOLINE_DEF_MEMBER(CXWndDrawHook, int, DoAllDrawing_Trampoline, ())
 	int DoAllDrawing_Detour()
 	{
-		const CXWnd* self = reinterpret_cast<const CXWnd*>(this);
+		CXWnd* self = reinterpret_cast<CXWnd*>(this);
 		if (!self->GetParentWindow())
 		{
-			if (s_hiddenCount && IsHidden(self))
+			const bool skip = (s_hiddenCount && IsHidden(self))
+				|| (!s_mirrored.empty() && !s_debug.keepNative && s_mirrored.count(self));
+			if (skip)
+			{
+				RefreshClipRects(self);
 				return 0;
-			if (!s_mirrored.empty() && !s_debug.keepNative && s_mirrored.count(self))
-				return 0;
+			}
 		}
 		return DoAllDrawing_Trampoline();
 	}
 };
 
-bool RunOurHotButton(const CHotButtonWnd* wnd, int slot)
+static bool RunOurHotButton(const CHotButtonWnd* wnd, int slot)
 {
 	if (s_debug.keepNative || ProfileClass().empty() || slot < 0 || slot >= kHotSlots)
 		return false;
@@ -122,7 +147,7 @@ public:
 	}
 };
 
-void InstallHotButtonHook()
+static void InstallHotButtonHook()
 {
 	if (s_hotButtonHookInstalled || s_hotButtonHookTried || !CHotButtonWnd__DoHotButton)
 		return;
@@ -133,7 +158,7 @@ void InstallHotButtonHook()
 		WriteChatf("\ag[MQEQGFX]\ax native ui: could not hook the hot button keys");
 }
 
-void InstallDrawHook()
+static void InstallDrawHook()
 {
 	if (s_hookInstalled || s_hookTried || !CXWnd__DoAllDrawing)
 		return;
@@ -144,7 +169,7 @@ void InstallDrawHook()
 		WriteChatf("\ag[MQEQGFX]\ax native ui: could not hook window drawing, replaced windows stay as they are");
 }
 
-void RemoveDrawHook()
+static void RemoveDrawHook()
 {
 	s_hiddenCount = 0;
 	s_hookTried = false;
@@ -160,21 +185,94 @@ void RemoveDrawHook()
 	s_hookInstalled = false;
 }
 
-void SetClickThrough(SkinnedWindow& w, CXWnd* want)
+static bool IsLiveTopWindow(const CXWnd* wnd)
 {
-	if (w.clickThrough == want)
-		return;
-	if (w.clickThrough)
-		w.clickThrough->WindowStyle &= ~CWS_NOHITTEST;
-	w.clickThrough = nullptr;
-	if (want && !(want->WindowStyle & CWS_NOHITTEST))
+	if (!wnd || !pWndMgr)
+		return false;
+	for (const CXWnd* top : pWndMgr->pWindows)
+		if (top == wnd)
+			return true;
+	return false;
+}
+
+static bool Flag(CXWnd* wnd)
+{
+	if (!(wnd->WindowStyle & CWS_NOHITTEST))
 	{
-		want->WindowStyle |= CWS_NOHITTEST;
-		w.clickThrough = want;
+		wnd->WindowStyle |= CWS_NOHITTEST;
+		s_flagged.insert(wnd);
+	}
+	return s_flagged.count(wnd) != 0;
+}
+
+static void DropClickThrough(SkinnedWindow& w)
+{
+	w.clickThrough = nullptr;
+}
+
+static void SetClickThrough(SkinnedWindow& w, CXWnd* want)
+{
+	w.clickThrough = want && Flag(want) ? want : nullptr;
+}
+
+static void ReconcileFlags(bool keepWanted)
+{
+	std::unordered_set<CXWnd*> wanted;
+	if (keepWanted)
+	{
+		for (const SkinnedWindow& w : s_windows)
+			if (w.clickThrough)
+				wanted.insert(w.clickThrough);
+		wanted.insert(s_chatTops.begin(), s_chatTops.end());
+		wanted.insert(s_bagWnds.begin(), s_bagWnds.end());
+	}
+	for (auto it = s_flagged.begin(); it != s_flagged.end();)
+	{
+		CXWnd* wnd = *it;
+		if (wanted.count(wnd))
+		{
+			++it;
+			continue;
+		}
+		if (IsLiveTopWindow(wnd))
+			wnd->WindowStyle &= ~CWS_NOHITTEST;
+		it = s_flagged.erase(it);
 	}
 }
 
-void ChatTops(std::vector<CXWnd*>& out)
+static int ReleaseAllClickThrough()
+{
+	int cleared = 0;
+	if (pWndMgr)
+	{
+		for (CXWnd* top : pWndMgr->pWindows)
+		{
+			if (!top || top->GetParentWindow() || !(top->WindowStyle & CWS_NOHITTEST))
+				continue;
+			bool ours = s_flagged.count(top) != 0
+				|| std::find(s_chatTops.begin(), s_chatTops.end(), top) != s_chatTops.end()
+				|| std::find(s_bagWnds.begin(), s_bagWnds.end(), top) != s_bagWnds.end();
+			if (!ours)
+			{
+				const CXStr* name = top->GetWindowName();
+				for (const SkinnedWindow& w : s_windows)
+					ours |= w.clickThrough == top || (name && ci_equals(w.name, name->c_str()));
+			}
+			if (!ours)
+				continue;
+			top->WindowStyle &= ~CWS_NOHITTEST;
+			++cleared;
+		}
+	}
+	for (SkinnedWindow& w : s_windows)
+		w.clickThrough = nullptr;
+	s_chatTops.clear();
+	s_bagWnds.clear();
+	s_flagged.clear();
+	return cleared;
+}
+
+static void ChatTops(std::vector<CXWnd*>& out)
 {
 	out.clear();
 	CChatWindowManager* cm = pChatManager.get();
@@ -192,40 +290,26 @@ void ChatTops(std::vector<CXWnd*>& out)
 	}
 }
 
-void PulseChat(SkinnedWindow& w)
+static void PulseChat(SkinnedWindow& w)
 {
 	std::vector<CXWnd*> tops;
 	ChatTops(tops);
 	const bool ours = w.replace && !tops.empty() && !s_debug.keepNative && s_hookInstalled;
 
-	std::vector<CXWnd*> kept;
-	for (CXWnd* t : s_chatTops)
-	{
-		if (std::find(tops.begin(), tops.end(), t) == tops.end())
-			continue;
-		if (ours)
-			kept.push_back(t);
-		else
-			t->WindowStyle &= ~CWS_NOHITTEST;
-	}
-	s_chatTops.swap(kept);
-
+	s_chatTops.clear();
 	w.wnd = w.replace && !tops.empty() ? tops.front() : nullptr;
 	if (!ours)
 		return;
 	for (CXWnd* t : tops)
 	{
-		if (!(t->WindowStyle & CWS_NOHITTEST))
-		{
-			t->WindowStyle |= CWS_NOHITTEST;
+		if (Flag(t))
 			s_chatTops.push_back(t);
-		}
 		if (s_hiddenCount < kMaxHidden)
 			s_hidden[s_hiddenCount++] = t;
 	}
 }
 
-void OpenBags(std::vector<CXWnd*>& out)
+static void OpenBags(std::vector<CXWnd*>& out)
 {
 	out.clear();
 	CContainerMgr* mgr = pContainerMgr.get();
@@ -237,45 +321,33 @@ void OpenBags(std::vector<CXWnd*>& out)
 			out.push_back(wnd);
 }
 
-void PulseBags(SkinnedWindow& w)
+static void PulseBags(SkinnedWindow& w)
 {
 	std::vector<CXWnd*> bags;
 	OpenBags(bags);
 	const bool ours = w.replace && !s_debug.keepNative && s_hookInstalled;
 
-	std::vector<CXWnd*> kept;
-	for (CXWnd* b : s_bagWnds)
-	{
-		if (std::find(bags.begin(), bags.end(), b) == bags.end())
-			continue;
-		if (ours)
-			kept.push_back(b);
-		else
-			b->WindowStyle &= ~CWS_NOHITTEST;
-	}
-	s_bagWnds.swap(kept);
-
+	s_bagWnds.clear();
 	w.wnd = w.replace && !bags.empty() ? bags.front() : nullptr;
 	if (!ours)
 		return;
 	for (CXWnd* b : bags)
 	{
-		if (!(b->WindowStyle & CWS_NOHITTEST))
-		{
-			b->WindowStyle |= CWS_NOHITTEST;
+		if (Flag(b))
 			s_bagWnds.push_back(b);
-		}
 		if (s_hiddenCount < kMaxHidden)
 			s_hidden[s_hiddenCount++] = b;
 	}
 }
 
-void ForgetWindows()
+static void ForgetWindows()
 {
 	s_bagWnds.clear();
 	s_chatTops.clear();
+	s_flagged.clear();
 	s_hiddenCount = 0;
 	s_mirrored.clear();
+	s_mirrorChecks.clear();
 	for (SkinnedWindow& w : s_windows)
 	{
 		w.wnd = nullptr;
@@ -285,7 +357,7 @@ void ForgetWindows()
 	ForgetIconSheets();
 }
 
-bool SetReplace(SkinnedWindow& w, bool on)
+static bool SetReplace(SkinnedWindow& w, bool on)
 {
 	if (w.replace == on)
 		return false;
@@ -294,7 +366,7 @@ bool SetReplace(SkinnedWindow& w, bool on)
 	return true;
 }
 
-void ListWindows()
+static void ListWindows()
 {
 	WriteChatf("\ag[MQEQGFX]\ax native ui: draw hook %s, %d hidden", s_hookInstalled ? "\agon\ax" : "\aroff\ax", HiddenCount());
 	for (const SkinnedWindow& w : s_windows)
@@ -302,20 +374,34 @@ void ListWindows()
 			w.wnd ? "" : " \a-w(not loaded)\ax");
 }
 
-void PulseMirror()
+static void PulseMirror()
 {
 	if (!s_mirror || !s_hookInstalled || !pWndMgr)
 		return;
-	for (CXWnd* top : pWndMgr->pWindows)
+	const uint32_t now = static_cast<uint32_t>(EQGetTime());
+	const bool menus = perf::Get().mirrorMenus;
+	for (CXWnd* top : pWndMgr->ParentAndContextMenuWindows)
 	{
 		if (!top || top->GetParentWindow() || !top->IsVisible() || IsHidden(top))
 			continue;
-		if (!FirstUncovered(top))
+		if (!menus && (top == pContextMenuManager || HasOpenDropdown(top)))
+			continue;
+		if (const CXStr* name = top->GetWindowName(); name && !name->empty() && perf::KeepStock(name->c_str()))
+			continue;
+		MirrorCheck& check = s_mirrorChecks[top];
+		const void* vtable = top->GetVFTable();
+		if (check.vtable != vtable || now - check.at >= 1000)
+		{
+			check.vtable = vtable;
+			check.at = now;
+			check.covered = FirstUncovered(top) == nullptr;
+		}
+		if (check.covered)
 			s_mirrored.insert(top);
 	}
 }
 
-void ListMirror()
+static void ListMirror()
 {
 	WriteChatf("\ag[MQEQGFX]\ax mirror ui: %s, %d drawn", s_mirror ? "\agon\ax" : "\aroff\ax", MirroredCount());
 	WriteChatf("\ag[MQEQGFX]\ax %s", MapStatus().c_str());
@@ -323,8 +409,6 @@ void ListMirror()
 		WriteChatf("\ag[MQEQGFX]\ax   %s %s%s%s", row.ours ? "\ag[native]\ax" : row.mirrored ? "\ag[mirror]\ax" : "\a-w[stock]\ax ",
 			row.name.c_str(), row.reason.empty() ? "" : " \a-w", row.reason.c_str());
 }
-
-} // namespace
 
 std::vector<SkinnedWindow>& SkinnedWindows() { return s_windows; }
 UiDebug& Debug()                              { return s_debug; }
@@ -341,7 +425,10 @@ void SetMirror(bool on)
 		return;
 	s_mirror = on;
 	if (!on)
+	{
 		s_mirrored.clear();
+		s_mirrorChecks.clear();
+	}
 	MarkUiSettingsDirty();
 }
 
@@ -350,7 +437,7 @@ std::vector<MirrorRow> MirrorReport()
 	std::vector<MirrorRow> rows;
 	if (!pWndMgr || GetGameState() != GAMESTATE_INGAME)
 		return rows;
-	for (CXWnd* top : pWndMgr->pWindows)
+	for (CXWnd* top : pWndMgr->ParentAndContextMenuWindows)
 	{
 		if (!top || top->GetParentWindow() || !top->IsVisible())
 			continue;
@@ -361,7 +448,11 @@ std::vector<MirrorRow> MirrorReport()
 		row.mirrored = IsMirrored(top);
 		if (!row.ours && !row.mirrored)
 		{
-			if (const char* uncovered = FirstUncovered(top))
+			if (name && !name->empty() && perf::KeepStock(name->c_str()))
+				row.reason = "kept stock";
+			else if (!perf::Get().mirrorMenus && top == pContextMenuManager)
+				row.reason = "menus kept stock";
+			else if (const char* uncovered = FirstUncovered(top))
 				row.reason = uncovered;
 			else if (!s_mirror)
 				row.reason = "mirror off";
@@ -415,6 +506,7 @@ void InitNativeUi()
 			sprintf_s(name, "HotButtonWnd%d", bar + 1);
 		AddSkinned(name, Skin::Hotbar).bar = bar;
 	}
+	InitControls();
 	LoadUiSettings();
 }
 
@@ -433,6 +525,8 @@ void ShutdownNativeUi()
 				PulseBags(restore);
 		}
 	}
+	ReconcileFlags(false);
+	ReleaseAllClickThrough();
 	RemoveDrawHook();
 	ShutdownControls();
 	FlushUiSettings();
@@ -445,6 +539,7 @@ void NativeUiReloadUI() { ForgetWindows(); }
 
 void PulseNativeUi()
 {
+	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::NativeUiPulse);
 	PulseUiSettings();
 
 	s_hiddenCount = 0;
@@ -456,6 +551,9 @@ void PulseNativeUi()
 			SetClickThrough(w, nullptr);
 			w.wnd = nullptr;
 		}
+		s_chatTops.clear();
+		s_bagWnds.clear();
+		ReconcileFlags(false);
 		return;
 	}
 
@@ -480,7 +578,7 @@ void PulseNativeUi()
 		}
 		CXWnd* found = FindMQ2Window(w.name.c_str());
 		if (w.clickThrough != found)
-			w.clickThrough = nullptr;
+			DropClickThrough(w);
 		CXWnd* live = w.replace ? found : nullptr;
 		w.wnd = live;
 
@@ -499,6 +597,7 @@ void PulseNativeUi()
 	if (hotbars)
 		InstallHotButtonHook();
 
+	ReconcileFlags(true);
 	PulseMirror();
 	PulseSideEffectGauges();
 }
@@ -541,8 +640,11 @@ bool NativeUiCommand(const char* szLine)
 		return true;
 	}
 
-	if (ci_equals(szArg, "layout"))
+	if (ci_equals(szArg, "layout") || ci_equals(szArg, "theme"))
 		return LayoutCommand(szLine);
+
+	if (ci_equals(szArg, "missing"))
+		return MissingBuffsCommand(GetNextArg(szLine, 2));
 
 	if (ci_equals(szArg, "mirror"))
 	{
@@ -553,6 +655,53 @@ bool NativeUiCommand(const char* szLine)
 		}
 		SetMirror(ci_equals(szState, "on") ? true : ci_equals(szState, "off") ? false : !s_mirror);
 		WriteChatf("\ag[MQEQGFX]\ax mirror ui: %s", s_mirror ? "\agon\ax" : "\aroff\ax");
+		return true;
+	}
+
+	if (ci_equals(szArg, "hits"))
+	{
+		const bool clear = ci_equals(szState, "clear");
+		int stuck = 0, fixed = 0;
+		if (pWndMgr)
+		{
+			for (CXWnd* top : pWndMgr->pWindows)
+			{
+				if (!top || top->GetParentWindow() || !(top->WindowStyle & CWS_NOHITTEST))
+					continue;
+				const CXStr* name = top->GetWindowName();
+				const bool owned = s_flagged.count(top) != 0;
+				bool wanted = false;
+				for (const SkinnedWindow& w : s_windows)
+					wanted |= w.clickThrough == top;
+				wanted |= std::find(s_chatTops.begin(), s_chatTops.end(), top) != s_chatTops.end();
+				wanted |= std::find(s_bagWnds.begin(), s_bagWnds.end(), top) != s_bagWnds.end();
+				bool known = false;
+				for (const SkinnedWindow& w : s_windows)
+					known |= name && ci_equals(w.name, name->c_str());
+				if (!wanted)
+					++stuck;
+				WriteChatf("\ag[MQEQGFX]\ax   %s %s%s", wanted ? "\ag[ours, wanted]\ax" : owned ? "\ay[ours, stale]\ax" : "\a-w[not ours]\ax",
+					name ? name->c_str() : "(unnamed)", known ? "" : " \a-w(not a listed window)\ax");
+				if (clear && !wanted && (owned || known))
+				{
+					top->WindowStyle &= ~CWS_NOHITTEST;
+					s_flagged.erase(top);
+					++fixed;
+				}
+			}
+		}
+		WriteChatf("\ag[MQEQGFX]\ax click-through: %d owned, %d top windows flagged but not wanted%s",
+			static_cast<int>(s_flagged.size()), stuck, clear ? "" : " (use: /eqgfx ui hits clear)");
+		if (clear)
+			WriteChatf("\ag[MQEQGFX]\ax click-through: cleared %d", fixed);
+		return true;
+	}
+
+	if (ci_equals(szArg, "mapdebug"))
+	{
+		SetMapDebug(ci_equals(szState, "on") ? true : ci_equals(szState, "off") ? false : !MapDebug());
+		WriteChatf("\ag[MQEQGFX]\ax mirror map debug: %s", MapDebug() ? "\agon\ax" : "\aroff\ax");
+		WriteChatf("\ag[MQEQGFX]\ax %s", MapStatus().c_str());
 		return true;
 	}
 
@@ -569,6 +718,8 @@ bool NativeUiCommand(const char* szLine)
 		for (SkinnedWindow& w : s_windows)
 			SetReplace(w, on);
 		WriteChatf("\ag[MQEQGFX]\ax native ui: every listed window %s", on ? "\agours\ax" : "\aystock\ax");
+		if (!on)
+			WriteChatf("\ag[MQEQGFX]\ax click-through: cleared %d", ReleaseAllClickThrough());
 		return true;
 	}
 

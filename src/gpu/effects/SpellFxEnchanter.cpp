@@ -6,30 +6,28 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kMesmer    { { 0.85f, 0.78f, 1.00f, 0.95f }, { 0.40f, 0.22f, 0.85f, 0.80f } };
+static constexpr Pair kDream     { { 0.78f, 0.90f, 1.00f, 0.90f }, { 1.00f, 0.62f, 0.92f, 0.75f } };
+static constexpr Pair kCharm     { { 1.00f, 0.60f, 0.85f, 0.95f }, { 0.70f, 0.10f, 0.55f, 0.85f } };
+static constexpr Pair kDominate  { { 1.00f, 0.85f, 0.45f, 0.95f }, { 0.60f, 0.10f, 0.60f, 0.85f } };
+static constexpr Pair kSpectrum  { { 1.00f, 0.92f, 0.35f, 0.95f }, { 0.55f, 0.25f, 1.00f, 0.85f } };
+static constexpr Pair kChromatic { { 0.35f, 1.00f, 0.85f, 0.95f }, { 1.00f, 0.30f, 0.55f, 0.85f } };
+static constexpr Pair kEncRune   { { 0.75f, 0.95f, 1.00f, 0.95f }, { 0.55f, 0.35f, 1.00f, 0.85f } };
+static constexpr Pair kQuick     { { 1.00f, 0.98f, 0.60f, 0.95f }, { 0.30f, 0.95f, 0.80f, 0.85f } };
+static constexpr Pair kTashan    { { 1.00f, 0.72f, 0.40f, 0.95f }, { 0.75f, 0.20f, 0.55f, 0.85f } };
+static constexpr Pair kBrimstone { { 1.00f, 0.78f, 0.40f, 0.95f }, { 0.45f, 0.36f, 0.30f, 0.90f } };
+static constexpr Pair kChoke     { { 0.80f, 0.95f, 0.92f, 0.85f }, { 0.30f, 0.35f, 0.60f, 0.70f } };
+static constexpr Pair kPhantasm  { { 0.85f, 0.92f, 1.00f, 0.60f }, { 0.60f, 0.40f, 0.95f, 0.30f } };
+static constexpr Pair kVoid      { { 0.55f, 0.35f, 0.95f, 0.90f }, { 0.06f, 0.02f, 0.18f, 0.85f } };
+static constexpr Pair kTwilight  { { 0.60f, 0.55f, 0.90f, 0.90f }, { 0.14f, 0.10f, 0.32f, 0.85f } };
+static constexpr Pair kHorror    { { 0.75f, 1.00f, 0.55f, 0.90f }, { 0.35f, 0.05f, 0.40f, 0.85f } };
+static constexpr Pair kMindLight { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.80f, 0.60f, 1.00f, 0.90f } };
+static constexpr Pair kLull      { { 0.85f, 0.95f, 1.00f, 0.85f }, { 0.55f, 0.70f, 0.95f, 0.60f } };
+static constexpr Pair kGravity   { { 0.80f, 0.65f, 1.00f, 0.95f }, { 0.20f, 0.08f, 0.45f, 0.85f } };
+static constexpr Pair kAnimBlade { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.75f, 0.55f, 1.00f, 0.90f } };
 
-constexpr Pair kMesmer    { { 0.85f, 0.78f, 1.00f, 0.95f }, { 0.40f, 0.22f, 0.85f, 0.80f } };
-constexpr Pair kDream     { { 0.78f, 0.90f, 1.00f, 0.90f }, { 1.00f, 0.62f, 0.92f, 0.75f } };
-constexpr Pair kCharm     { { 1.00f, 0.60f, 0.85f, 0.95f }, { 0.70f, 0.10f, 0.55f, 0.85f } };
-constexpr Pair kDominate  { { 1.00f, 0.85f, 0.45f, 0.95f }, { 0.60f, 0.10f, 0.60f, 0.85f } };
-constexpr Pair kSpectrum  { { 1.00f, 0.92f, 0.35f, 0.95f }, { 0.55f, 0.25f, 1.00f, 0.85f } };
-constexpr Pair kChromatic { { 0.35f, 1.00f, 0.85f, 0.95f }, { 1.00f, 0.30f, 0.55f, 0.85f } };
-constexpr Pair kEncRune   { { 0.75f, 0.95f, 1.00f, 0.95f }, { 0.55f, 0.35f, 1.00f, 0.85f } };
-constexpr Pair kQuick     { { 1.00f, 0.98f, 0.60f, 0.95f }, { 0.30f, 0.95f, 0.80f, 0.85f } };
-constexpr Pair kTashan    { { 1.00f, 0.72f, 0.40f, 0.95f }, { 0.75f, 0.20f, 0.55f, 0.85f } };
-constexpr Pair kBrimstone { { 1.00f, 0.78f, 0.40f, 0.95f }, { 0.45f, 0.36f, 0.30f, 0.90f } };
-constexpr Pair kChoke     { { 0.80f, 0.95f, 0.92f, 0.85f }, { 0.30f, 0.35f, 0.60f, 0.70f } };
-constexpr Pair kPhantasm  { { 0.85f, 0.92f, 1.00f, 0.60f }, { 0.60f, 0.40f, 0.95f, 0.30f } };
-constexpr Pair kVoid      { { 0.55f, 0.35f, 0.95f, 0.90f }, { 0.06f, 0.02f, 0.18f, 0.85f } };
-constexpr Pair kTwilight  { { 0.60f, 0.55f, 0.90f, 0.90f }, { 0.14f, 0.10f, 0.32f, 0.85f } };
-constexpr Pair kHorror    { { 0.75f, 1.00f, 0.55f, 0.90f }, { 0.35f, 0.05f, 0.40f, 0.85f } };
-constexpr Pair kMindLight { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.80f, 0.60f, 1.00f, 0.90f } };
-constexpr Pair kLull      { { 0.85f, 0.95f, 1.00f, 0.85f }, { 0.55f, 0.70f, 0.95f, 0.60f } };
-constexpr Pair kGravity   { { 0.80f, 0.65f, 1.00f, 0.95f }, { 0.20f, 0.08f, 0.45f, 0.85f } };
-constexpr Pair kAnimBlade { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.75f, 0.55f, 1.00f, 0.90f } };
-
-constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
-constexpr uint32_t GA_Blades = GlyphAnim_Rise | GlyphAnim_Spin | GlyphAnim_Roll | GlyphAnim_Pop;
+static constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
+static constexpr uint32_t GA_Blades = GlyphAnim_Rise | GlyphAnim_Spin | GlyphAnim_Roll | GlyphAnim_Pop;
 
 LOOK(kEncMez, "mesmerize",
 	F(TR, FxForm_Bolt, 1, 0, 96, 3, 0.8f, 0.4f, 1.0f, FIX, kMesmer, 0.9f, 0.10f),
@@ -682,6 +680,7 @@ LOOK(kAaVeilMindshadow, "veil of mindshadow",
 	G(IM, Glyph_Mask, 0.7f, 7.6f, 4, 1, GA_PopAscend, 0, FIX, kTwilight, 2.2f),
 	F(IM, FxForm_Bloom, 1.8f, 1.0f, 40, 2, 0, 0, 0, FIX, kTwilight, 2.0f, 0.05f, OVER | FxFlag_Reverse));
 
+namespace {
 enum Line : int
 {
 	Mez, Docility, Wave, Flash, Stare, Chaotic, Perilous, Glance, Ward, WardProc, Memory,
@@ -704,8 +703,9 @@ enum Line : int
 	ImprovedTwincast, MentalContortion, MindOverMatter, Noctambulate, OratorsUnity, PhantasmalStep,
 	ReactiveRune, RuneBanishment, SilentCasting, Spire, VeilMindshadow,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Mesmerize (single)",               &kEncMez },
 	{ "Docility (targeted mez)",          &kEncDocility },
 	{ "Wave (area mez)",                  &kEncWave },
@@ -835,7 +835,7 @@ const LineLook kLines[] = {
 	{ "AA: Veil of Mindshadow",           &kAaVeilMindshadow },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Cripple },     { 1, SelfRune },    { 2, Shield },      { 3, Animation },   { 4, Rune },
 	{ 5, Lull },        { 6, Haste },       { 7, Tashan },      { 8, Charm },       { 9, Clarity },
 	{ 10, Aegis },      { 11, Assault },    { 12, Docility },   { 14, Strangle },   { 15, Wave },
@@ -852,7 +852,7 @@ const GroupLine kNumbered[] = {
 	{ 74, NightTerror }, { 75, Gravity },   { 76, Covenant },   { 77, GroupAuspice }, { 78, Demand },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Cripple },    { 20, SelfRune },   { 30, Shield },     { 40, Animation },  { 50, Rune },
 	{ 60, Lull },       { 70, Haste },      { 80, Tashan },     { 90, Charm },      { 100, Clarity },
 	{ 110, Aegis },     { 120, Assault },   { 130, Docility },  { 140, Strangle },  { 150, Wave },
@@ -868,7 +868,7 @@ const GroupLine kModern[] = {
 	{ 690, GroupAuspice }, { 700, Demand },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 10000, Cripple },  { 10001, SelfRune }, { 10002, Shield },   { 10006, Rune },     { 10007, Lull },
 	{ 10008, Haste },    { 10009, Illusion }, { 10010, Tashan },   { 10012, Charm },    { 10013, Clarity },
 	{ 10014, Aegis },    { 10015, Assault },  { 10017, Docility }, { 10019, Strangle }, { 10020, Wave },
@@ -882,7 +882,7 @@ const GroupLine kOther[] = {
 	{ 125110480, ShieldFate }, { 126110480, ShieldFate },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "doppelganger",                          Doppelganger },
 	{ "enchanted doppelganger",                EnchantedDoppelganger },
 	{ "phantasmal opponent",                   PhantasmalOpponent },
@@ -928,7 +928,7 @@ const NamedLine kAbilities[] = {
 	{ "veil of mindshadow",                    VeilMindshadow },
 };
 
-const NamedLine kClassic[] = {
+static const NamedLine kClassic[] = {
 	{ "mesmerize", Mez },              { "enthrall", Mez },              { "entrance", Mez },
 	{ "dazzle", Mez },                 { "glamour of kintaz", Mez },     { "rapture", Mez },
 	{ "ancient: eternal rapture", Mez }, { "apathy", Mez },              { "sleep", Mez },
@@ -1015,12 +1015,7 @@ const NamedLine kClassic[] = {
 	{ "hypnotic stare mindwipe", Stare },
 };
 
-bool Contains(std::string_view s, std::string_view part)
-{
-	return s.find(part) != std::string_view::npos;
-}
-
-int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 {
 	const std::string_view extra(sp->Extra, strnlen(sp->Extra, sizeof(sp->Extra)));
 	if (StartsWith(extra, "PCPetEnc"))
@@ -1057,8 +1052,6 @@ int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 		return Enchant;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& EnchanterCatalogue()
 {

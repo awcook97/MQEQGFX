@@ -1,6 +1,10 @@
+#include "../gpu/effects/Blood.h"
+#include "../gpu/effects/Demon.h"
+#include "../ui/MissingBuffs.h"
 #include "UnitWindow.h"
 
 #include "../MQEQGFX.h"
+#include "../PerfOptions.h"
 #include "../ui/Layouts.h"
 #include "../ui/NativeUi.h"
 
@@ -8,11 +12,9 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
+static bool s_shown = false;
 
-bool s_shown = false;
-
-void DrawWindowList()
+static void DrawWindowList()
 {
 	bool dirty = false;
 
@@ -105,7 +107,7 @@ void DrawWindowList()
 		MarkSettingsDirty();
 }
 
-void DrawTargeting()
+static void DrawTargeting()
 {
 	UnitOptions o = GetUnitOptions();
 	bool changed = false;
@@ -119,11 +121,22 @@ void DrawTargeting()
 
 	changed |= ImGui::Checkbox("fall back to focus, then target", &o.hoverFallback);
 
+	if (BuffProbeAvailable())
+	{
+		changed |= ImGui::Checkbox("buff probe", &o.buffProbe);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("asks the server for buffs on units you never targeted");
+	}
+	else
+	{
+		ImGui::TextDisabled("buff probe: not compiled (no TargetNotifyPacket_x)");
+	}
+
 	if (changed)
 		SetUnitOptions(o);
 }
 
-void DrawWorldEffects()
+static void DrawWorldEffects()
 {
 	GfxOptions o = GetGfxOptions();
 	bool changed = false;
@@ -151,21 +164,16 @@ void DrawWorldEffects()
 	changed |= ImGui::Checkbox("gpu effects", &o.gpuEffects);
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("the whole effect pass: class animations, focus ring, Lua shapes");
-	ImGui::SameLine();
-	changed |= ImGui::Checkbox("test ring", &o.testRing);
-	ImGui::SameLine();
-	changed |= ImGui::Checkbox("damage debug", &o.damageDebug);
 
 	if (changed)
 		SetGfxOptions(o);
-
-	ImGui::Checkbox("appearance capture logging", &s_captureVerbose);
-	if (ImGui::IsItemHovered())
-		ImGui::SetTooltip("chat-log every material swap the appearance capture records");
 }
 
-void DrawPerformance()
+static void DrawPerformance()
 {
+	eqgfx::perf::DrawPerformanceOptions();
+	ImGui::SeparatorText("batching, lod and particles");
+
 	const TextBatchStats t = GetTextBatchStats();
 
 	bool tags = t.nametagsOn;
@@ -194,7 +202,16 @@ void DrawPerformance()
 	if (lodChanged)
 		SetAnimationLodOptions(lod);
 	if (!AnimationLodInstalled())
-		ImGui::TextDisabled("animation lod: unavailable on this client");
+		ImGui::TextDisabled("animation lod unavailable: CActor::Update not found");
+
+	{
+		GfxOptions o = GetGfxOptions();
+		if (ImGui::Checkbox("render in background", &o.renderInBackground))
+			SetGfxOptions(o);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("off: a client that isn't the active window skips every MQEQGFX effect, the mirrored UI and the\n"
+				"overlays, so switching between clients stays fast");
+	}
 
 	bool particles = ParticleGpuEnabled();
 	if (ImGui::Checkbox("gpu particles", &particles))
@@ -203,7 +220,7 @@ void DrawPerformance()
 		ImGui::SetTooltip("EQ keeps simulating its particles; placing and drawing them moves to the gpu");
 	int budget = GetParticleGpuBudget();
 	ImGui::SetNextItemWidth(160.0f);
-	if (ImGui::SliderInt("particle budget", &budget, kMinParticleBudget, 262144, "%d", ImGuiSliderFlags_Logarithmic))
+	if (ImGui::SliderInt("particle budget", &budget, kMinParticleBudget, kMaxParticleBudget, "%d", ImGuiSliderFlags_Logarithmic))
 		SetParticleGpuBudget(budget);
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("above this many particles EQ draws them itself for a few seconds");
@@ -218,8 +235,42 @@ void DrawPerformance()
 		ShowDebugWindow(!DebugWindowShown());
 }
 
-void DrawOptionSections()
+static void DrawQualityPresets()
 {
+	static int s_preset = QualityPresetCount() - 1;
+
+	ImGui::SetNextItemWidth(240.0f);
+	if (ImGui::BeginCombo("##qualitypreset", QualityPresetName(s_preset)))
+	{
+		for (int i = 0; i < QualityPresetCount(); ++i)
+		{
+			const bool chosen = i == s_preset;
+			if (ImGui::Selectable(QualityPresetName(i), chosen))
+				s_preset = i;
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("%s", QualityPresetBlurb(i));
+			if (chosen)
+				ImGui::SetItemDefaultFocus();
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("set to defaults"))
+		ApplyQualityPreset(s_preset);
+
+	ImGui::TextDisabled("%s", QualityPresetBlurb(s_preset));
+	ImGui::TextDisabled("every mode shares the same performance, targeting and unit frame settings");
+}
+
+static void DrawOptionSections()
+{
+	if (ImGui::CollapsingHeader("Set to defaults", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		ImGui::PushID("presets");
+		DrawQualityPresets();
+		ImGui::PopID();
+	}
+
 	if (ImGui::CollapsingHeader("Windows", ImGuiTreeNodeFlags_DefaultOpen))
 		DrawWindowList();
 
@@ -228,6 +279,16 @@ void DrawOptionSections()
 
 	if (ImGui::CollapsingHeader("UI layouts"))
 		eqgfx::ui::DrawLayoutOptions();
+
+	if (ImGui::CollapsingHeader("Colours"))
+		eqgfx::ui::DrawColorOptions();
+
+	if (ImGui::CollapsingHeader("Missing buffs"))
+	{
+		ImGui::PushID("missingbuffs");
+		eqgfx::ui::DrawMissingBuffsOptions();
+		ImGui::PopID();
+	}
 
 	if (ImGui::CollapsingHeader("Attack indicator"))
 	{
@@ -254,9 +315,21 @@ void DrawOptionSections()
 
 	if (ImGui::CollapsingHeader("Spell animations"))
 		DrawSpellFxOptions();
-}
 
-} // namespace
+	if (ImGui::CollapsingHeader("Inner demon"))
+	{
+		ImGui::PushID("demon");
+		eqgfx::gpu::DrawDemonOptions();
+		ImGui::PopID();
+	}
+
+	if (ImGui::CollapsingHeader("Blood"))
+	{
+		ImGui::PushID("blood");
+		eqgfx::gpu::DrawBloodOptions();
+		ImGui::PopID();
+	}
+}
 
 void ShowPluginOptions(bool on) { s_shown = on; }
 bool PluginOptionsShown()       { return s_shown; }

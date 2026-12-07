@@ -3,6 +3,8 @@
 #include "../Skins.h"
 #include "../Widgets.h"
 
+#include <mq/api/Abilities.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -12,9 +14,7 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-HotButton Make(const char* label, std::string cmd)
+static HotButton Make(const char* label, std::string cmd)
 {
 	HotButton b;
 	b.label = label;
@@ -22,7 +22,7 @@ HotButton Make(const char* label, std::string cmd)
 	return b;
 }
 
-HotButton DiscButton(const EQ_Spell* spell)
+static HotButton DiscButton(const EQ_Spell* spell)
 {
 	HotButton b = Make(spell->Name, std::string("/disc ") + spell->Name);
 	b.iconType = ButtonIcon::Spell;
@@ -32,7 +32,7 @@ HotButton DiscButton(const EQ_Spell* spell)
 	return b;
 }
 
-bool BeginOurWindow(SkinnedWindow& w, const char* id, const ImVec2& size, bool& open)
+static bool BeginOurWindow(SkinnedWindow& w, const char* id, const ImVec2& size, bool& open)
 {
 	const CXRect r = w.wnd->GetScreenRect();
 	ImGui::SetNextWindowPos(ImVec2(static_cast<float>(r.left), static_cast<float>(r.top)), ImGuiCond_FirstUseEver);
@@ -44,14 +44,14 @@ bool BeginOurWindow(SkinnedWindow& w, const char* id, const ImVec2& size, bool& 
 	return shown;
 }
 
-void EndOurWindow(SkinnedWindow& w, bool open)
+static void EndOurWindow(SkinnedWindow& w, bool open)
 {
 	ImGui::End();
 	if (!open)
 		w.wnd->Show(false);
 }
 
-bool BackgroundMenu(const char* id)
+static bool BackgroundMenu(const char* id)
 {
 	if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemHovered()
 		&& ImGui::IsMouseClicked(ImGuiMouseButton_Right))
@@ -59,7 +59,7 @@ bool BackgroundMenu(const char* id)
 	return ImGui::BeginPopup(id);
 }
 
-void DrawButtonFace(const HotButton& b, bool labels)
+static void DrawButtonFace(const HotButton& b, bool labels)
 {
 	const Palette& p = Colors();
 	ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -70,26 +70,22 @@ void DrawButtonFace(const HotButton& b, bool labels)
 	{
 		const ImVec2 imn(mn.x + 2.0f, mn.y + 2.0f);
 		const ImVec2 imx(mx.x - 2.0f, mx.y - 2.0f);
-		if (b.iconType == ButtonIcon::Spell)
-			Icon(dl, SpellIconSheet(), b.icon, imn, imx);
-		else if (b.iconType == ButtonIcon::Item)
-			Icon(dl, ItemIconSheet(), b.icon, imn, imx);
+		int icon = 0;
+		const ButtonIcon shown = ResolvedIcon(b, icon);
+		if (shown == ButtonIcon::Spell)
+			Icon(dl, SpellIconSheet(), icon, imn, imx);
+		else if (shown == ButtonIcon::Item)
+			Icon(dl, ItemIconSheet(), icon, imn, imx);
 		uint32_t total = 0;
 		const uint32_t left = ButtonCooldown(b, total);
 		DrawCooldownOverlay(dl, imn, imx, left, total);
-		if (labels || b.iconType == ButtonIcon::None)
-		{
-			dl->PushClipRect(mn, mx, true);
-			const ImVec2 ts = ImGui::CalcTextSize(b.label.c_str());
-			const float y = b.iconType == ButtonIcon::None ? (mn.y + mx.y) * 0.5f : mx.y - ts.y * 0.5f - 1.0f;
-			IconText(dl, ImVec2((mn.x + mx.x) * 0.5f, y), b.label.c_str(), p.text);
-			dl->PopClipRect();
-		}
+		if (labels || shown == ButtonIcon::None)
+			ButtonLabel(dl, mn, mx, b.label.c_str(), shown != ButtonIcon::None, p.text);
 	}
 	dl->AddRect(mn, mx, p.buttonEdge, p.rounding);
 }
 
-constexpr const char* kActions = "Actions";
+static constexpr const char* kActions = "Actions";
 
 struct ActionTab
 {
@@ -97,12 +93,12 @@ struct ActionTab
 	const char* set;
 };
 
-constexpr ActionTab kActionTabs[] = {
+static constexpr ActionTab kActionTabs[] = {
 	{ "Main", "Actions.Main" }, { "Abilities", "Actions.Abilities" },
 	{ "Combat", "Actions.Combat" }, { "Socials", "Actions.Socials" },
 };
 
-void SeedSkills(std::vector<HotButton>& out, const int* skills, int count)
+static void SeedSkills(std::vector<HotButton>& out, const int* skills, int count)
 {
 	for (int i = 0; i < count; ++i)
 	{
@@ -113,7 +109,7 @@ void SeedSkills(std::vector<HotButton>& out, const int* skills, int count)
 	}
 }
 
-void Seed(size_t tab, std::vector<HotButton>& out)
+static void Seed(size_t tab, std::vector<HotButton>& out)
 {
 	if (!pEverQuestInfo)
 		return;
@@ -157,7 +153,86 @@ void Seed(size_t tab, std::vector<HotButton>& out)
 	}
 }
 
-void ActionsOptions()
+static bool HasButton(const std::vector<HotButton>& buttons, const char* name)
+{
+	for (const HotButton& b : buttons)
+		if (ci_equals(b.label, name))
+			return true;
+	return false;
+}
+
+static HotButton SkillButton(const char* name)
+{
+	return Make(name, std::string("/doability \"") + name + "\"");
+}
+
+static bool AddMissing(std::vector<HotButton>& buttons, const int* skills, int count)
+{
+	bool added = false;
+	for (int i = 0; i < count; ++i)
+	{
+		const char* name = skills[i] >= 0 && skills[i] < NUM_SKILLS ? GetSkillName(skills[i]) : nullptr;
+		if (name && *name && !HasButton(buttons, name))
+		{
+			buttons.push_back(SkillButton(name));
+			added = true;
+		}
+	}
+	return added;
+}
+
+static void SkillPicker(size_t tab, std::vector<HotButton>& buttons, const std::string& set)
+{
+	if (ImGui::BeginPopup("##skills"))
+	{
+		static char s_filter[64] = {};
+		ImGui::SetNextItemWidth(200.0f);
+		if (ImGui::IsWindowAppearing())
+		{
+			s_filter[0] = 0;
+			ImGui::SetKeyboardFocusHere();
+		}
+		ImGui::InputTextWithHint("##filter", "search", s_filter, sizeof(s_filter));
+
+		if (pEverQuestInfo && (tab == 1 || tab == 2))
+		{
+			const bool combat = tab == 2;
+			if (ImGui::MenuItem(combat ? "add everything on EQ's combat tab" : "add everything on EQ's abilities tab"))
+			{
+				const bool added = combat
+					? AddMissing(buttons, pEverQuestInfo->combatSkill, static_cast<int>(std::size(pEverQuestInfo->combatSkill)))
+					: AddMissing(buttons, pEverQuestInfo->abilities, static_cast<int>(std::size(pEverQuestInfo->abilities)));
+				if (added)
+					SaveButtonSet(set);
+			}
+			ImGui::Separator();
+		}
+
+		std::vector<std::pair<std::string, bool>> skills;
+		for (int id = 0; id < NUM_SKILLS + NUM_INNATE; ++id)
+		{
+			if (!HasSkillOrInnate(id) || !SkillOrInnateIsActivatable(id))
+				continue;
+			const char* name = GetSkillName(id);
+			if (!name || !*name || (s_filter[0] && ci_find_substr(name, s_filter) == -1))
+				continue;
+			skills.emplace_back(name, HasButton(buttons, name));
+		}
+		std::sort(skills.begin(), skills.end(), [](const auto& a, const auto& b) { return ci_less()(a.first, b.first); });
+
+		if (skills.empty())
+			ImGui::TextDisabled("no skills you can activate");
+		for (const auto& [name, present] : skills)
+			if (ImGui::MenuItem(name.c_str(), present ? "added" : nullptr, false, !present))
+			{
+				buttons.push_back(SkillButton(name.c_str()));
+				SaveButtonSet(set);
+			}
+		ImGui::EndPopup();
+	}
+}
+
+static void ActionsOptions()
 {
 	int columns = ClassInt(kActions, "Columns", 3, 1, 12);
 	ImGui::SetNextItemWidth(140.0f);
@@ -172,7 +247,7 @@ void ActionsOptions()
 		SetClassValue(kActions, "Icons", icons ? 1.0f : 0.0f);
 }
 
-void ActionsTab(size_t tab)
+static void ActionsTab(size_t tab)
 {
 	const std::string set = kActionTabs[tab].set;
 	bool stored = false;
@@ -243,6 +318,14 @@ void ActionsTab(size_t tab)
 				ButtonSet(set).push_back(made);
 				SaveButtonSet(set);
 			});
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("a custom button");
+	ImGui::SameLine();
+	if (ImGui::Button("+ skill", ImVec2(std::max(size.x, ImGui::CalcTextSize("+ skill").x + 8.0f), size.y)))
+		ImGui::OpenPopup("##skills");
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("add a skill or ability you can activate, like Kick, Tracking, Forage or Hide");
+	SkillPicker(tab, buttons, set);
 	if (ImGui::BeginDragDropTarget())
 	{
 		HotButton dropped;
@@ -261,10 +344,10 @@ void ActionsTab(size_t tab)
 	}
 }
 
-constexpr const char* kCombat = "CombatAbilities";
+static constexpr const char* kCombat = "CombatAbilities";
 
 enum Sort { Sort_Name, Sort_Level, Sort_Reuse, Sort_Category, Sort_Count };
-constexpr const char* kSorts[] = { "name", "level", "time to ready", "category" };
+static constexpr const char* kSorts[] = { "name", "level", "time to ready", "category" };
 
 struct Disc
 {
@@ -274,13 +357,13 @@ struct Disc
 	const char* category;
 };
 
-const char* CategoryOf(const EQ_Spell* spell)
+static const char* CategoryOf(const EQ_Spell* spell)
 {
 	const char* name = spell->Subcategory > 0 && pDBStr ? pDBStr->GetString(spell->Subcategory, eSpellCategory) : nullptr;
 	return name && *name ? name : "Other";
 }
 
-EQ_Spell* ActiveDisc()
+static EQ_Spell* ActiveDisc()
 {
 	if (!pCombatAbilityWnd)
 		return nullptr;
@@ -291,7 +374,7 @@ EQ_Spell* ActiveDisc()
 	return name.empty() ? nullptr : GetSpellByName(name.c_str());
 }
 
-std::vector<Disc> Discs(const char* filter, bool readyOnly)
+static std::vector<Disc> Discs(const char* filter, bool readyOnly)
 {
 	std::vector<Disc> out;
 	if (!pLocalPC)
@@ -327,12 +410,12 @@ std::vector<Disc> Discs(const char* filter, bool readyOnly)
 	return out;
 }
 
-void CombatOptions()
+static void CombatOptions()
 {
 	int rows = ClassInt(kCombat, "Rows", 2, 1, 12);
 	int cols = ClassInt(kCombat, "Cols", 4, 1, 12);
 	int pages = ClassInt(kCombat, "Pages", 1, 1, 10);
-	float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 96.0f);
+	float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 128.0f);
 	ImGui::SeparatorText("panels");
 	ImGui::SetNextItemWidth(140.0f);
 	if (ImGui::SliderInt("rows", &rows, 1, 12))
@@ -344,7 +427,7 @@ void CombatOptions()
 	if (ImGui::SliderInt("pages", &pages, 1, 10))
 		SetClassValue(kCombat, "Pages", static_cast<float>(pages));
 	ImGui::SetNextItemWidth(140.0f);
-	if (ImGui::SliderFloat("button size", &size, 20.0f, 96.0f, "%.0f px"))
+	if (ImGui::SliderFloat("button size", &size, 20.0f, 128.0f, "%.0f px"))
 		SetClassValue(kCombat, "Size", size);
 	bool labels = ClassBool(kCombat, "Labels", true);
 	if (ImGui::Checkbox("labels", &labels))
@@ -366,12 +449,12 @@ void CombatOptions()
 		SetClassValue(kCombat, "ReadyOnly", readyOnly ? 1.0f : 0.0f);
 }
 
-void Panels()
+static void Panels()
 {
 	const int rows = ClassInt(kCombat, "Rows", 2, 1, 12);
 	const int cols = ClassInt(kCombat, "Cols", 4, 1, 12);
 	const int pages = ClassInt(kCombat, "Pages", 1, 1, 10);
-	const float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 96.0f);
+	const float size = ClassValue(kCombat, "Size", 40.0f, 20.0f, 128.0f);
 	const bool labels = ClassBool(kCombat, "Labels", true);
 	const size_t perPage = static_cast<size_t>(rows * cols);
 
@@ -445,7 +528,7 @@ void Panels()
 	}
 }
 
-void DiscList()
+static void DiscList()
 {
 	static char s_filter[64] = {};
 	ImGui::SetNextItemWidth(-1.0f);
@@ -492,8 +575,6 @@ void DiscList()
 	ImGui::EndChild();
 }
 
-} // namespace
-
 void DrawActions(SkinnedWindow& w)
 {
 	if (!w.wnd->IsVisible() || !pLocalPlayer || ProfileClass().empty())
@@ -536,7 +617,7 @@ void DrawCombatAbilities(SkinnedWindow& w)
 			Icon(ImGui::GetWindowDrawList(), SpellIconSheet(), active->SpellIcon, at, ImVec2(at.x + s, at.y + s));
 			ImGui::Dummy(ImVec2(s, s));
 			ImGui::SameLine();
-			ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "active: %s", active->Name);
+			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Colors().accentText), "active: %s", active->Name);
 			if (ImGui::IsItemHovered())
 				SpellTooltip(active, -1, true);
 		}

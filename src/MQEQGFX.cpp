@@ -1,6 +1,8 @@
 #include <mq/Plugin.h>
 
 #include "MQEQGFX.h"
+#include "PerfOptions.h"
+#include "PerfStats.h"
 #include "SettingsFile.h"
 
 #include "eqlib/graphics/CameraInterface.h"
@@ -8,9 +10,18 @@
 #include "eqlib/graphics/Actors.h"
 
 #include "gpu/LineFX.h"
+#include "gpu/effects/Summons.h"
+#include "gpu/effects/RealForms.h"
+#include "gpu/effects/Demon.h"
+#include "gpu/effects/BoneFX.h"
+#include "gpu/Bones.h"
+#include "gpu/effects/Blood.h"
+#include "gpu/effects/Music.h"
 #include "gpu/FxCatalog.h"
 #include "gpu/FxCamera.h"
 #include "gpu/Glyphs.h"
+#include "gpu/StateGuard.h"
+#include "unitframes/BuffTypes.h"
 #include "unitframes/UnitFrames.h"
 #include "ui/NativeUi.h"
 
@@ -24,17 +35,20 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
 
 PreSetup("MQEQGFX");
-PLUGIN_VERSION(0.3);
+PLUGIN_VERSION(0.4);
 
-namespace {
+using namespace eqgfx;
 
-constexpr float kPi = 3.14159265358979323846f;
+namespace eqgfx {
+
+static constexpr float kPi = 3.14159265358979323846f;
 
 enum SegKind : uint8_t
 {
@@ -65,11 +79,11 @@ struct SceneFrame
 	bool empty() const { return segments.empty() && rects.empty(); }
 };
 
-std::mutex s_sceneMutex;
-SceneFrame s_front;
-SceneFrame s_back;
+static std::mutex s_sceneMutex;
+static SceneFrame s_front;
+static SceneFrame s_back;
 
-void PresentScene(bool startNewFrame)
+static void PresentScene(bool startNewFrame)
 {
 	{
 		std::scoped_lock lock(s_sceneMutex);
@@ -79,16 +93,16 @@ void PresentScene(bool startNewFrame)
 		s_back.clear();
 }
 
-constexpr int kMaxArcSegments = 128;
+static constexpr int kMaxArcSegments = 128;
 
-bool SceneFull()
+static bool SceneFull()
 {
 	return s_back.segments.size() + s_back.rects.size() >= eqgfx::gpu::kMaxInstances;
 }
 
-int                     s_thickness = 3;
-std::atomic<uint32_t>   s_sceneCalls{ 0 };
-std::atomic<uint32_t>   s_lastDraws{ 0 };
+static int                     s_thickness = 3;
+static std::atomic<uint32_t>   s_sceneCalls{ 0 };
+static std::atomic<uint32_t>   s_lastDraws{ 0 };
 
 struct UiRect
 {
@@ -96,24 +110,24 @@ struct UiRect
 	int nameIdx;
 };
 
-constexpr int kMaxUiRects = 128;
-constexpr size_t kMaxWindowNameLen = 200;
+static constexpr int kMaxUiRects = 128;
+static constexpr size_t kMaxWindowNameLen = 200;
 
-std::mutex               s_uiMutex;
-std::vector<std::string> s_uiNames;
+static std::mutex               s_uiMutex;
+static std::vector<std::string> s_uiNames;
 
 struct UiNameList
 {
 	std::vector<std::string> names;
 	std::vector<int>         fromUnion;
 };
-std::unordered_map<const void*, UiNameList> s_uiNameLists;
-std::vector<UiRect>      s_uiRects;
-int                      s_uiStatNames = 0;
-int                      s_uiStatFound = 0;
-std::atomic<bool>        s_uiRectsWanted{ false };
+static std::unordered_map<const void*, UiNameList> s_uiNameLists;
+static std::vector<UiRect>      s_uiRects;
+static int                      s_uiStatNames = 0;
+static int                      s_uiStatFound = 0;
+static std::atomic<bool>        s_uiRectsWanted{ false };
 
-void RebuildUiNames()
+static void RebuildUiNames()
 {
 	std::unordered_map<std::string, int> index;
 	s_uiNames.clear();
@@ -150,8 +164,8 @@ struct PortraitConfig
 	uint32_t    color = 0xFFFFFFFF;
 };
 
-std::mutex     s_portraitMutex;
-PortraitConfig s_portraits[kPortraitSlots];
+static std::mutex     s_portraitMutex;
+static PortraitConfig s_portraits[kPortraitSlots];
 
 struct PortraitEngineState
 {
@@ -160,17 +174,17 @@ struct PortraitEngineState
 	std::string      tag;
 	void*            boundActor = nullptr;
 };
-PortraitEngineState s_portraitEngine[kPortraitSlots];
+static PortraitEngineState s_portraitEngine[kPortraitSlots];
 
-eqgfx::gpu::LineFX                    s_lineFX;
-std::mutex                            s_fxMutex;
-std::vector<eqgfx::gpu::FxInstance>   s_fxSubmit;
-std::vector<eqgfx::gpu::FxInstance>   s_fxLua;
-std::vector<eqgfx::gpu::FxInstance>   s_fxDraw;
-std::atomic<bool>                     s_fxEnabled{ true };
-std::atomic<uint32_t>                 s_fxLastInstances{ 0 };
-std::atomic<uint32_t>                 s_fxLastSegments{ 0 };
-double                                s_fxStartTime = 0.0;
+static eqgfx::gpu::LineFX                    s_lineFX;
+static std::mutex                            s_fxMutex;
+static std::vector<eqgfx::gpu::FxInstance>   s_fxSubmit;
+static std::vector<eqgfx::gpu::FxInstance>   s_fxLua;
+static std::vector<eqgfx::gpu::FxInstance>   s_fxDraw;
+static std::atomic<bool>                     s_fxEnabled{ true };
+static std::atomic<uint32_t>                 s_fxLastInstances{ 0 };
+static std::atomic<uint32_t>                 s_fxLastSegments{ 0 };
+static double                                s_fxStartTime = 0.0;
 
 struct FxDriverCfg
 {
@@ -182,16 +196,16 @@ struct FxDriverCfg
 	int   slotMask    = 0x1;
 	AlwaysOnStyle style;
 };
-FxDriverCfg s_fxDriver;
-std::atomic<uint32_t> s_fxDriverSpawns{ 0 };
+static FxDriverCfg s_fxDriver;
+static std::atomic<uint32_t> s_fxDriverSpawns{ 0 };
 
-std::atomic<bool> s_fxTest{ false };
+static std::atomic<bool> s_fxTest{ false };
 
-int         s_renderCallbackId = -1;
-bool        s_active = false;
-std::string s_lastArmor;
+static int         s_renderCallbackId = -1;
+static bool        s_active = false;
+static std::string s_lastArmor;
 
-bool WorldToScreen(float x, float y, float z, float& sx, float& sy)
+static bool WorldToScreen(float x, float y, float z, float& sx, float& sy)
 {
 	CDisplay* display = pDisplay.get();
 	if (!display || !display->pCamera)
@@ -201,14 +215,14 @@ bool WorldToScreen(float x, float y, float z, float& sx, float& sy)
 	return display->pCamera->ProjectWorldCoordinatesToScreen(CVector3(y, x, z), sx, sy);
 }
 
-void GetScreenSize(int& width, int& height)
+static void GetScreenSize(int& width, int& height)
 {
 	CRender* render = g_pDrawHandler.get();
 	width = render ? render->GetDisplayWidth() : 0;
 	height = render ? render->GetDisplayHeight() : 0;
 }
 
-void UiSweep()
+static void UiSweep()
 {
 	if (!s_uiRectsWanted.exchange(false, std::memory_order_relaxed))
 		return;
@@ -255,7 +269,7 @@ void UiSweep()
 	s_uiStatFound = static_cast<int>(s_uiRects.size());
 }
 
-void SubtractRect(std::vector<std::array<float, 4>>& pieces, const UiRect& w, size_t cap)
+static void SubtractRect(std::vector<std::array<float, 4>>& pieces, const UiRect& w, size_t cap)
 {
 	std::vector<std::array<float, 4>> next;
 	for (const std::array<float, 4>& r : pieces)
@@ -282,7 +296,7 @@ void SubtractRect(std::vector<std::array<float, 4>>& pieces, const UiRect& w, si
 	pieces = std::move(next);
 }
 
-void ReleasePreviewActor(int slot, CRenderInterface* render, SGraphicsEngine* eng)
+static void ReleasePreviewActor(int slot, CRenderInterface* render, SGraphicsEngine* eng)
 {
 	PortraitEngineState& es = s_portraitEngine[slot];
 	if (es.boundActor)
@@ -300,7 +314,7 @@ void ReleasePreviewActor(int slot, CRenderInterface* render, SGraphicsEngine* en
 	es.tag.clear();
 }
 
-CActorInterface* AcquirePreviewActor(const PortraitConfig& cfg, int slot,
+static CActorInterface* AcquirePreviewActor(const PortraitConfig& cfg, int slot,
 	CRenderInterface* render, SGraphicsEngine* eng)
 {
 	if (!eng || !eng->pResourceManager || !eng->pSceneGraph)
@@ -342,7 +356,7 @@ CActorInterface* AcquirePreviewActor(const PortraitConfig& cfg, int slot,
 	return actor;
 }
 
-void DrawPortraits(CRender* render)
+static void DrawPortraits(CRender* render)
 {
 	SGraphicsEngine* eng = pGraphicsEngine.get();
 
@@ -412,9 +426,18 @@ void DrawPortraits(CRender* render)
 	}
 }
 
-void RenderGpuEffects();
+static void RenderGpuEffects();
 
-} // namespace
+static bool SceneWillDraw()
+{
+	if (s_fxEnabled.load(std::memory_order_relaxed) || ParticleGpuEnabled())
+		return true;
+	std::scoped_lock lock(s_portraitMutex);
+	for (int slot = 0; slot < kPortraitSlots; ++slot)
+		if (s_portraits[slot].enabled || s_portraitEngine[slot].enabled)
+			return true;
+	return false;
+}
 
 static double SteadySeconds()
 {
@@ -431,14 +454,21 @@ float FxClockNow()
 	return static_cast<float>(FxClockSeconds());
 }
 
-namespace {
-
-void OnSceneRender()
+static void OnSceneRender()
 {
 	s_sceneCalls.fetch_add(1, std::memory_order_relaxed);
 
 	if (GetGameState() != GAMESTATE_INGAME)
 		return;
+	if (!EqgfxActive())
+		return;
+
+	std::optional<eqgfx::gpu::StateGuard> state;
+	if (SceneWillDraw())
+	{
+		eqgfx::perf::Scope perfScope(eqgfx::perf::Section::StateSave);
+		state.emplace(gbDeviceAcquired ? gpD3D11Device : nullptr);
+	}
 
 	DrawParticleGpu();
 	UiSweep();
@@ -456,7 +486,7 @@ void OnSceneRender()
 		std::memory_order_relaxed);
 }
 
-void RenderGpuEffects()
+static void RenderGpuEffects()
 {
 	if (!s_fxEnabled.load(std::memory_order_relaxed))
 		return;
@@ -529,6 +559,13 @@ void RenderGpuEffects()
 		}
 	}
 
+	{
+		int sw = 0, sh = 0;
+		GetScreenSize(sw, sh);
+		eqgfx::gpu::RenderSummons(gpD3D11Device, viewProj, camPos, camRight, camUp,
+			static_cast<float>(sw), static_cast<float>(sh));
+	}
+
 	if (s_fxDraw.empty())
 	{
 		s_fxLastInstances.store(0, std::memory_order_relaxed);
@@ -549,17 +586,17 @@ void RenderGpuEffects()
 	s_fxLastSegments.store(s_lineFX.LastSegmentCount(), std::memory_order_relaxed);
 }
 
-uint32_t ToColor(int64_t color)
+static uint32_t ToColor(int64_t color)
 {
 	return static_cast<uint32_t>(color & 0xFFFFFFFF);
 }
 
-uint32_t Channel(int64_t value)
+static uint32_t Channel(int64_t value)
 {
 	return static_cast<uint32_t>(std::clamp<int64_t>(value, 0, 255));
 }
 
-void PrintEqgfxHelp()
+static void PrintEqgfxHelp()
 {
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- unit frames ---\ax");
 	eqgfx::unitframes::PrintHelp();
@@ -569,12 +606,13 @@ void PrintEqgfxHelp()
 		"at 2Tar | Group1-6 | Raid1-72 | XTar1-20 | MouseHover | Me | Target | <id> | <name>");
 	WriteChatf("\ag[MQEQGFX]\ax   e.g. \ay/attarget MouseHover /cast 3\ax - your own target never changes");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx focus [clear|target|marker|window|<name>]\ax - the secondary target");
-	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx frames [on|off|raid|worldhover|fallback]\ax");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx frames [on|off|raid|worldhover|fallback|probe]\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx xtarget [on|off]\ax, \ay/eqgfx units\ax - status");
 
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- spell animations ---\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx spells [on|off|self|group|all|radius <n>|persist off|self|group|list|why <spell>|test <spell>]\ax"
 		" - %d native looks picked from what each spell does", SpellFxLookCount());
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx spells duration <x>, intensity <0-1>|off, motion <0-2>, fade <s>|off [opacity], breathe, clear, raise [1-5]\ax");
 
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- performance ---\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx nametags [on|off]\ax - draw every nametag in one batch"
@@ -583,20 +621,28 @@ void PrintEqgfxHelp()
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx animlod [on|off|distance <n>|interval <n>]\ax"
 		" - animate far actors less often");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx particles [on|off|budget <n>]\ax - EQ's spell and zone particles drawn on the gpu");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx options [off]\ax - plugin options window");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx debug\ax - test panel: feature toggles, stats, spell looks, forms and glyphs");
 
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- native ui ---\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx ui [list|all on|off|native|<window> [on|off]]\ax"
 		" - draw a stock window ourselves; it keeps working as the game's own");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx ui mirror [on|off|list]\ax, \ay/eqgfx ui mapdebug\ax, \ay/eqgfx ui hits [clear]\ax");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx ui theme <big|small|optimal> [side] [size=..] [scale=..] [nobuttons]\ax - arrange the whole ui");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx ui layout <list|save|savebuttons|load|delete> <name>\ax, \ay/eqgfx ui layout deletebackups\ax");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx ui missing on|off|add <buff>|add <label>=<buff>, <buff>\ax - show missing buffs");
 
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- world effects ---\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx fx [on|off|test|list|slots <mask>|radius <n>|max <n>|pcs|npcs]\ax"
 		" - the per-class passive animations, \aroff\ax unless you turn them on");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx highlight [clear|off|<0xAARRGGBB>] [tint|ambient|both]\ax"
 		" - recolour your target's model");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx blood [on|off|toggle|amount <0.25-3>|distance <50-1000>|status]\ax - blood on hits");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx demon [on|off|test|scale <0.5-2>|status]\ax - inner demon while attacking");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx bones\ax - list the bones found on your target's model");
 
 	WriteChatf("\ag[MQEQGFX]\ax \ag--- models and capture ---\ax");
-	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx showmodel [<armor>|off]\ax, \ay/eqgfx portrait self|target [on|off]\ax \ao(in development)\ax");
+	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx showmodel [<armor>|off]\ax, \ay/eqgfx portrait self|target [on|off]\ax");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx dumpchar\ax, \ay/eqgfx dumpmodel\ax - what the client says you are wearing");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx capture [off|save|clear|status]\ax - record the appearance calls");
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx dmgdebug [on|off]\ax - log raw damage events");
@@ -608,7 +654,7 @@ void PrintEqgfxHelp()
 		"\ay/lua run eqgfx/highlight\ax");
 }
 
-void EqgfxCommand(PlayerClient*, const char* szLine)
+static void EqgfxCommand(PlayerClient*, const char* szLine)
 {
 	char szCmd[MAX_STRING] = { 0 };
 	GetArg(szCmd, szLine, 1);
@@ -654,6 +700,28 @@ void EqgfxCommand(PlayerClient*, const char* szLine)
 	if (ci_equals(szCmd, "nametags") || ci_equals(szCmd, "perf"))
 	{
 		NametagBatchCommand(szLine);
+		return;
+	}
+
+	if (ci_equals(szCmd, "blood"))
+	{
+		eqgfx::gpu::BloodCommand(GetNextArg(szLine, 1));
+		return;
+	}
+
+	if (ci_equals(szCmd, "bones"))
+	{
+		PlayerClient* who = pTarget ? pTarget.get() : pLocalPlayer.get();
+		std::vector<std::string> lines;
+		eqgfx::gpu::DescribeSpawnBones(who, lines);
+		for (const std::string& l : lines)
+			WriteChatf("\ag[MQEQGFX]\ax %s", l.c_str());
+		return;
+	}
+
+	if (ci_equals(szCmd, "demon"))
+	{
+		eqgfx::gpu::DemonCommand(GetNextArg(szLine, 1));
 		return;
 	}
 
@@ -858,7 +926,7 @@ void EqgfxCommand(PlayerClient*, const char* szLine)
 			cfg.x0 = cfg.y0 = cfg.x1 = cfg.y1 = 0;
 			cfg.color = 0xFFFFFFFF;
 		}
-		WriteChatf("\ag[MQEQGFX]\ax %s portrait %s \ao(in development)\ax", szWho, on ? "\agon\ax" : "\ayoff\ax");
+		WriteChatf("\ag[MQEQGFX]\ax %s portrait %s", szWho, on ? "\agon\ax" : "\ayoff\ax");
 		return;
 	}
 
@@ -895,41 +963,55 @@ void EqgfxCommand(PlayerClient*, const char* szLine)
 		s_fxLastInstances.load(), s_fxLastSegments.load(),
 		eqgfx::gpu::TotalFxCount(),
 		*s_lineFX.LastError() ? " | " : "", s_lineFX.LastError());
+	if (s_lineFX.RejectedTotal())
+	{
+		WriteChatf("\ag[MQEQGFX]\ax \aybad effect geometry dropped\ax: %u this frame, %llu since load | last: %s",
+			s_lineFX.LastRejectedCount(), static_cast<unsigned long long>(s_lineFX.RejectedTotal()),
+			s_lineFX.LastRejectDetail());
+		const uint32_t* byForm = s_lineFX.RejectsByForm();
+		std::string forms;
+		for (uint32_t f = 0; f <= eqgfx::gpu::FxForm_Count; ++f)
+			if (byForm[f])
+				forms += (forms.empty() ? "" : ", ") + std::string(eqgfx::gpu::FxFormName(f))
+					+ "=" + std::to_string(byForm[f]);
+		if (!forms.empty())
+			WriteChatf("\ag[MQEQGFX]\ax dropped by form: %s", forms.c_str());
+	}
+	const ParticleGpuStats pgs = GetParticleGpuStats();
+	if (pgs.rejectedTotal)
+		WriteChatf("\ag[MQEQGFX]\ax \aybad particles dropped\ax: %u last frame, %llu since load",
+			pgs.rejected, static_cast<unsigned long long>(pgs.rejectedTotal));
 	for (int slot = 0; slot < kPortraitSlots; ++slot)
 	{
 		const PortraitEngineState& es = s_portraitEngine[slot];
 		WriteChatf("\ag[MQEQGFX]\ax portrait slot %d: enabled=%d actor=%s tag='%s'",
 			slot, es.enabled ? 1 : 0, es.actor ? "yes" : "no", es.tag.c_str());
 	}
-#ifdef CEverQuest__StartCasting_x
 	const char* castMode = !s_castTapInstalled ? (s_castTapFailed ? "failed" : "inactive")
-		: (s_castTrackerOwned ? "plugin-owned tracker" : "MacroQuest");
-	WriteChatf("\ag[MQEQGFX]\ax cast tracking: %s, %d cast events queued",
+		: (s_castTrackerOwned ? "plugin-owned tracker" : "MQ2Main tap");
+	WriteChatf("\ag[MQEQGFX]\ax StartCasting tap (%s), %d cast events queued",
 		castMode, static_cast<int>(castQueued));
-#else
-	WriteChatf("\ag[MQEQGFX]\ax cast tracking unavailable on this client");
-#endif
 	WriteChatf("\ag[MQEQGFX]\ax \ay/eqgfx help\ax lists every command");
 }
 
-const void* s_sceneOwner = nullptr;
-const void* s_fxOwner = nullptr;
-std::array<const void*, kPortraitSlots> s_portraitOwners = {};
+static const void* s_sceneOwner = nullptr;
+static const void* s_fxOwner = nullptr;
+static std::array<const void*, kPortraitSlots> s_portraitOwners = {};
 
-void ClearScene()
+static void ClearScene()
 {
 	s_back.clear();
 	std::scoped_lock lock(s_sceneMutex);
 	s_front.clear();
 }
 
-void ClearLuaFx()
+static void ClearLuaFx()
 {
 	std::scoped_lock lock(s_fxMutex);
 	s_fxLua.clear();
 }
 
-void ReleaseLuaOwner(const void* owner)
+static void ReleaseLuaOwner(const void* owner)
 {
 	if (!s_active || !owner)
 		return;
@@ -971,11 +1053,23 @@ struct LuaStateGuard
 	const void* owner = nullptr;
 };
 
-sol::table BuildModuleTable(sol::state_view sv)
+static sol::table BuildModuleTable(sol::state_view sv)
 {
 	sol::table m = sv.create_table();
 	const void* owner = sol::main_thread(sv.lua_state(), sv.lua_state());
 	m["__owner"] = LuaStateGuard(owner);
+
+	{
+		sol::table hitFlags = sv.create_table();
+		for (size_t i = 0; i < kHitFlagNameCount; ++i)
+			hitFlags[kHitFlagNames[i].name] = kHitFlagNames[i].bit;
+		m["hit_flags"] = hitFlags;
+
+		sol::table healFlags = sv.create_table();
+		for (size_t i = 0; i < kHealFlagNameCount; ++i)
+			healFlags[kHealFlagNames[i].name] = kHealFlagNames[i].bit;
+		m["heal_flags"] = healFlags;
+	}
 
 
 	m.set_function("init", []() {
@@ -1343,7 +1437,7 @@ sol::table BuildModuleTable(sol::state_view sv)
 		for (PlayerClient* sp = pSpawnList; sp; sp = sp->pNext)
 		{
 			if (SpawnMatchesSearch(&search, me, sp))
-				found.emplace_back(GetDistanceSquared3D(me, sp), static_cast<int>(sp->SpawnID));
+				found.emplace_back(Get3DDistanceSquared(me->X, me->Y, me->Z, sp->X, sp->Y, sp->Z), static_cast<int>(sp->SpawnID));
 		}
 		std::sort(found.begin(), found.end());
 
@@ -1496,11 +1590,7 @@ sol::table BuildModuleTable(sol::state_view sv)
 	});
 
 	m.set_function("cast_feed_live", []() -> bool {
-#ifdef CEverQuest__StartCasting_x
 		return s_castTapInstalled;
-#else
-		return false;
-#endif
 	});
 
 	m.set_function("poll_casts", [](sol::this_state L) {
@@ -1525,6 +1615,33 @@ sol::table BuildModuleTable(sol::state_view sv)
 		return t;
 	});
 
+	m.set_function("interrupt_serial", [](int spawnId) {
+		return InterruptSerial(spawnId);
+	});
+
+	m.set_function("poll_interrupts", [](sol::this_state L) {
+		std::vector<InterruptEvent> events;
+		{
+			std::scoped_lock lock(s_interruptMutex);
+			events.swap(s_interruptEvents);
+		}
+
+		sol::state_view sv(L);
+		sol::table t = sv.create_table(static_cast<int>(events.size()), 0);
+		int i = 1;
+		for (const InterruptEvent& event : events)
+		{
+			sol::table et = sv.create_table(0, 5);
+			et["spellID"] = event.spellId;
+			et["spawnID"] = event.spawnId;
+			et["spellName"] = event.spellName;
+			et["kind"] = event.kind == kInterruptFizzle ? "fizzle" : "interrupt";
+			et["timestamp"] = event.timestampMs;
+			t[i++] = et;
+		}
+		return t;
+	});
+
 	m.set_function("poll_damage", [](sol::this_state L) {
 		std::vector<DamageEvent> events;
 		{
@@ -1537,11 +1654,13 @@ sol::table BuildModuleTable(sol::state_view sv)
 		int i = 1;
 		for (const DamageEvent& event : events)
 		{
-			sol::table et = sv.create_table(0, 9);
+			sol::table et = sv.create_table(0, 11);
 			et["attackerID"] = event.attackerId;
 			et["targetID"] = event.targetId;
 			et["damage"] = event.damage;
 			et["spellID"] = event.spellId;
+			et["spellName"] = std::string(event.spellName);
+			et["source"] = event.source == kDamageSourceToken ? "message" : "hit";
 			et["skill"] = event.skill;
 			et["heal"] = event.heal;
 			et["totalHeal"] = event.totalHeal;
@@ -1582,13 +1701,14 @@ sol::table BuildModuleTable(sol::state_view sv)
 	return m;
 }
 
-} // namespace
-
 FxStats GetFxStats()
 {
 	return { s_fxLastInstances.load(std::memory_order_relaxed), s_fxLastSegments.load(std::memory_order_relaxed),
-		s_lineFX.Ready(), s_lineFX.LastError() };
+		s_lineFX.Ready(), s_lineFX.LastError(), s_lineFX.LastRejectedCount(), s_lineFX.RejectedTotal(),
+		s_lineFX.LastRejectDetail() };
 }
+
+std::atomic<bool> s_renderInBackground{ false };
 
 GfxOptions GetGfxOptions()
 {
@@ -1603,7 +1723,13 @@ GfxOptions GetGfxOptions()
 	o.testRing         = s_fxTest.load(std::memory_order_relaxed);
 	o.gpuEffects       = s_fxEnabled.load(std::memory_order_relaxed);
 	o.damageDebug      = s_dmgDebug.load(std::memory_order_relaxed);
+	o.renderInBackground = s_renderInBackground.load(std::memory_order_relaxed);
 	return o;
+}
+
+bool EqgfxActive()
+{
+	return gbInForeground || s_renderInBackground.load(std::memory_order_relaxed);
 }
 
 void SetGfxOptions(const GfxOptions& opts)
@@ -1618,13 +1744,18 @@ void SetGfxOptions(const GfxOptions& opts)
 	s_fxTest.store(opts.testRing, std::memory_order_relaxed);
 	s_fxEnabled.store(opts.gpuEffects, std::memory_order_relaxed);
 	s_dmgDebug.store(opts.damageDebug, std::memory_order_relaxed);
+	s_renderInBackground.store(opts.renderInBackground, std::memory_order_relaxed);
 }
+
+} // namespace eqgfx
 
 PLUGIN_API bool CreateLuaModule(sol::this_state L, sol::object& outModule)
 {
 	outModule = BuildModuleTable(sol::state_view(L));
 	return true;
 }
+
+namespace eqgfx {
 
 float FxPhaseFor(int spawnId)
 {
@@ -1638,9 +1769,9 @@ float FxPhaseFor(int spawnId)
 struct SeenTimes { float first; float last; };
 static std::unordered_map<int, SeenTimes> s_classFxSeen;
 
-void PulseClassFx()
+void BuildHeavyFx(std::vector<eqgfx::gpu::FxInstance>& out)
 {
-	std::vector<eqgfx::gpu::FxInstance> out;
+	out.clear();
 
 	const FxDriverCfg cfg = s_fxDriver;
 	PlayerClient* me = pLocalPlayer.get();
@@ -1659,8 +1790,9 @@ void PulseClassFx()
 		out.push_back(ix);
 	}
 
-	if (cfg.enabled && me)
+	if (cfg.enabled && me && !SpellFxBonesOnly())
 	{
+		eqgfx::perf::Scope perfScope(eqgfx::perf::Section::ClassFx);
 		const float r2 = cfg.radius * cfg.radius;
 		int taken = 0;
 		const float now = FxClockNow();
@@ -1670,12 +1802,12 @@ void PulseClassFx()
 			if (sp == me)
 				continue;
 
+			if (Get3DDistanceSquared(me->X, me->Y, me->Z, sp->X, sp->Y, sp->Z) > r2)
+				continue;
+
 			const eSpawnType type = GetSpawnType(sp);
 			const bool isPC = (type == PC || type == MERCENARY);
 			if (isPC ? !cfg.includePCs : (type != NPC || !cfg.npcs))
-				continue;
-
-			if (GetDistanceSquared3D(me, sp) > r2)
 				continue;
 
 			const eqgfx::gpu::ClassFx* fx = eqgfx::gpu::FindClassFxById(sp->GetClass());
@@ -1713,15 +1845,20 @@ void PulseClassFx()
 					ix.flags |= eqgfx::gpu::FxFlag_Drift;
 					ix.p5 = 0.3f * motion * (slot % 2 ? -1.0f : 1.0f);
 				}
-				out.push_back(ix);
+				if (!eqgfx::gpu::RealFormEmit(ix, static_cast<int>(sp->SpawnID), now, out))
+					out.push_back(ix);
 			}
 			++taken;
 		}
 		s_fxDriverSpawns.store(static_cast<uint32_t>(taken), std::memory_order_relaxed);
 
-		if ((static_cast<int>(now) % 16) == 0)
+		static float s_seenSweep = 0.0f;
+		if (now - s_seenSweep >= 16.0f || now < s_seenSweep)
+		{
+			s_seenSweep = now;
 			for (auto it = s_classFxSeen.begin(); it != s_classFxSeen.end(); )
 				it = (now - it->second.last > 30.0f) ? s_classFxSeen.erase(it) : std::next(it);
+		}
 	}
 	else
 	{
@@ -1729,13 +1866,37 @@ void PulseClassFx()
 	}
 
 	PulseSpellFx(out);
+	{
+		const size_t attackFrom = out.size();
+		if (!SpellFxBonesOnly())
+			BuildAttackFx(out);
+		eqgfx::gpu::ApplyRealForms(out, attackFrom, FxClockNow());
+	}
+	eqgfx::gpu::PulseDemon(out);
+	eqgfx::gpu::PulseBoneFx(out);
+	eqgfx::gpu::PulseBlood();
+	eqgfx::gpu::PulseMusic(out);
+	eqgfx::gpu::PulseSummons(out);
+}
+
+void PulseClassFx(bool heavy)
+{
+	static std::vector<eqgfx::gpu::FxInstance> out;
+	static std::vector<eqgfx::gpu::FxInstance> heavyOut;
+	out.clear();
 	BuildUnitMarkers(out);
-	BuildAttackFx(out);
 	BuildTargetRing(out);
+	if (heavy)
+		BuildHeavyFx(heavyOut);
+	out.insert(out.end(), heavyOut.begin(), heavyOut.end());
+	if (out.size() > eqgfx::gpu::kMaxInstances)
+		out.resize(eqgfx::gpu::kMaxInstances);
 
 	std::scoped_lock lock(s_fxMutex);
 	s_fxSubmit.swap(out);
 }
+
+} // namespace eqgfx
 
 PLUGIN_API void OnPulse()
 {
@@ -1752,6 +1913,9 @@ PLUGIN_API void OnPulse()
 
 	if (!s_dmgTapInstalled)
 		InstallDamageTap();
+
+	if (!s_tokenTapInstalled)
+		InstallTokenDamageTap();
 
 	PulseCastTap();
 
@@ -1778,15 +1942,22 @@ PLUGIN_API void OnPulse()
 	static uint32_t tick = 0;
 	++tick;
 
-	const bool doHeavy = gbInForeground || (tick % 8) == 0;
+	const bool doHeavy = EqgfxActive();
 
 	if (doHeavy)
 	{
 		PulseHighlights();
-		PulseClassFx();
+		static double s_lastFxPulse = -1.0;
+		const double fxEvery = eqgfx::perf::EffectRateSeconds();
+		const double fxNow = static_cast<double>(EQGetTime()) / 1000.0;
+		const bool heavy = fxEvery <= 0.0 || fxNow - s_lastFxPulse >= fxEvery || fxNow < s_lastFxPulse;
+		if (heavy)
+			s_lastFxPulse = fxNow;
+		PulseClassFx(heavy);
 	}
 
 	PulseUnits();
+	PulseCastInterrupts();
 
 	if ((tick % 64) == 0)
 		RefreshHighlights();
@@ -1807,19 +1978,27 @@ PLUGIN_API void OnRemoveSpawn(PlayerClient* pSpawn)
 		OnHighlightSpawnRemoved(pSpawn->SpawnID);
 		OnUnitSpawnRemoved(pSpawn->SpawnID);
 		OnSpellFxSpawnRemoved(pSpawn->SpawnID);
+		eqgfx::gpu::OnSummonsSpawnRemoved(pSpawn->SpawnID);
+		eqgfx::gpu::OnBoneFxSpawnRemoved(pSpawn->SpawnID);
 	}
 }
+
+namespace eqgfx {
 
 bool ProjectToScreen(float x, float y, float z, float& sx, float& sy)
 {
 	return WorldToScreen(x, y, z, sx, sy);
 }
 
+} // namespace eqgfx
+
 PLUGIN_API void OnCleanUI()  { eqgfx::ui::NativeUiCleanUI(); }
 
 PLUGIN_API bool OnIncomingChat(const char* Line, DWORD Color)
 {
 	eqgfx::ui::NativeUiIncomingChat(Line, Color);
+	eqgfx::unitframes::BuffTypesChat(Line);
+	NoteInterruptLine(Line);
 	return false;
 }
 
@@ -1835,6 +2014,9 @@ PLUGIN_API void OnBeginZone()
 	ForgetHighlights();
 	eqgfx::unitframes::ForgetUnits();
 	ForgetSpellFx();
+	eqgfx::gpu::ForgetBlood();
+	eqgfx::gpu::ForgetMusic();
+	eqgfx::gpu::ForgetSummons();
 	ForgetNametagBatch();
 	TrimParticleGpu();
 	s_classFxSeen.clear();
@@ -1849,6 +2031,7 @@ PLUGIN_API void InitializePlugin()
 	callbacks.CreateDeviceObjects = []() {};
 	callbacks.InvalidateDeviceObjects = []() {
 		s_lineFX.ReleaseDeviceObjects();
+		eqgfx::gpu::ReleaseSummonsDevice();
 		ReleaseNametagBatchDevice();
 		ReleaseParticleGpuDevice();
 		if (!s_showModel.load(std::memory_order_relaxed))
@@ -1866,10 +2049,12 @@ PLUGIN_API void InitializePlugin()
 	eqgfx::settings::Global().Open(configDir / "MQEQGFX.json", INIFileName);
 
 	InstallCastTap();
+	eqgfx::perf::Load();
 	LoadGfxSettings();
 	LoadAttackSettings();
 	LoadSpellFxSettings();
 	LoadTargetRingSettings();
+	eqgfx::gpu::LoadBloodSettings();
 	InitUnits();
 	eqgfx::ui::InitNativeUi();
 
@@ -1906,6 +2091,7 @@ PLUGIN_API void ShutdownPlugin()
 		SaveCapture();
 	RemoveSwapCapture();
 	RemoveDamageTap();
+	RemoveTokenDamageTap();
 
 	ClearScene();
 	{
@@ -1947,6 +2133,7 @@ PLUGIN_API void ShutdownPlugin()
 	}
 	s_fxDraw.clear();
 	s_lineFX.ReleaseAll();
+	eqgfx::gpu::ShutdownSummons();
 
 	s_showModel.store(false);
 	s_modelView.ReleaseAll();
@@ -1955,6 +2142,7 @@ PLUGIN_API void ShutdownPlugin()
 	FlushGfxSettings();
 	FlushAttackSettings();
 	FlushTargetRingSettings();
+	eqgfx::gpu::FlushBloodSettings();
 	eqgfx::settings::Global().Close();
 	eqgfx::settings::FlushWrites();
 }

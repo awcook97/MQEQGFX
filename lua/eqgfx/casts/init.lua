@@ -61,6 +61,24 @@ end
 M.cast_seconds = cast_seconds
 
 ---@param id integer
+---@return integer
+local function interrupt_serial(id)
+  if not eqgfx.interrupt_serial then return 0 end
+  return eqgfx.interrupt_serial(id)
+end
+
+---@param timeNow number
+local function mark_interrupts(timeNow)
+  if not eqgfx.interrupt_serial then return end
+  for id, cast in pairs(active) do
+    if not cast.interrupted and eqgfx.interrupt_serial(id) ~= cast.interruptSerial then
+      cast.interrupted, cast.interruptedAt = true, timeNow
+      dbg('cast interrupted (plugin): %s (%s)', cast.casterName, tostring(cast.spellName))
+    end
+  end
+end
+
+---@param id integer
 ---@param casterName string
 ---@param spellID integer|nil
 ---@param spellName string|nil
@@ -71,6 +89,7 @@ local function make_cast(id, casterName, spellID, spellName, isSelf, timeNow)
   local castInfo = types.CastInfo(id, casterName, spellID, spellName,
                                   cast_seconds(spellID), isSelf, timeNow)
   castInfo.spellIcon = spell_icon(spellID)
+  castInfo.interruptSerial = interrupt_serial(id)
   active[id] = castInfo
   return castInfo
 end
@@ -306,6 +325,8 @@ function M.update()
   else
     update_chat(timeNow)
   end
+
+  mark_interrupts(timeNow)
 
   for id, cast in pairs(active) do
     if cast.interrupted then

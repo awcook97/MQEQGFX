@@ -4,21 +4,19 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kBerRage    { { 1.00f, 0.45f, 0.15f, 0.95f }, { 0.70f, 0.02f, 0.02f, 0.90f } };
+static constexpr Pair kBerBlood   { { 0.92f, 0.12f, 0.10f, 0.95f }, { 0.32f, 0.00f, 0.02f, 0.90f } };
+static constexpr Pair kBerAxe     { { 0.95f, 0.96f, 1.00f, 0.95f }, { 0.75f, 0.10f, 0.10f, 0.90f } };
+static constexpr Pair kBerFury    { { 1.00f, 0.90f, 0.40f, 1.00f }, { 1.00f, 0.30f, 0.05f, 0.90f } };
+static constexpr Pair kBerWar     { { 1.00f, 0.78f, 0.45f, 0.95f }, { 0.60f, 0.30f, 0.10f, 0.90f } };
+static constexpr Pair kBerChaos   { { 1.00f, 0.30f, 0.55f, 0.95f }, { 0.40f, 0.05f, 0.35f, 0.85f } };
+static constexpr Pair kBerPhantom { { 1.00f, 0.72f, 0.72f, 0.60f }, { 0.60f, 0.10f, 0.20f, 0.30f } };
+static constexpr Pair kBerJugg    { { 0.85f, 0.85f, 0.90f, 0.95f }, { 0.90f, 0.30f, 0.08f, 0.90f } };
+static constexpr Pair kBerHide    { { 0.80f, 0.58f, 0.36f, 0.95f }, { 0.42f, 0.22f, 0.10f, 0.90f } };
+static constexpr Pair kBerEndur   { { 1.00f, 0.95f, 0.70f, 0.90f }, { 0.95f, 0.50f, 0.20f, 0.75f } };
+static constexpr Pair kBerDark    { { 0.55f, 0.05f, 0.05f, 0.90f }, { 0.10f, 0.00f, 0.00f, 0.85f } };
 
-constexpr Pair kBerRage    { { 1.00f, 0.45f, 0.15f, 0.95f }, { 0.70f, 0.02f, 0.02f, 0.90f } };
-constexpr Pair kBerBlood   { { 0.92f, 0.12f, 0.10f, 0.95f }, { 0.32f, 0.00f, 0.02f, 0.90f } };
-constexpr Pair kBerAxe     { { 0.95f, 0.96f, 1.00f, 0.95f }, { 0.75f, 0.10f, 0.10f, 0.90f } };
-constexpr Pair kBerFury    { { 1.00f, 0.90f, 0.40f, 1.00f }, { 1.00f, 0.30f, 0.05f, 0.90f } };
-constexpr Pair kBerWar     { { 1.00f, 0.78f, 0.45f, 0.95f }, { 0.60f, 0.30f, 0.10f, 0.90f } };
-constexpr Pair kBerChaos   { { 1.00f, 0.30f, 0.55f, 0.95f }, { 0.40f, 0.05f, 0.35f, 0.85f } };
-constexpr Pair kBerPhantom { { 1.00f, 0.72f, 0.72f, 0.60f }, { 0.60f, 0.10f, 0.20f, 0.30f } };
-constexpr Pair kBerJugg    { { 0.85f, 0.85f, 0.90f, 0.95f }, { 0.90f, 0.30f, 0.08f, 0.90f } };
-constexpr Pair kBerHide    { { 0.80f, 0.58f, 0.36f, 0.95f }, { 0.42f, 0.22f, 0.10f, 0.90f } };
-constexpr Pair kBerEndur   { { 1.00f, 0.95f, 0.70f, 0.90f }, { 0.95f, 0.50f, 0.20f, 0.75f } };
-constexpr Pair kBerDark    { { 0.55f, 0.05f, 0.05f, 0.90f }, { 0.10f, 0.00f, 0.00f, 0.85f } };
-
-constexpr uint32_t DARK = OVER;
+static constexpr uint32_t DARK = OVER;
 
 LOOK(kBerTendon, "tendon",
 	G(IM, Glyph_Scythe, 0.7f, 1.2f, 1, 1, GA_PopRoll, 0, FIX, kBerAxe, 0.9f),
@@ -452,6 +450,7 @@ LOOK(kAaVehementRage, "vehement rage",
 	F(IM, FxForm_Spire, 0.8f, 7.0f, 96, 16, 0.8f, 2.8f, 0, FIX, kBerRage, 2.2f, 0.06f),
 	F(IM, FxForm_Orbit, 1.3f, 6.0f, 60, 12, 0, 0, 0, FIX, kBerFury, 2.6f, 0.05f, ADD, 2.5f));
 
+namespace {
 enum Line : int
 {
 	Tendon, Temple, Jarring, Frenzy, Overpowering, AxeGods, AxeAeons, Arc, Insult, Sapping,
@@ -465,8 +464,9 @@ enum Line : int
 	JuggernautSurge, JuggernautResolve, Rampage, RecklessAbandon, SavageSpirit, SelfPreservation,
 	SilentStrikes, SpireJuggernaut, TirelessSprint, UncannyResilience, UntamedRage, VehementRage,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Tendon (snare, bleed)",          &kBerTendon },
 	{ "Temple (stun strike)",           &kBerTemple },
 	{ "Jarring (hate reduction)",       &kBerJarring },
@@ -550,7 +550,7 @@ const LineLook kLines[] = {
 	{ "AA: Vehement Rage",              &kAaVehementRage },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Tendon },       { 1, Scream },       { 2, Temple },      { 3, Jarring },     { 4, BloodAxe },
 	{ 5, Wind },         { 6, Volley },       { 7, Frenzy },      { 8, AxeGods },     { 9, AxeThrow },
 	{ 10, Shared },      { 12, Cleaving },    { 13, Insult },     { 14, Flurry },     { 15, Rejuvenation },
@@ -560,7 +560,7 @@ const GroupLine kNumbered[] = {
 	{ 33, AxeAeons },    { 34, Sapping },     { 35, Disconcerting }, { 36, Alliance }, { 38, Mangling },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Tendon },      { 30, Temple },      { 40, Jarring },    { 60, Volley },     { 70, Frenzy },
 	{ 90, AxeThrow },    { 100, Shared },     { 120, Insult },    { 140, Retaliation }, { 180, Overpowering },
 	{ 200, Vicious },    { 220, Augmented },  { 230, Bloodletting }, { 240, Festering }, { 260, Conditioned },
@@ -568,14 +568,14 @@ const GroupLine kModern[] = {
 	{ 300, Sapping },    { 320, Alliance },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 14001, Tendon },   { 14002, Scream },   { 14003, Temple },  { 14004, Jarring }, { 14005, Berserking },
 	{ 14007, Volley },   { 16008, Wind },     { 35041, BlindRage }, { 38003, CryHavoc },
 	{ 3311, Breather },  { 3411, Breather },  { 3511, Breather }, { 3611, Breather }, { 3737, Breather },
 	{ 3837, Breather },  { 3937, Breather },  { 125010040, Breather }, { 126010040, Breather },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "agony of absolution",        Agony },
 	{ "battle leap",                BattleLeap },
 	{ "binding axe",                BindingAxe },
@@ -625,7 +625,7 @@ const NamedLine kAbilities[] = {
 	{ "untamed rage recursion",     RageProc },
 };
 
-const NamedLine kOldDiscs[] = {
+static const NamedLine kOldDiscs[] = {
 	{ "leg strike",                     Tendon },
 	{ "leg cut",                        Tendon },
 	{ "leg slice",                      Tendon },
@@ -678,7 +678,7 @@ const NamedLine kOldDiscs[] = {
 	{ "tainted axe of hatred",          SummonAxe },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	for (const NamedLine& n : kOldDiscs)
 		if (base == n.name)
@@ -687,8 +687,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return SummonAxe;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& BerserkerCatalogue()
 {

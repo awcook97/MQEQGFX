@@ -26,6 +26,7 @@ struct Material
 	std::string name;
 	std::string diffuseTexture;
 	uint32_t    tint = 0xFFFFFFFF;
+	bool        masked = false;
 };
 
 struct Bone

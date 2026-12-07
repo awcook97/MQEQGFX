@@ -110,6 +110,19 @@ static_assert(sizeof(FxInstance) == 128, "FxInstance must match the HLSL struct"
 inline constexpr uint32_t kMaxSegsPerInstance = 128;
 inline constexpr uint32_t kMaxInstances       = 4096;
 
+enum FxQualityLevel : int
+{
+	FxQuality_Low = 0,
+	FxQuality_Medium,
+	FxQuality_High,
+	FxQuality_Ultra,
+	FxQuality_Count
+};
+
+void SetFxQuality(int level);
+int  FxQuality();
+const char* FxFormName(uint32_t form);
+
 class LineFX
 {
 public:
@@ -129,6 +142,10 @@ public:
 
 	uint32_t    LastSegmentCount() const { return m_lastSegments; }
 	uint32_t    LastInstanceCount() const { return m_lastInstances; }
+	uint32_t    LastRejectedCount() const { return m_lastRejected; }
+	uint64_t    RejectedTotal() const { return m_rejectedTotal; }
+	const char* LastRejectDetail() const { return m_worstReject; }
+	const uint32_t* RejectsByForm() const { return m_rejectByForm; }
 	bool        Ready() const { return m_ready; }
 	const char* LastError() const { return m_error; }
 
@@ -140,6 +157,8 @@ private:
 	bool CreateBuffers();
 	bool EnsureInstanceCapacity(uint32_t count);
 	bool CreateStates();
+	void PrepareInstances(const FxInstance* instances, size_t count, const float viewProj[16],
+		const float camRight[3], float viewW, float viewH, int quality);
 
 	ID3D11Device*             m_device = nullptr;
 	ID3D11DeviceContext*      m_ctx = nullptr;
@@ -167,8 +186,13 @@ private:
 	bool        m_ready = false;
 	const char* m_error = "";
 	char        m_errorBuf[256] = {};
+	std::vector<FxInstance> m_work;
 	uint32_t    m_lastSegments = 0;
 	uint32_t    m_lastInstances = 0;
+	uint32_t    m_lastRejected = 0;
+	uint64_t    m_rejectedTotal = 0;
+	uint32_t    m_rejectByForm[FxForm_Count + 1] = {};
+	char        m_worstReject[192] = {};
 };
 
 } // namespace eqgfx::gpu

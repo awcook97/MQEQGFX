@@ -4,24 +4,22 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
-constexpr Pair kRngFletch  { { 0.98f, 0.95f, 0.85f, 0.95f }, { 0.55f, 0.40f, 0.22f, 0.90f } };
-constexpr Pair kRngHunter  { { 0.72f, 0.88f, 0.40f, 0.95f }, { 0.35f, 0.42f, 0.12f, 0.85f } };
-constexpr Pair kRngMist    { { 0.85f, 0.92f, 0.90f, 0.55f }, { 0.50f, 0.60f, 0.62f, 0.25f } };
-constexpr Pair kRngDew     { { 0.85f, 1.00f, 0.82f, 0.95f }, { 0.40f, 0.85f, 0.95f, 0.80f } };
-constexpr Pair kRngSunlit  { { 1.00f, 0.95f, 0.55f, 0.95f }, { 1.00f, 0.55f, 0.10f, 0.85f } };
-constexpr Pair kRngEmber   { { 1.00f, 0.60f, 0.25f, 0.95f }, { 0.30f, 0.25f, 0.22f, 0.85f } };
-constexpr Pair kRngWolf    { { 0.85f, 0.88f, 0.95f, 0.90f }, { 0.40f, 0.45f, 0.60f, 0.75f } };
-constexpr Pair kRngEagle   { { 1.00f, 0.95f, 0.80f, 0.95f }, { 0.60f, 0.40f, 0.20f, 0.85f } };
-constexpr Pair kRngCheetah { { 1.00f, 0.40f, 0.25f, 0.95f }, { 0.85f, 0.62f, 0.10f, 0.85f } };
-constexpr Pair kRngBee     { { 1.00f, 0.90f, 0.20f, 0.95f }, { 0.35f, 0.25f, 0.05f, 0.90f } };
-constexpr Pair kRngMoss    { { 0.45f, 0.75f, 0.35f, 0.95f }, { 0.15f, 0.30f, 0.10f, 0.90f } };
-constexpr Pair kRngDusk    { { 0.55f, 0.60f, 0.80f, 0.85f }, { 0.10f, 0.10f, 0.25f, 0.75f } };
-constexpr Pair kRngScale   { { 0.45f, 0.62f, 0.45f, 0.95f }, { 0.08f, 0.12f, 0.10f, 0.90f } };
-constexpr Pair kRngBrownie { { 1.00f, 0.85f, 0.95f, 0.95f }, { 0.55f, 0.85f, 0.40f, 0.85f } };
-constexpr Pair kRngSky     { { 0.80f, 0.90f, 1.00f, 0.95f }, { 0.35f, 0.40f, 0.85f, 0.80f } };
-constexpr Pair kRngTawny   { { 1.00f, 0.80f, 0.45f, 0.95f }, { 0.55f, 0.30f, 0.10f, 0.90f } };
+static constexpr Pair kRngFletch  { { 0.98f, 0.95f, 0.85f, 0.95f }, { 0.55f, 0.40f, 0.22f, 0.90f } };
+static constexpr Pair kRngHunter  { { 0.72f, 0.88f, 0.40f, 0.95f }, { 0.35f, 0.42f, 0.12f, 0.85f } };
+static constexpr Pair kRngMist    { { 0.85f, 0.92f, 0.90f, 0.55f }, { 0.50f, 0.60f, 0.62f, 0.25f } };
+static constexpr Pair kRngDew     { { 0.85f, 1.00f, 0.82f, 0.95f }, { 0.40f, 0.85f, 0.95f, 0.80f } };
+static constexpr Pair kRngSunlit  { { 1.00f, 0.95f, 0.55f, 0.95f }, { 1.00f, 0.55f, 0.10f, 0.85f } };
+static constexpr Pair kRngEmber   { { 1.00f, 0.60f, 0.25f, 0.95f }, { 0.30f, 0.25f, 0.22f, 0.85f } };
+static constexpr Pair kRngWolf    { { 0.85f, 0.88f, 0.95f, 0.90f }, { 0.40f, 0.45f, 0.60f, 0.75f } };
+static constexpr Pair kRngEagle   { { 1.00f, 0.95f, 0.80f, 0.95f }, { 0.60f, 0.40f, 0.20f, 0.85f } };
+static constexpr Pair kRngCheetah { { 1.00f, 0.40f, 0.25f, 0.95f }, { 0.85f, 0.62f, 0.10f, 0.85f } };
+static constexpr Pair kRngBee     { { 1.00f, 0.90f, 0.20f, 0.95f }, { 0.35f, 0.25f, 0.05f, 0.90f } };
+static constexpr Pair kRngMoss    { { 0.45f, 0.75f, 0.35f, 0.95f }, { 0.15f, 0.30f, 0.10f, 0.90f } };
+static constexpr Pair kRngDusk    { { 0.55f, 0.60f, 0.80f, 0.85f }, { 0.10f, 0.10f, 0.25f, 0.75f } };
+static constexpr Pair kRngScale   { { 0.45f, 0.62f, 0.45f, 0.95f }, { 0.08f, 0.12f, 0.10f, 0.90f } };
+static constexpr Pair kRngBrownie { { 1.00f, 0.85f, 0.95f, 0.95f }, { 0.55f, 0.85f, 0.40f, 0.85f } };
+static constexpr Pair kRngSky     { { 0.80f, 0.90f, 1.00f, 0.95f }, { 0.35f, 0.40f, 0.85f, 0.80f } };
+static constexpr Pair kRngTawny   { { 1.00f, 0.80f, 0.45f, 0.95f }, { 0.55f, 0.30f, 0.10f, 0.90f } };
 
 LOOK(kRngBalm, "balm",
 	G(IM, Glyph_Leaf, 0.9f, 8.5f, 4, 1, GA_Drop, 0, FIX, kNature, 2.2f),
@@ -516,6 +514,7 @@ LOOK(kAaSynergy, "outrider's synergy",
 	G(IM, Glyph_Star, 0.4f, 6.8f, 4, 1, GA_PopAscend, 0, FIX, kRngHunter, 1.2f),
 	F(IM, FxForm_Ring, 1.0f, 3.0f, 32, 0, 2.0f, 1.0f, 0.8f, FIX, kRngHunter, 1.0f, 0.04f, COMET));
 
+namespace {
 enum Line : int
 {
 	Balm, Spring, Desperate, Lingering, Summer, SummerBurn, SummerSplash, Vigor, Wind, Ash,
@@ -531,8 +530,9 @@ enum Line : int
 	AaImbued, AaOutriderAccuracy, AaOutriderEvasion, AaPackHunt, AaSpiritWolf, AaCheetah,
 	AaSilentStrikes, AaSpire, AaSpiritEagle, AaUnity, AaHeavyArrow, AaHuntersFury, AaSynergy,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Balm (heal)",                    &kRngBalm },
 	{ "Spring (heal)",                  &kRngSpring },
 	{ "Desperate (emergency heal)",     &kRngDesperate },
@@ -630,7 +630,7 @@ const LineLook kLines[] = {
 	{ "AA: Outrider's Synergy (proc)",  &kAaSynergy },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Balm },         { 1, ShieldOf },     { 2, JoltKick },     { 3, Swarm },        { 4, Spring },
 	{ 5, Strength },     { 6, Wind },         { 7, Drifting },     { 8, Predator },     { 9, Ash },
 	{ 10, Heartshot },   { 11, Summer },      { 12, Skin },        { 13, Protection },  { 14, Blades },
@@ -644,7 +644,7 @@ const GroupLine kNumbered[] = {
 	{ 54, Enrichment },  { 55, Alliance },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Balm },        { 20, ShieldOf },    { 30, JoltKick },    { 40, Swarm },       { 50, Spring },
 	{ 60, Strength },    { 70, Wind },        { 80, Drifting },    { 90, Predator },    { 100, Ash },
 	{ 110, Heartshot },  { 120, Summer },     { 121, SummerBurn }, { 122, SummerSplash }, { 130, Skin },
@@ -656,7 +656,7 @@ const GroupLine kModern[] = {
 	{ 460, Discipline }, { 470, Fusillade },  { 480, Enrichment }, { 490, Alliance },   { 530, Shot },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 4001, Balm },       { 4002, ShieldOf },   { 4004, JoltKick },   { 4005, Swarm },      { 4006, Spring },
 	{ 4008, Strength },   { 4010, Wind },       { 4012, Drifting },   { 4013, Predator },   { 4014, Ash },
 	{ 4015, Heartshot },  { 4016, Summer },     { 4018, Skin },       { 4019, Protection }, { 4020, Blades },
@@ -666,7 +666,7 @@ const GroupLine kOther[] = {
 	{ 3837, Breather },   { 3937, Breather },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "auspice of the hunter",                AaAuspice },
 	{ "bind sight",                           AaBindSight },
 	{ "bulwark of the brownies",              AaBrownies },
@@ -720,7 +720,7 @@ const NamedLine kAbilities[] = {
 	{ "outrider's synergy strike",            AaSynergy },
 };
 
-const NamedLine kClassic[] = {
+static const NamedLine kClassic[] = {
 	{ "salve",                  Balm },         { "minor healing",          Balm },
 	{ "light healing",          Balm },         { "healing",                Balm },
 	{ "greater healing",        Balm },         { "chloroblast",            Balm },
@@ -776,7 +776,7 @@ const NamedLine kClassic[] = {
 	{ "elddar's grasp",         Roots },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	for (const NamedLine& c : kClassic)
 		if (base == c.name)
@@ -796,8 +796,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return HuntProc;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& RangerCatalogue()
 {

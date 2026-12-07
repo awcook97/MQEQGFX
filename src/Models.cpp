@@ -1,9 +1,11 @@
+#include "ui/MissingBuffs.h"
 #include "MQEQGFX.h"
 #include "SettingsFile.h"
 #include "ui/NativeUi.h"
 
 #include "model/pfs.h"
 #include "model/wld.h"
+#include "Detours.h"
 
 #include <imgui.h>
 
@@ -12,6 +14,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+
+namespace eqgfx {
 
 std::mutex             s_capMutex;
 std::vector<MatEvent>  s_matEvents;
@@ -27,26 +31,24 @@ eqgfx::render::ModelView s_modelView;
 std::atomic<bool>        s_showModel{ false };
 std::atomic<bool>        s_reloadModel{ false };
 
-namespace {
+static std::mutex                     s_modelMutex;
+static eqgfx::eqg::Model              s_pendingModel;
+static std::vector<eqgfx::dds::Image> s_pendingTextures;
+static bool                           s_modelDirty = false;
 
-std::mutex                     s_modelMutex;
-eqgfx::eqg::Model              s_pendingModel;
-std::vector<eqgfx::dds::Image> s_pendingTextures;
-bool                           s_modelDirty = false;
+static std::atomic<int>         s_headYawDeg{ 0 };
+static std::atomic<int>         s_headPitchDeg{ 0 };
+static std::atomic<int>         s_headRollDeg{ 180 };
+static std::atomic<int>         s_headDzMilli{ 500 };
 
-std::atomic<int>         s_headYawDeg{ 0 };
-std::atomic<int>         s_headPitchDeg{ 0 };
-std::atomic<int>         s_headRollDeg{ 180 };
-std::atomic<int>         s_headDzMilli{ 500 };
-
-std::string NormMat(std::string s)
+static std::string NormMat(std::string s)
 {
 	for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	if (s.size() > 4 && s.compare(s.size() - 4, 4, "_mdf") == 0) s.erase(s.size() - 4);
 	return s;
 }
 
-bool BufContains(const std::vector<uint8_t>& b, const char* needle)
+static bool BufContains(const std::vector<uint8_t>& b, const char* needle)
 {
 	size_t n = std::strlen(needle);
 	if (b.size() < n) return false;
@@ -55,7 +57,7 @@ bool BufContains(const std::vector<uint8_t>& b, const char* needle)
 	return false;
 }
 
-void AppendModel(eqgfx::eqg::Model& dst, std::vector<eqgfx::dds::Image>& dstTex,
+static void AppendModel(eqgfx::eqg::Model& dst, std::vector<eqgfx::dds::Image>& dstTex,
 	const eqgfx::eqg::Model& src, const std::vector<eqgfx::dds::Image>& srcTex)
 {
 	uint32_t vbase = static_cast<uint32_t>(dst.vertices.size());
@@ -79,7 +81,7 @@ void AppendModel(eqgfx::eqg::Model& dst, std::vector<eqgfx::dds::Image>& dstTex,
 	}
 }
 
-int LoadArmorOverlay(const std::string& dir, const std::string& code, const std::string& type,
+static int LoadArmorOverlay(const std::string& dir, const std::string& code, const std::string& type,
 	eqgfx::eqg::Model& model, std::vector<eqgfx::dds::Image>& textures)
 {
 	eqgfx::pfs::Archive a;
@@ -124,7 +126,7 @@ int LoadArmorOverlay(const std::string& dir, const std::string& code, const std:
 	return merged;
 }
 
-int RegionToSlot(const std::string& rr)
+static int RegionToSlot(const std::string& rr)
 {
 	if (rr == "ch") return 1;
 	if (rr == "ua") return 2;
@@ -135,12 +137,12 @@ int RegionToSlot(const std::string& rr)
 	return -1;
 }
 
-int ArmorTypeToMaterial(uint32_t armorType)
+static int ArmorTypeToMaterial(uint32_t armorType)
 {
 	return (armorType <= 9) ? static_cast<int>(armorType) : -1;
 }
 
-void ApplyEquipmentArmor(PlayerClient* subj, const std::string& code, eqgfx::pfs::Archive* globalChr,
+static void ApplyEquipmentArmor(PlayerClient* subj, const std::string& code, eqgfx::pfs::Archive* globalChr,
 	eqgfx::pfs::Archive& baseArc, eqgfx::eqg::Model& model, std::vector<eqgfx::dds::Image>& textures,
 	std::string& report)
 {
@@ -199,7 +201,7 @@ void ApplyEquipmentArmor(PlayerClient* subj, const std::string& code, eqgfx::pfs
 	}
 }
 
-bool ApplyCapturedAppearance(const std::string&, eqgfx::pfs::Archive& bodyArc,
+static bool ApplyCapturedAppearance(const std::string&, eqgfx::pfs::Archive& bodyArc,
 	eqgfx::pfs::Archive* globalChr, eqgfx::eqg::Model& model,
 	std::vector<eqgfx::dds::Image>& textures)
 {
@@ -239,7 +241,7 @@ bool ApplyCapturedAppearance(const std::string&, eqgfx::pfs::Archive& bodyArc,
 	return true;
 }
 
-bool LoadSubjectModel(eqgfx::eqg::Model& model, std::vector<eqgfx::dds::Image>& textures,
+static bool LoadSubjectModel(eqgfx::eqg::Model& model, std::vector<eqgfx::dds::Image>& textures,
 	std::string& src, std::string& note, const std::string& armorType = "",
 	std::string* equipReport = nullptr)
 {
@@ -416,8 +418,6 @@ bool LoadSubjectModel(eqgfx::eqg::Model& model, std::vector<eqgfx::dds::Image>& 
 	return true;
 }
 
-} // namespace
-
 void DumpCharCommand()
 {
 	PlayerClient* subj = pTarget.get();
@@ -487,17 +487,15 @@ void DumpModelCommand()
 			(i < textures.size() && textures[i].valid()) ? "\ag[ok]\ax" : "");
 }
 
-namespace {
-
-bool IsLocalActor(void* self)
+static bool IsLocalActor(void* self)
 {
 	PlayerClient* me = pLocalPlayer.get();
 	return me && static_cast<void*>(me->mActorClient.pActor) == self;
 }
 
-std::string s_captureOwner;
+static std::string s_captureOwner;
 
-std::string LocalOwnerKey()
+static std::string LocalOwnerKey()
 {
 	PlayerClient* me = pLocalPlayer.get();
 	if (!me || !pEverQuestInfo)
@@ -505,7 +503,7 @@ std::string LocalOwnerKey()
 	return std::string(GetServerShortName()) + "_" + me->Name;
 }
 
-void NoteCaptureOwner()
+static void NoteCaptureOwner()
 {
 	const std::string owner = LocalOwnerKey();
 	if (owner.empty() || owner == s_captureOwner)
@@ -519,7 +517,7 @@ void NoteCaptureOwner()
 	s_captureOwner = owner;
 }
 
-void RecordReplaceMaterial(const char* a, const char* b, uint32_t tint)
+static void RecordReplaceMaterial(const char* a, const char* b, uint32_t tint)
 {
 	if (!a || !b) return;
 	std::scoped_lock lk(s_capMutex);
@@ -532,7 +530,7 @@ void RecordReplaceMaterial(const char* a, const char* b, uint32_t tint)
 	if (PlayerClient* me = pLocalPlayer.get()) s_captureActorDef = me->mActorClient.ActorDef;
 }
 
-void RecordHead(const char* mesh, uint32_t tint)
+static void RecordHead(const char* mesh, uint32_t tint)
 {
 	std::scoped_lock lk(s_capMutex);
 	NoteCaptureOwner();
@@ -597,18 +595,18 @@ public:
 	}
 };
 
-constexpr size_t kVtReplaceMaterial = 0x1d0;
-constexpr size_t kVtSwapBody        = 0x290;
-constexpr size_t kVtSwapHead        = 0x2a0;
-constexpr size_t kVtSwapMaterials   = 0x4a0;
+static constexpr size_t kVtReplaceMaterial = 0x1d0;
+static constexpr size_t kVtSwapBody        = 0x290;
+static constexpr size_t kVtSwapHead        = 0x2a0;
+static constexpr size_t kVtSwapMaterials   = 0x4a0;
 
-uintptr_t s_replaceMatAddr = 0;
-uintptr_t s_swapBodyAddr = 0;
-uintptr_t s_swapHeadAddr = 0;
-uintptr_t s_swapMatAddr = 0;
-bool      s_captureFailed = false;
+static uintptr_t s_replaceMatAddr = 0;
+static uintptr_t s_swapBodyAddr = 0;
+static uintptr_t s_swapHeadAddr = 0;
+static uintptr_t s_swapMatAddr = 0;
+static bool      s_captureFailed = false;
 
-bool IsExecutableCode(uintptr_t address)
+static bool IsExecutableCode(uintptr_t address)
 {
 	MEMORY_BASIC_INFORMATION mbi = {};
 	if (!address || VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi)) != sizeof(mbi))
@@ -617,14 +615,12 @@ bool IsExecutableCode(uintptr_t address)
 	return mbi.State == MEM_COMMIT && (mbi.Protect & kExecutable) != 0;
 }
 
-std::string CaptureFilePath(const std::string& owner, const std::string& actorDef)
+static std::string CaptureFilePath(const std::string& owner, const std::string& actorDef)
 {
 	std::string tag = owner + "_" + (actorDef.empty() ? "unknown" : actorDef);
 	for (char& c : tag) { if (!std::isalnum(static_cast<unsigned char>(c))) c = '_'; else c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
 	return (eqgfx::settings::LooksDir() / (tag + ".json")).string();
 }
-
-} // namespace
 
 bool InstallSwapCapture(bool auto_)
 {
@@ -832,11 +828,18 @@ void SkinModel(const eqgfx::eqg::Model& base, const std::vector<std::array<float
 	}
 }
 
+} // namespace eqgfx
+
+using namespace eqgfx;
+
 PLUGIN_API void OnUpdateImGui()
 {
-	eqgfx::ui::DrawNativeUi();
+	if (EqgfxActive())
+	{
+		eqgfx::ui::DrawNativeUi();
+		DrawAttackOverlay();
+	}
 	DrawUnitsUI();
-	DrawAttackOverlay();
 	DrawDebugWindow();
 
 	static eqgfx::eqg::Model rtBase;

@@ -1,6 +1,7 @@
 #include "../MQEQGFX.h"
 
 #include "../PatternScan.h"
+#include "../Detours.h"
 #include "../Signatures.h"
 
 #include "eqlib/graphics/Actors.h"
@@ -9,6 +10,7 @@
 #include "eqlib/graphics/MathInterface.h"
 #include "eqlib/graphics/ParticleSystemInterface.h"
 #include "eqlib/graphics/Render.h"
+#include "../gpu/StateGuard.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -22,9 +24,9 @@
 #include <unordered_map>
 #include <vector>
 
-namespace {
+namespace eqgfx {
 
-template <class T> void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
+using gpu::SafeRelease;
 
 struct GpuEmitter
 {
@@ -89,9 +91,9 @@ struct GroupInfo
 	bool  fog, flipV;
 };
 
-constexpr int kGateSentinel = 0x7EEDFACE;
+static constexpr int kGateSentinel = 0x7EEDFACE;
 
-const char* kShader = R"(
+static const char* kShader = R"(
 struct Particle
 {
 	float3 origin; float3 axis0; float3 axis1; float3 axis2;
@@ -343,86 +345,74 @@ float4 PSMain(VSOut i) : SV_Target
 }
 )";
 
-std::atomic<bool> s_enabled{ false };
-uintptr_t s_processFrameAddr = 0;
-bool      s_scanned = false;
-const char* s_failReason = "";
+static std::atomic<bool> s_enabled{ true };
+static uintptr_t s_processFrameAddr = 0;
+static bool      s_scanned = false;
+static const char* s_failReason = "";
 
-constexpr const char* kUnsupported = "not supported on this client version";
-constexpr const char* kConflict    = "conflicts with another plugin";
+static bool     s_frameValid = false;
+static uint32_t s_frameDtMs = 0;
+static Camera   s_cam = {};
+static float    s_fogStart = 0.0f, s_fogRange = 0.0f, s_fogDensity = 0.0f;
 
-void Unsupported(const char* detail)
-{
-	DebugSpewAlwaysFile("MQEQGFX: gpu particles: %s", detail);
-	s_failReason = kUnsupported;
-}
+static constexpr float kPosLimit = 1.0e5f;
+static constexpr float kSizeLimit = 1.0e4f;
+static uint32_t                s_rejected = 0;
+static std::vector<CParticle>  s_particles;
+static std::vector<uint32_t>   s_emitterOf;
+static std::vector<GpuEmitter> s_emitters;
+static std::vector<SlotDraw>   s_draws;
+static bool s_needNativeFrame = false;
 
-void Conflict(const char* detail)
-{
-	DebugSpewAlwaysFile("MQEQGFX: gpu particles: %s", detail);
-	s_failReason = kConflict;
-}
+static ID3D11Device*             s_device = nullptr;
+static ID3D11DeviceContext*      s_ctx = nullptr;
+static ID3D11VertexShader*       s_vs = nullptr;
+static ID3D11PixelShader*        s_ps = nullptr;
+static ID3D11Buffer*             s_frameCB = nullptr;
+static ID3D11Buffer*             s_drawCB = nullptr;
+static ID3D11Buffer*             s_particleBuf = nullptr;
+static ID3D11ShaderResourceView* s_particleSrv = nullptr;
+static ID3D11Buffer*             s_indexBuf = nullptr;
+static ID3D11ShaderResourceView* s_indexSrv = nullptr;
+static ID3D11Buffer*             s_emitterBuf = nullptr;
+static ID3D11ShaderResourceView* s_emitterSrv = nullptr;
+static ID3D11Buffer*             s_trigBuf = nullptr;
+static ID3D11ShaderResourceView* s_trigSrv = nullptr;
+static ID3D11BlendState*         s_blendAlpha = nullptr;
+static ID3D11BlendState*         s_blendAdd = nullptr;
+static ID3D11DepthStencilState*  s_depthRead = nullptr;
+static ID3D11DepthStencilState*  s_depthWrite = nullptr;
+static ID3D11RasterizerState*    s_raster = nullptr;
+static ID3D11SamplerState*       s_sampler = nullptr;
+static uint32_t s_particleCap = 0, s_emitterCap = 0;
+static constexpr uint32_t kMinCapacity = 1024;
+static constexpr uint64_t kShrinkAfterMs = 5000;
+static constexpr uint64_t kOverBudgetMs = 3000;
+static constexpr uint64_t kDrawFailedMs = 3000;
+static constexpr uint64_t kTextureRetryMs = 2000;
+static constexpr size_t   kMaxTextureRetries = 4096;
+static std::unordered_map<const CEmitterDefSlot*, uint64_t> s_textureRetryAt;
+static std::atomic<int>  s_budget{ kDefaultParticleBudget };
+static std::atomic<bool> s_trimRequested{ false };
+static uint64_t s_lowSinceMs = 0;
+static uint64_t s_overBudgetUntilMs = 0;
+static uint64_t s_drawFailedUntilMs = 0;
+static uint64_t s_lastUploadMs = 0;
+static bool     s_ready = false;
+static ID3D11Device* s_failedDevice = nullptr;
 
-bool     s_frameValid = false;
-uint32_t s_frameDtMs = 0;
-Camera   s_cam = {};
-float    s_fogStart = 0.0f, s_fogRange = 0.0f, s_fogDensity = 0.0f;
+static std::thread       s_compileThread;
+static std::atomic<bool> s_compileDone{ false };
+static bool              s_compileStarted = false;
+static std::string       s_vsCode, s_psCode, s_compileError;
 
-std::vector<CParticle>  s_particles;
-std::vector<uint32_t>   s_emitterOf;
-std::vector<GpuEmitter> s_emitters;
-std::vector<SlotDraw>   s_draws;
-bool s_needNativeFrame = false;
-
-ID3D11Device*             s_device = nullptr;
-ID3D11DeviceContext*      s_ctx = nullptr;
-ID3D11VertexShader*       s_vs = nullptr;
-ID3D11PixelShader*        s_ps = nullptr;
-ID3D11Buffer*             s_frameCB = nullptr;
-ID3D11Buffer*             s_drawCB = nullptr;
-ID3D11Buffer*             s_particleBuf = nullptr;
-ID3D11ShaderResourceView* s_particleSrv = nullptr;
-ID3D11Buffer*             s_indexBuf = nullptr;
-ID3D11ShaderResourceView* s_indexSrv = nullptr;
-ID3D11Buffer*             s_emitterBuf = nullptr;
-ID3D11ShaderResourceView* s_emitterSrv = nullptr;
-ID3D11Buffer*             s_trigBuf = nullptr;
-ID3D11ShaderResourceView* s_trigSrv = nullptr;
-ID3D11BlendState*         s_blendAlpha = nullptr;
-ID3D11BlendState*         s_blendAdd = nullptr;
-ID3D11DepthStencilState*  s_depthRead = nullptr;
-ID3D11DepthStencilState*  s_depthWrite = nullptr;
-ID3D11RasterizerState*    s_raster = nullptr;
-ID3D11SamplerState*       s_sampler = nullptr;
-uint32_t s_particleCap = 0, s_emitterCap = 0;
-constexpr uint32_t kMinCapacity = 1024;
-constexpr uint64_t kShrinkAfterMs = 5000;
-constexpr uint64_t kOverBudgetMs = 3000;
-constexpr uint64_t kDrawFailedMs = 3000;
-constexpr uint64_t kTextureRetryMs = 2000;
-constexpr size_t   kMaxTextureRetries = 4096;
-std::unordered_map<const CEmitterDefSlot*, uint64_t> s_textureRetryAt;
-std::atomic<int>  s_budget{ kDefaultParticleBudget };
-std::atomic<bool> s_trimRequested{ false };
-uint64_t s_lowSinceMs = 0;
-uint64_t s_overBudgetUntilMs = 0;
-uint64_t s_drawFailedUntilMs = 0;
-uint64_t s_lastUploadMs = 0;
-bool     s_ready = false;
-ID3D11Device* s_failedDevice = nullptr;
-
-std::thread       s_compileThread;
-std::atomic<bool> s_compileDone{ false };
-bool              s_compileStarted = false;
-std::string       s_vsCode, s_psCode, s_compileError;
-
-CMath* MathTables()
+static CMath* MathTables()
 {
 	SGraphicsEngine* engine = pGraphicsEngine.get();
 	return engine ? static_cast<CMath*>(engine->pMath) : nullptr;
 }
 
-bool TablesMatchEngine(CMath* math)
+static bool TablesMatchEngine(CMath* math)
 {
 	for (int i = 0; i < 512; ++i)
 	{
@@ -433,7 +423,7 @@ bool TablesMatchEngine(CMath* math)
 	return true;
 }
 
-Camera BuildCamera(const CCamera* c)
+static Camera BuildCamera(const CCamera* c)
 {
 	Camera cam;
 	cam.left = c->left;
@@ -460,10 +450,10 @@ Camera BuildCamera(const CCamera* c)
 	return cam;
 }
 
-float Dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-float Length(const float* v) { return std::sqrt(Dot(v, v)); }
+static float Dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static float Length(const float* v) { return std::sqrt(Dot(v, v)); }
 
-void GroupsOf(CParticleSystem* ps, const Camera& cam, float fogRange, GroupInfo out[4])
+static void GroupsOf(CParticleSystem* ps, const Camera& cam, float fogRange, GroupInfo out[4])
 {
 	const float nearFar = std::min(cam.farClip, 250.0f);
 	out[0] = { &ps->spells, ps->nearClipSpells, nearFar, false, false };
@@ -472,13 +462,13 @@ void GroupsOf(CParticleSystem* ps, const Camera& cam, float fogRange, GroupInfo 
 	out[3] = { &ps->spellEmitters, ps->nearClipFogged, cam.farClip, fogRange > 0.0f, true };
 }
 
-ID3D11ShaderResourceView* SlotSrv(const CEmitterDefSlot* slot)
+static ID3D11ShaderResourceView* SlotSrv(const CEmitterDefSlot* slot)
 {
 	auto* texture = static_cast<eqlib::Direct3DTexture9*>(slot->texture);
 	return texture ? texture->GetShaderResourceView() : nullptr;
 }
 
-bool HasParticles(const CEmitterDefSlot* slot)
+static bool HasParticles(const CEmitterDefSlot* slot)
 {
 	for (const CEmitter* em = slot->emitters; em; em = em->pNext)
 		if (em->head != em->tail)
@@ -486,7 +476,7 @@ bool HasParticles(const CEmitterDefSlot* slot)
 	return false;
 }
 
-bool AwaitingTexture(const CEmitterDefSlot* slot, uint64_t now)
+static bool AwaitingTexture(const CEmitterDefSlot* slot, uint64_t now)
 {
 	uint64_t& retryAt = s_textureRetryAt[slot];
 	if (now < retryAt)
@@ -495,7 +485,7 @@ bool AwaitingTexture(const CEmitterDefSlot* slot, uint64_t now)
 	return true;
 }
 
-bool AllTexturesReady(CParticleSystem* ps)
+static bool AllTexturesReady(CParticleSystem* ps)
 {
 	if (s_textureRetryAt.size() > kMaxTextureRetries)
 		s_textureRetryAt.clear();
@@ -517,19 +507,19 @@ bool AllTexturesReady(CParticleSystem* ps)
 struct EmitterScalars { float renderScale = 1.0f, actorAlpha = 1.0f; };
 
 using PointFloatFn = float(*)(const CParticlePointInterface*);
-PointFloatFn s_pointAlpha = nullptr;
-PointFloatFn s_pointScale = nullptr;
+static PointFloatFn s_pointAlpha = nullptr;
+static PointFloatFn s_pointScale = nullptr;
 
-float Length(const CVector4& row)
+static float Length(const CVector4& row)
 {
 	return std::sqrt(row.X * row.X + row.Y * row.Y + row.Z * row.Z);
 }
 
-EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
+static EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
 {
 	EmitterScalars r;
 	const bool scaleByActor = def->scaleByActor == 1;
-	if (scaleByActor && !em->pActor && !em->pAttachObj)
+	if (scaleByActor && !em->pActor && !em->pAttachPoint)
 		r.renderScale = em->scale;
 
 	if (CActor* actor = em->pActor)
@@ -540,16 +530,15 @@ EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
 				r.renderScale = root->GetScaleFactor() * actor->GetParticleScaleFactor();
 	}
 
-	if (!em->pBone)
+	if (!em->pAttachBone)
 	{
 		if (!em->pActor || !em->pActor->IsParticleCloud())
 		{
-			if (CParticlePointInterface* point = em->pAttachObj)
+			if (CParticlePointInterface* point = em->pAttachPoint)
 			{
 				r.actorAlpha = s_pointAlpha(point);
 				if (scaleByActor)
-					if (const CMatrix44* m = point->GetWorldMatrix())
-						r.renderScale = s_pointScale(point) * Length(m->row[0]);
+					r.renderScale = s_pointScale(point) * Length(point->GetWorldSpaceMatrix().row[0]);
 			}
 		}
 		else if (CActor* root = em->pActor->GetRootActor())
@@ -557,22 +546,22 @@ EmitterScalars ScalarsFor(const CEmitter* em, const SEmitterDefinition* def)
 	}
 	else
 	{
-		if (CActor* parent = em->pBone->GetParentActor())
+		if (CActor* parent = em->pAttachBone->GetParentActor())
 			if (CActor* root = parent->GetRootActor())
 				r.actorAlpha = root->GetAlpha();
 		if (scaleByActor)
-			r.renderScale = Length(em->pBone->m_attachmentMatrix.row[0]);
+			r.renderScale = Length(em->pAttachBone->m_attachmentMatrix.row[0]);
 	}
 	return r;
 }
 
-bool AttachRows(const CEmitter* em, float rows[3][3])
+static bool AttachRows(const CEmitter* em, float rows[3][3])
 {
 	const CMatrix44* m = nullptr;
-	if (em->pAttachObj)
-		m = em->pAttachObj->GetWorldMatrix();
-	else if (em->pBone)
-		m = &em->pBone->m_attachmentMatrix;
+	if (em->pAttachPoint)
+		m = &em->pAttachPoint->GetWorldSpaceMatrix();
+	else if (em->pAttachBone)
+		m = &em->pAttachBone->m_attachmentMatrix;
 	else if (em->pActor)
 		m = em->pActor->GetPositionMatrix();
 	if (!m)
@@ -586,7 +575,7 @@ bool AttachRows(const CEmitter* em, float rows[3][3])
 	return true;
 }
 
-float AxisAngle(const CEmitter* em, int mode, const Camera& cam)
+static float AxisAngle(const CEmitter* em, int mode, const Camera& cam)
 {
 	float rows[3][3] = {};
 	if (!AttachRows(em, rows))
@@ -601,7 +590,7 @@ float AxisAngle(const CEmitter* em, int mode, const Camera& cam)
 		for (float& d : dir)
 			d /= dl;
 
-	const float d0[3] = { em->position[0] - cam.pos[0], em->position[1] - cam.pos[1], em->position[2] - cam.pos[2] };
+	const float d0[3] = { em->Position.X - cam.pos[0], em->Position.Y - cam.pos[1], em->Position.Z - cam.pos[2] };
 	const float d1[3] = { d0[0] + dir[0], d0[1] + dir[1], d0[2] + dir[2] };
 	const float r0 = 1.0f / Dot(d0, cam.ew);
 	const float r1 = 1.0f / Dot(d1, cam.ew);
@@ -620,11 +609,11 @@ float AxisAngle(const CEmitter* em, int mode, const Camera& cam)
 	return (angle / 6.2831855f) * 512.0f;
 }
 
-bool EmitterVisible(const CEmitter* em, const SEmitterDefinition* def, const Camera& cam, float nearClip, float farClip)
+static bool EmitterVisible(const CEmitter* em, const SEmitterDefinition* def, const Camera& cam, float nearClip, float farClip)
 {
 	if (!(def->particleLifetime <= 2000.0f && def->particleLifetime != 2000.0f))
 		return true;
-	const float d[3] = { em->position[0] - cam.pos[0], em->position[1] - cam.pos[1], em->position[2] - cam.pos[2] };
+	const float d[3] = { em->Position.X - cam.pos[0], em->Position.Y - cam.pos[1], em->Position.Z - cam.pos[2] };
 	const float w = Dot(d, cam.ew);
 	const float r = em->boundRadius;
 	if (!(nearClip <= r + w + 10.0f) || !((w - 10.0f) - r <= farClip))
@@ -636,7 +625,26 @@ bool EmitterVisible(const CEmitter* em, const SEmitterDefinition* def, const Cam
 	return cam.left <= allowance + sx + spread && (sx - allowance) - spread <= cam.right;
 }
 
-void AppendParticles(const CParticle* first, const CParticle* last, uint32_t emitterIndex, size_t budget, bool& truncated)
+static bool SaneParticle(const CParticle& p)
+{
+	const float shape[] = { p.axis0[0], p.axis0[1], p.axis0[2], p.axis1[0], p.axis1[1], p.axis1[2],
+		p.axis2[0], p.axis2[1], p.axis2[2], p.height, p.radius, p.radialDirCos, p.radialDirSin,
+		p.heightSize, p.width };
+	for (float v : shape)
+		if (!std::isfinite(v))
+			return false;
+	for (int c = 0; c < 3; ++c)
+	{
+		if (!std::isfinite(p.origin[c]) || !std::isfinite(p.drift[c]))
+			return false;
+		if (std::fabs(p.origin[c]) > kPosLimit || std::fabs(p.drift[c]) > kPosLimit)
+			return false;
+	}
+	return std::fabs(p.heightSize) <= kSizeLimit && std::fabs(p.width) <= kSizeLimit
+		&& std::fabs(p.height) <= kSizeLimit && std::fabs(p.radius) <= kSizeLimit;
+}
+
+static void AppendParticles(const CParticle* first, const CParticle* last, uint32_t emitterIndex, size_t budget, bool& truncated)
 {
 	if (last <= first)
 		return;
@@ -647,27 +655,36 @@ void AppendParticles(const CParticle* first, const CParticle* last, uint32_t emi
 		count = room;
 		truncated = true;
 	}
-	s_particles.insert(s_particles.end(), first, first + count);
-	s_emitterOf.insert(s_emitterOf.end(), count, emitterIndex);
+	for (size_t i = 0; i < count; ++i)
+	{
+		if (!SaneParticle(first[i]))
+		{
+			++s_rejected;
+			continue;
+		}
+		s_particles.push_back(first[i]);
+		s_emitterOf.push_back(emitterIndex);
+	}
 }
 
-void CopyRing(const CEmitter* em, uint32_t emitterIndex, size_t budget, bool& truncated)
+static void CopyRing(const CEmitter* em, uint32_t emitterIndex, size_t budget, bool& truncated)
 {
 	if (em->head < em->tail)
 	{
 		AppendParticles(em->head, em->tail, emitterIndex, budget, truncated);
 		return;
 	}
-	AppendParticles(em->head, em->ringLast + 1, emitterIndex, budget, truncated);
-	AppendParticles(em->ringBegin, em->tail, emitterIndex, budget, truncated);
+	AppendParticles(em->head, em->pParticlesEnd + 1, emitterIndex, budget, truncated);
+	AppendParticles(em->pParticles, em->tail, emitterIndex, budget, truncated);
 }
 
-void BuildFrame(CParticleSystem* ps, int viewId, float dt, float fogRange)
+static void BuildFrame(CParticleSystem* ps, int viewId, float dt, float fogRange)
 {
 	s_particles.clear();
 	s_emitterOf.clear();
 	s_emitters.clear();
 	s_draws.clear();
+	s_rejected = 0;
 
 	const size_t budget = static_cast<size_t>(s_budget.load(std::memory_order_relaxed));
 	bool truncated = false;
@@ -806,7 +823,7 @@ public:
 	}
 };
 
-bool Compile(const char* entry, const char* target, std::string& code)
+static bool Compile(const char* entry, const char* target, std::string& code)
 {
 	ID3DBlob* blob = nullptr;
 	ID3DBlob* err = nullptr;
@@ -817,15 +834,15 @@ bool Compile(const char* entry, const char* target, std::string& code)
 	else
 		s_compileError = std::string(entry) + ": "
 			+ (err ? std::string(static_cast<const char*>(err->GetBufferPointer())).substr(0, 200) : std::string("compile failed"));
-	Rel(blob);
-	Rel(err);
+	SafeRelease(blob);
+	SafeRelease(err);
 	return ok;
 }
 
-bool CreateStructured(uint32_t stride, uint32_t count, ID3D11Buffer*& buf, ID3D11ShaderResourceView*& srv)
+static bool CreateStructured(uint32_t stride, uint32_t count, ID3D11Buffer*& buf, ID3D11ShaderResourceView*& srv)
 {
-	Rel(srv);
-	Rel(buf);
+	SafeRelease(srv);
+	SafeRelease(buf);
 	D3D11_BUFFER_DESC bd = {};
 	bd.ByteWidth = stride * count;
 	bd.Usage = D3D11_USAGE_DYNAMIC;
@@ -842,7 +859,7 @@ bool CreateStructured(uint32_t stride, uint32_t count, ID3D11Buffer*& buf, ID3D1
 	return SUCCEEDED(s_device->CreateShaderResourceView(buf, &sd, &srv));
 }
 
-bool CreateConstant(uint32_t bytes, ID3D11Buffer*& buf)
+static bool CreateConstant(uint32_t bytes, ID3D11Buffer*& buf)
 {
 	D3D11_BUFFER_DESC bd = {};
 	bd.ByteWidth = bytes;
@@ -852,7 +869,7 @@ bool CreateConstant(uint32_t bytes, ID3D11Buffer*& buf)
 	return SUCCEEDED(s_device->CreateBuffer(&bd, nullptr, &buf));
 }
 
-bool CreateTrig(CMath* math)
+static bool CreateTrig(CMath* math)
 {
 	float table[1024];
 	std::memcpy(table, math->cosTable, sizeof(math->cosTable));
@@ -871,7 +888,7 @@ bool CreateTrig(CMath* math)
 	return SUCCEEDED(s_device->CreateShaderResourceView(s_trigBuf, &sd, &s_trigSrv));
 }
 
-bool CreateStates()
+static bool CreateStates()
 {
 	D3D11_BLEND_DESC bd = {};
 	D3D11_RENDER_TARGET_BLEND_DESC& rt = bd.RenderTarget[0];
@@ -914,19 +931,19 @@ bool CreateStates()
 	return SUCCEEDED(s_device->CreateSamplerState(&sd, &s_sampler));
 }
 
-void ReleaseDevice()
+static void ReleaseDevice()
 {
-	Rel(s_vs); Rel(s_ps); Rel(s_frameCB); Rel(s_drawCB);
-	Rel(s_particleSrv); Rel(s_particleBuf); Rel(s_indexSrv); Rel(s_indexBuf);
-	Rel(s_emitterSrv); Rel(s_emitterBuf); Rel(s_trigSrv); Rel(s_trigBuf);
-	Rel(s_blendAlpha); Rel(s_blendAdd); Rel(s_depthRead); Rel(s_depthWrite);
-	Rel(s_raster); Rel(s_sampler); Rel(s_ctx);
+	SafeRelease(s_vs); SafeRelease(s_ps); SafeRelease(s_frameCB); SafeRelease(s_drawCB);
+	SafeRelease(s_particleSrv); SafeRelease(s_particleBuf); SafeRelease(s_indexSrv); SafeRelease(s_indexBuf);
+	SafeRelease(s_emitterSrv); SafeRelease(s_emitterBuf); SafeRelease(s_trigSrv); SafeRelease(s_trigBuf);
+	SafeRelease(s_blendAlpha); SafeRelease(s_blendAdd); SafeRelease(s_depthRead); SafeRelease(s_depthWrite);
+	SafeRelease(s_raster); SafeRelease(s_sampler); SafeRelease(s_ctx);
 	s_device = nullptr;
 	s_particleCap = s_emitterCap = 0;
 	s_ready = false;
 }
 
-bool EnsureDevice()
+static bool EnsureDevice()
 {
 	if (s_ready && s_device == gpD3D11Device)
 		return true;
@@ -977,7 +994,7 @@ bool EnsureDevice()
 	if (!TablesMatchEngine(math))
 	{
 		s_failedDevice = gpD3D11Device;
-		Unsupported("trig tables unavailable on this client");
+		s_failReason = "EQ's sin/cos tables are not where expected";
 		return false;
 	}
 
@@ -1002,7 +1019,7 @@ bool EnsureDevice()
 	return true;
 }
 
-uint32_t CapacityFor(uint32_t need)
+static uint32_t CapacityFor(uint32_t need)
 {
 	uint32_t n = kMinCapacity;
 	while (n < need)
@@ -1010,15 +1027,15 @@ uint32_t CapacityFor(uint32_t need)
 	return n;
 }
 
-void ReleaseBuffers()
+static void ReleaseBuffers()
 {
-	Rel(s_particleSrv); Rel(s_particleBuf); Rel(s_indexSrv); Rel(s_indexBuf);
-	Rel(s_emitterSrv); Rel(s_emitterBuf);
+	SafeRelease(s_particleSrv); SafeRelease(s_particleBuf); SafeRelease(s_indexSrv); SafeRelease(s_indexBuf);
+	SafeRelease(s_emitterSrv); SafeRelease(s_emitterBuf);
 	s_particleCap = s_emitterCap = 0;
 	s_lowSinceMs = 0;
 }
 
-void ReleaseStaging()
+static void ReleaseStaging()
 {
 	std::vector<CParticle>().swap(s_particles);
 	std::vector<uint32_t>().swap(s_emitterOf);
@@ -1026,7 +1043,7 @@ void ReleaseStaging()
 	std::vector<SlotDraw>().swap(s_draws);
 }
 
-void ReleaseIdleBuffers()
+static void ReleaseIdleBuffers()
 {
 	if (s_trimRequested.exchange(false)
 		|| ((s_particleCap || s_emitterCap) && GetTickCount64() - s_lastUploadMs >= kShrinkAfterMs))
@@ -1036,7 +1053,7 @@ void ReleaseIdleBuffers()
 	}
 }
 
-bool EnsureCapacity()
+static bool EnsureCapacity()
 {
 	if (s_trimRequested.exchange(false))
 		ReleaseBuffers();
@@ -1081,7 +1098,7 @@ bool EnsureCapacity()
 	return true;
 }
 
-bool Upload(ID3D11Resource* res, const void* data, size_t bytes)
+static bool Upload(ID3D11Resource* res, const void* data, size_t bytes)
 {
 	D3D11_MAPPED_SUBRESOURCE map = {};
 	if (FAILED(s_ctx->Map(res, 0, D3D11_MAP_WRITE_DISCARD, 0, &map)))
@@ -1091,14 +1108,12 @@ bool Upload(ID3D11Resource* res, const void* data, size_t bytes)
 	return true;
 }
 
-void FallBackToNative()
+static void FallBackToNative()
 {
 	s_drawFailedUntilMs = GetTickCount64() + kDrawFailedMs;
 	ReleaseBuffers();
 	ReleaseStaging();
 }
-
-} // namespace
 
 void InstallParticleGpu()
 {
@@ -1108,26 +1123,26 @@ void InstallParticleGpu()
 	const eqgfx::scan::Module gfx = eqgfx::scan::Graphics();
 	if (!eqgfx::scan::Find(gfx, eqgfx::sig::CParticleSystem__DrawGate))
 	{
-		Unsupported("particle draw gate unavailable on this client");
+		s_failReason = "the particle draw gate was not found on this client";
 		return;
 	}
 	s_pointAlpha = reinterpret_cast<PointFloatFn>(eqgfx::scan::Find(gfx, eqgfx::sig::CParticlePoint__GetAlpha));
 	s_pointScale = reinterpret_cast<PointFloatFn>(eqgfx::scan::Find(gfx, eqgfx::sig::CParticlePoint__GetParticleScaleFactor));
 	if (!s_pointAlpha || !s_pointScale)
 	{
-		Unsupported("particle point helpers unavailable on this client");
+		s_failReason = "the particle point helpers were not found on this client";
 		return;
 	}
 	s_processFrameAddr = eqgfx::scan::Find(gfx, eqgfx::sig::CParticleSystem__ProcessFrame);
 	if (!s_processFrameAddr)
 	{
-		Unsupported("particle processing unavailable on this client");
+		s_failReason = "CParticleSystem::ProcessFrame not found";
 		return;
 	}
 	if (!EzDetour(s_processFrameAddr, &ParticleSystemHook::ProcessFrame_Detour, &ParticleSystemHook::ProcessFrame_Trampoline))
 	{
 		s_processFrameAddr = 0;
-		Conflict("could not hook particle processing");
+		s_failReason = "could not hook CParticleSystem::ProcessFrame";
 	}
 }
 
@@ -1253,20 +1268,21 @@ void DrawParticleGpu()
 	}
 	NoteParticleGpuDraw(static_cast<uint32_t>(s_particles.size()), static_cast<uint32_t>(s_emitters.size()),
 		static_cast<uint32_t>(s_draws.size()));
+	NoteParticleGpuRejects(s_rejected);
 
 	s_ctx->VSSetConstantBuffers(1, 1, &oldVsCb);
 	s_ctx->VSSetShaderResources(0, 4, oldVsSrvs);
 	s_ctx->PSSetShaderResources(4, 1, &oldPsSrv);
-	Rel(oldVsCb);
+	SafeRelease(oldVsCb);
 	for (ID3D11ShaderResourceView*& srv : oldVsSrvs)
-		Rel(srv);
-	Rel(oldPsSrv);
+		SafeRelease(srv);
+	SafeRelease(oldPsSrv);
 
 	if (drawFailed)
 		FallBackToNative();
 
-	Rel(rtv);
-	Rel(dsv);
+	SafeRelease(rtv);
+	SafeRelease(dsv);
 }
 
 bool ParticleGpuInstalled() { return s_processFrameAddr != 0; }
@@ -1318,3 +1334,5 @@ bool ParticleGpuCommand(const char* szLine)
 		GetParticleGpuBudget(), static_cast<double>(ParticleGpuBufferBytes()) / (1024.0 * 1024.0));
 	return true;
 }
+
+} // namespace eqgfx

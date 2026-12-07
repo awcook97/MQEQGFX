@@ -4,8 +4,6 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
-
 LOOK(kPalTouch, "touch",
 	G(IM, Glyph_Hand, 1.1f, 8.5f, 4, 1, GA_Drop, 0, FIX, kHoly, 2.4f),
 	F(IM, FxForm_Flame, 0.8f, 9.0f, 72, 18, 0.1f, 2.8f, 0, FIX, kHoly, 2.2f, 0.07f, ADD, 1, 0.45f),
@@ -464,6 +462,7 @@ LOOK(kAaAegis, "aegis of the faithful",
 	F(IM, FxForm_Dome, 1.9f, 7.0f, 112, 8, 3, 0, 0, FIX, kGold, 3.0f, 0.05f),
 	F(IM, FxForm_Ring, 1.9f, 0.3f, 48, 0, 1.0f, 1.0f, 0.5f, FIX, kHoly, 3.0f, 0.05f, COMET));
 
+namespace {
 enum Line : int
 {
 	Touch, Light, Burst, Wave, Aurora, Cleansing, Healing, Penitence, Splash, Protective,
@@ -477,8 +476,9 @@ enum Line : int
 	HandOfTunare, HeroicLeap, LeapOfFaith, MarrsGift, MarrsSalvation, Projection, Speed, Spire,
 	Thunder, ValorousRage, Vanquish, Aegis,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Touch (single heal)",          &kPalTouch },
 	{ "Light (single heal)",          &kPalLight },
 	{ "Burst (group heal)",           &kPalBurst },
@@ -568,7 +568,7 @@ const LineLook kLines[] = {
 	{ "AA: Aegis of the Faithful",    &kAaAegis },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Touch },       { 1, Force },        { 2, Burst },       { 3, Symbol },     { 4, Consecrate },
 	{ 5, Honor },       { 7, Light },        { 8, Lesson },      { 9, Symbol },     { 10, ArmorFaith },
 	{ 11, Cleansing },  { 12, Wave },        { 13, Brell },      { 14, Keeper },    { 17, ForceSea },
@@ -582,7 +582,7 @@ const GroupLine kNumbered[] = {
 	{ 58, Aureate },    { 59, Healing },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Touch },      { 20, Force },       { 30, Burst },      { 40, Symbol },    { 60, Honor },
 	{ 70, Light },      { 80, Lesson },      { 100, ArmorFaith }, { 110, Cleansing }, { 120, Wave },
 	{ 130, Brell },     { 140, Keeper },     { 150, ForceSea },  { 160, ArmorProc }, { 170, Hymn },
@@ -595,7 +595,7 @@ const GroupLine kModern[] = {
 	{ 500, Blessing },  { 510, Aureate },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 4027, Touch },      { 4028, Force },      { 4029, Burst },     { 5002, Consecrate }, { 5003, Honor },
 	{ 5007, Light },      { 5008, Lesson },     { 5009, Symbol },    { 5011, ArmorFaith }, { 5012, Cleansing },
 	{ 5014, Wave },       { 5015, Brell },      { 5016, Keeper },    { 5017, Hymn },      { 5020, Hymn },
@@ -606,7 +606,7 @@ const GroupLine kOther[] = {
 	{ 121030451, ProcHeal }, { 122030451, ProcHeal }, { 123030451, ProcHeal }, { 124030451, ProcHeal },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "lay on hands",                            LayOnHands },
 	{ "inquisitor's judgment",                   Judgment },
 	{ "beacon of the righteous",                 Beacon },
@@ -644,7 +644,7 @@ const NamedLine kAbilities[] = {
 	{ "aegis of the faithful",                   Aegis },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	if (EndsWith(base, " heal") || StartsWith(base, "penitent mending") || StartsWith(base, "penitent reward")
 		|| StartsWith(base, "valiant healing") || StartsWith(base, "steely "))
@@ -656,8 +656,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return ProcGlint;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& PaladinCatalogue()
 {

@@ -9,10 +9,8 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
-constexpr float PI  = 3.14159265358979323846f;
-constexpr float TAU = 2.0f * PI;
+static constexpr float PI  = 3.14159265358979323846f;
+static constexpr float TAU = 2.0f * PI;
 
 struct P { float x, y; };
 struct Seg { float x0, y0, x1, y1; };
@@ -62,7 +60,7 @@ struct Builder
 	}
 };
 
-void DrawGlyph(uint32_t id, Builder& b)
+static void DrawGlyph(uint32_t id, Builder& b)
 {
 	switch (id)
 	{
@@ -797,7 +795,7 @@ struct Table
 	std::string           hlsl;
 };
 
-const Table& GetTable()
+static const Table& GetTable()
 {
 	static const Table table = [] {
 		Table t;
@@ -835,8 +833,6 @@ const Table& GetTable()
 	}();
 	return table;
 }
-
-} // namespace
 
 const char* GlyphName(uint32_t id)
 {
