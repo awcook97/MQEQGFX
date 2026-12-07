@@ -13,11 +13,9 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
+static std::array<std::unique_ptr<UnitWindow>, kWindowCount> s_windows;
 
-std::array<std::unique_ptr<UnitWindow>, kWindowCount> s_windows;
-
-void EnsureWindows()
+static void EnsureWindows()
 {
 	if (s_windows[0])
 		return;
@@ -31,12 +29,10 @@ void EnsureWindows()
 	s_windows[static_cast<int>(Window::XTarget)].reset(CreateXTargetWindow());
 }
 
-bool Inside(const ImVec4& r, const ImVec2& p, float pad)
+static bool Inside(const ImVec4& r, const ImVec2& p, float pad)
 {
 	return p.x >= r.x - pad && p.x <= r.z + pad && p.y >= r.y - pad && p.y <= r.w + pad;
 }
-
-} // namespace
 
 UnitWindow& WindowFor(Window id)
 {

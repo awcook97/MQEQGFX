@@ -12,9 +12,7 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-constexpr const char* kPayload = "EQGFX_HOTBUTTON";
+static constexpr const char* kPayload = "EQGFX_HOTBUTTON";
 
 struct Slot
 {
@@ -36,13 +34,13 @@ struct Editor
 	int  timer = 0;
 };
 
-Editor s_editor;
+static Editor s_editor;
 
-bool s_dragging = false;
-Slot s_dragFrom{};
-bool s_delivered = false;
+static bool s_dragging = false;
+static Slot s_dragFrom{};
+static bool s_delivered = false;
 
-void FillEditor(const HotButton& b)
+static void FillEditor(const HotButton& b)
 {
 	strncpy_s(s_editor.label, sizeof(s_editor.label), b.label.c_str(), _TRUNCATE);
 	strncpy_s(s_editor.cmd, sizeof(s_editor.cmd), b.cmd.c_str(), _TRUNCATE);
@@ -52,7 +50,7 @@ void FillEditor(const HotButton& b)
 	s_editor.timer = static_cast<int>(b.timer);
 }
 
-void OpenEditor(const Slot& at)
+static void OpenEditor(const Slot& at)
 {
 	char where[64];
 	std::snprintf(where, sizeof(where), "bar %d, page %d, button %d", at.bar + 1, at.page + 1, at.slot + 1);
@@ -67,7 +65,7 @@ void OpenEditor(const Slot& at)
 		});
 }
 
-ButtonIcon DrawIcon(ImDrawList* dl, const HotButton& b, ImVec2 mn, ImVec2 mx)
+static ButtonIcon DrawIcon(ImDrawList* dl, const HotButton& b, ImVec2 mn, ImVec2 mx)
 {
 	int icon = 0;
 	const ButtonIcon type = ResolvedIcon(b, icon);
@@ -78,13 +76,11 @@ ButtonIcon DrawIcon(ImDrawList* dl, const HotButton& b, ImVec2 mn, ImVec2 mx)
 	return type;
 }
 
-void Take(const Slot& at)
+static void Take(const Slot& at)
 {
 	if (AssignFromCursor(ButtonAt(at.bar, at.page, at.slot)))
 		ButtonChanged(at.bar, at.page);
 }
-
-} // namespace
 
 void DrawHotbar(SkinnedWindow& w)
 {

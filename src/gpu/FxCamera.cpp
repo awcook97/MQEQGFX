@@ -9,21 +9,17 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
 struct Row3 { float x, y, z; };
 
-inline Row3 ToMQOrder(const glm::vec3& v)
+static inline Row3 ToMQOrder(const glm::vec3& v)
 {
 	return Row3{ v.y, v.x, v.z };
 }
 
-inline float Dot(const Row3& r, const float p[3])
+static inline float Dot(const Row3& r, const float p[3])
 {
 	return r.x * p[0] + r.y * p[1] + r.z * p[2];
 }
-
-} // namespace
 
 bool BuildViewProj(float outViewProj[16], float outCamPos[3],
 	float outCamRight[3], float outCamUp[3])
@@ -76,6 +72,18 @@ bool BuildViewProj(float outViewProj[16], float outCamPos[3],
 	norm(rx, outCamRight);
 	norm(ry, outCamUp);
 	return true;
+}
+
+bool CameraPosition(glm::vec3& outPosition)
+{
+	CDisplay* display = pDisplay.get();
+	if (!display || !display->pCamera)
+		return false;
+	eqlib::CCamera* camera = display->pCamera->AsCamera();
+	if (!camera)
+		return false;
+	outPosition = { camera->position.y, camera->position.x, camera->position.z };
+	return std::isfinite(outPosition.x) && std::isfinite(outPosition.y) && std::isfinite(outPosition.z);
 }
 
 } // namespace eqgfx::gpu

@@ -20,23 +20,21 @@
 
 namespace eqgfx::settings {
 
-namespace {
+static constexpr auto kIdle = std::chrono::milliseconds(1500);
 
-constexpr auto kIdle = std::chrono::milliseconds(1500);
-
-std::mutex              s_mutex;
-std::condition_variable s_wake;
-std::condition_variable s_idle;
+static std::mutex              s_mutex;
+static std::condition_variable s_wake;
+static std::condition_variable s_idle;
 struct Pending
 {
 	json ops = json::array();
 	json fallback;
 };
-std::map<std::filesystem::path, Pending> s_pending;
-std::thread s_worker;
-bool        s_busy = false;
-bool        s_stop = false;
-void ApplyOps(json& doc, const json& ops)
+static std::map<std::filesystem::path, Pending> s_pending;
+static std::thread s_worker;
+static bool        s_busy = false;
+static bool        s_stop = false;
+static void ApplyOps(json& doc, const json& ops)
 {
 	for (const json& op : ops)
 	{
@@ -66,7 +64,7 @@ void ApplyOps(json& doc, const json& ops)
 	}
 }
 
-void WriteNow(const std::filesystem::path& path, const Pending& item)
+static void WriteNow(const std::filesystem::path& path, const Pending& item)
 {
 	json doc = ReadJson(path);
 	if (!doc.is_object())
@@ -89,7 +87,7 @@ void WriteNow(const std::filesystem::path& path, const Pending& item)
 		std::filesystem::remove(temp, ec);
 }
 
-void Worker()
+static void Worker()
 {
 	std::unique_lock lock(s_mutex);
 	for (;;)
@@ -110,7 +108,7 @@ void Worker()
 	}
 }
 
-void Queue(const std::filesystem::path& path, json ops, json fallback)
+static void Queue(const std::filesystem::path& path, json ops, json fallback)
 {
 	std::scoped_lock lock(s_mutex);
 	Pending& p = s_pending[path];
@@ -125,7 +123,7 @@ void Queue(const std::filesystem::path& path, json ops, json fallback)
 	s_wake.notify_one();
 }
 
-std::vector<std::string> KeysOf(const json& a, const json& b)
+static std::vector<std::string> KeysOf(const json& a, const json& b)
 {
 	std::vector<std::string> keys;
 	for (const json* o : { &a, &b })
@@ -137,7 +135,7 @@ std::vector<std::string> KeysOf(const json& a, const json& b)
 	return keys;
 }
 
-const json* Member(const json& obj, const std::string& key)
+static const json* Member(const json& obj, const std::string& key)
 {
 	if (!obj.is_object())
 		return nullptr;
@@ -145,7 +143,7 @@ const json* Member(const json& obj, const std::string& key)
 	return it != obj.end() ? &*it : nullptr;
 }
 
-json Diff(const json& base, const json& root)
+static json Diff(const json& base, const json& root)
 {
 	json ops = json::array();
 	for (const std::string& top : KeysOf(base, root))
@@ -177,7 +175,7 @@ json Diff(const json& base, const json& root)
 	return ops;
 }
 
-bool ParseNumber(const std::string& text, json& out)
+static bool ParseNumber(const std::string& text, json& out)
 {
 	if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())))
 		return false;
@@ -198,8 +196,6 @@ bool ParseNumber(const std::string& text, json& out)
 	}
 	return false;
 }
-
-} // namespace
 
 IniFile ReadIni(const std::filesystem::path& path)
 {
@@ -474,9 +470,7 @@ std::filesystem::path LooksDir()   { return Dir() / "looks"; }
 std::filesystem::path LayoutsDir() { return Dir() / "layouts"; }
 std::filesystem::path LuaDir()     { return Dir() / "lua"; }
 
-namespace {
-
-void MoveIfFree(const std::filesystem::path& from, const std::filesystem::path& to)
+static void MoveIfFree(const std::filesystem::path& from, const std::filesystem::path& to)
 {
 	std::error_code ec;
 	if (!std::filesystem::exists(from, ec) || std::filesystem::exists(to, ec))
@@ -484,17 +478,15 @@ void MoveIfFree(const std::filesystem::path& from, const std::filesystem::path& 
 	std::filesystem::rename(from, to, ec);
 }
 
-bool HasPrefix(const std::string& s, const char* prefix)
+static bool HasPrefix(const std::string& s, const char* prefix)
 {
 	return s.rfind(prefix, 0) == 0;
 }
 
-bool IsClassKey(const std::string& s)
+static bool IsClassKey(const std::string& s)
 {
 	return s.size() == 3 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
 }
-
-} // namespace
 
 void PrepareConfigDirs()
 {

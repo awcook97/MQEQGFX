@@ -51,8 +51,8 @@ END
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,3
- PRODUCTVERSION 0,3
+ FILEVERSION 0,4
+ PRODUCTVERSION 0,4
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -73,11 +73,11 @@ BEGIN
 #else
             VALUE "FileDescription", "MQEQGFX Release Version"
 #endif
-            VALUE "FileVersion", "0.3"
+            VALUE "FileVersion", "0.4"
             VALUE "InternalName", "MQEQGFX.dll"
             VALUE "OriginalFilename", "MQEQGFX.dll"
             VALUE "ProductName", "MQEQGFX"
-            VALUE "ProductVersion", "0.3"
+            VALUE "ProductVersion", "0.4"
         END
     END
     BLOCK "VarFileInfo"

@@ -4,19 +4,17 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kWarSteel { { 0.94f, 0.96f, 1.00f, 0.95f }, { 0.48f, 0.54f, 0.64f, 0.90f } };
+static constexpr Pair kGunmetal { { 0.62f, 0.64f, 0.70f, 0.95f }, { 0.24f, 0.26f, 0.30f, 0.90f } };
+static constexpr Pair kBronze   { { 1.00f, 0.82f, 0.52f, 0.95f }, { 0.62f, 0.38f, 0.14f, 0.90f } };
+static constexpr Pair kRage     { { 1.00f, 0.60f, 0.22f, 0.95f }, { 0.72f, 0.02f, 0.02f, 0.90f } };
+static constexpr Pair kCrimson  { { 1.00f, 0.84f, 0.42f, 0.95f }, { 0.72f, 0.06f, 0.10f, 0.90f } };
+static constexpr Pair kJeer     { { 1.00f, 0.95f, 0.50f, 0.95f }, { 0.95f, 0.38f, 0.10f, 0.85f } };
+static constexpr Pair kWarRune  { { 0.82f, 0.94f, 1.00f, 0.95f }, { 0.40f, 0.55f, 0.95f, 0.85f } };
+static constexpr Pair kVigor    { { 0.90f, 1.00f, 0.82f, 0.95f }, { 0.95f, 0.66f, 0.28f, 0.85f } };
+static constexpr Pair kDusk     { { 0.82f, 0.78f, 1.00f, 0.95f }, { 0.26f, 0.20f, 0.56f, 0.85f } };
 
-constexpr Pair kWarSteel { { 0.94f, 0.96f, 1.00f, 0.95f }, { 0.48f, 0.54f, 0.64f, 0.90f } };
-constexpr Pair kGunmetal { { 0.62f, 0.64f, 0.70f, 0.95f }, { 0.24f, 0.26f, 0.30f, 0.90f } };
-constexpr Pair kBronze   { { 1.00f, 0.82f, 0.52f, 0.95f }, { 0.62f, 0.38f, 0.14f, 0.90f } };
-constexpr Pair kRage     { { 1.00f, 0.60f, 0.22f, 0.95f }, { 0.72f, 0.02f, 0.02f, 0.90f } };
-constexpr Pair kCrimson  { { 1.00f, 0.84f, 0.42f, 0.95f }, { 0.72f, 0.06f, 0.10f, 0.90f } };
-constexpr Pair kJeer     { { 1.00f, 0.95f, 0.50f, 0.95f }, { 0.95f, 0.38f, 0.10f, 0.85f } };
-constexpr Pair kWarRune  { { 0.82f, 0.94f, 1.00f, 0.95f }, { 0.40f, 0.55f, 0.95f, 0.85f } };
-constexpr Pair kVigor    { { 0.90f, 1.00f, 0.82f, 0.95f }, { 0.95f, 0.66f, 0.28f, 0.85f } };
-constexpr Pair kDusk     { { 0.82f, 0.78f, 1.00f, 0.95f }, { 0.26f, 0.20f, 0.56f, 0.85f } };
-
-constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
+static constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
 
 LOOK(kWarRunes, "armor of runes",
 	F(IM, FxForm_Rune, 1.6f, 0, 80, 7, 3, 21, 0, FIX, kWarRune, 3.0f, 0.05f),
@@ -448,6 +446,7 @@ LOOK(kAaProvocation, "glyph of inspired provocation",
 	F(RE, FxForm_Rune, 2.0f, 0, 70, 6, 1, 12, 0, FIX, kCrimson, 3.0f),
 	G(RE, Glyph_Mouth, 0.3f, 5.0f, 0, 3, GA_Orbit, 1.2f, FIX, kJeer, 3.0f));
 
+namespace {
 enum Line : int
 {
 	Runes, Stand, Defense, StormDefense, ShieldLine, ShieldTrigger, ShieldReflect, Bulwark, NoBleed,
@@ -461,8 +460,9 @@ enum Line : int
 	Rampage, Glory, Spire, Vehement, WarCry, Bravery, Fury, Grasp, Resurgence, Tenacity, HeroicBlade,
 	Provocation,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Armor of Runes (rune)",            &kWarRunes },
 	{ "Stand (discipline)",               &kWarStand },
 	{ "Defense (armor class)",            &kWarDefense },
@@ -544,7 +544,7 @@ const LineLook kLines[] = {
 	{ "AA: Glyph of Inspired Provocation", &kAaProvocation },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Runes },        { 2, Stand },        { 4, Blades },       { 5, Taunt },        { 7, Roar },
 	{ 8, ShieldReflect }, { 9, Strike },      { 10, Knuckle },     { 11, Through },     { 12, ShieldBash },
 	{ 13, Rally },       { 14, Field },       { 15, Defense },     { 16, Weapon },      { 17, VitalStrike },
@@ -554,14 +554,14 @@ const GroupLine kNumbered[] = {
 	{ 34, HealPrecision },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 40, Breather },    { 50, Runes },       { 70, Stand },       { 90, Blades },      { 100, Taunt },
 	{ 110, Roar },       { 130, Strike },     { 160, ShieldBash }, { 180, Field },      { 190, Defense },
 	{ 250, Attention },  { 260, Tongue },     { 280, Shout },      { 290, Bulwark },    { 310, NoBleed },
 	{ 350, ShieldLine }, { 351, ShieldTrigger }, { 360, Expanse }, { 370, HealPrecision },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 16000, Runes },    { 16002, Stand },    { 16003, ThroatJab }, { 16004, Blades },   { 16005, Taunt },
 	{ 16008, Wind },     { 16009, Onslaught }, { 6192, Onslaught }, { 16909, Onslaught }, { 6173, Roar },
 	{ 8467, Taunt },     { 36725, Blades },   { 36750, Blades },   { 3415, InnerRejuv },
@@ -570,7 +570,7 @@ const GroupLine kOther[] = {
 	{ 3837, Breather },  { 3937, Breather },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "defensive discipline",             Defensive },
 	{ "stonewall discipline",             Stand },
 	{ "fortitude discipline",             Fortitude },
@@ -635,7 +635,7 @@ const NamedLine kAbilities[] = {
 	{ "glyph of inspired provocation",    Provocation },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	if (base == "resistant discipline")
 		return Resistant;
@@ -645,8 +645,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return HealingWill;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& WarriorCatalogue()
 {

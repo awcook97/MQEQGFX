@@ -12,21 +12,21 @@
 #include <iterator>
 #include <unordered_map>
 
-namespace {
+namespace eqgfx {
 
-AnimationLodOptions s_opts;
-uint32_t s_frame = 0;
-bool     s_framePending = false;
+static AnimationLodOptions s_opts;
+static uint32_t s_frame = 0;
+static bool     s_framePending = false;
 
-CVector3 s_eye;
-bool     s_haveEye = false;
+static CVector3 s_eye;
+static bool     s_haveEye = false;
 
-constexpr int kMaxFullRate = MAX_GROUP_SIZE + 3;
-const CActorInterface* s_fullRate[kMaxFullRate] = {};
-int s_fullRateCount = 0;
+static constexpr int kMaxFullRate = MAX_GROUP_SIZE + 3;
+static const CActorInterface* s_fullRate[kMaxFullRate] = {};
+static int s_fullRateCount = 0;
 
-uintptr_t s_updateAddr = 0;
-bool      s_scanned = false;
+static uintptr_t s_updateAddr = 0;
+static bool      s_scanned = false;
 
 struct FullUpdate
 {
@@ -34,18 +34,18 @@ struct FullUpdate
 	uint32_t frame = 0;
 };
 
-std::unordered_map<const void*, FullUpdate> s_lastFull;
+static std::unordered_map<const void*, FullUpdate> s_lastFull;
 
-constexpr float    kMovedUnits = 5.0f;
-constexpr uint32_t kForgetFrames = 300;
+static constexpr float    kMovedUnits = 5.0f;
+static constexpr uint32_t kForgetFrames = 300;
 
-void ResetView()
+static void ResetView()
 {
 	s_fullRateCount = 0;
 	s_haveEye = false;
 }
 
-bool NeedsFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
+static bool NeedsFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
 {
 	const auto it = s_lastFull.find(actor);
 	if (it == s_lastFull.end())
@@ -56,7 +56,7 @@ bool NeedsFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
 	return s_frame - it->second.frame >= static_cast<uint32_t>(std::max(1, s_opts.maxInterval));
 }
 
-void NoteFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
+static void NoteFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
 {
 	FullUpdate& fu = s_lastFull[actor];
 	fu.x = pos.X;
@@ -65,7 +65,7 @@ void NoteFullUpdate(const CHierarchicalActor* actor, const CVector3& pos)
 	fu.frame = s_frame;
 }
 
-bool FullRate(const CActor* actor)
+static bool FullRate(const CActor* actor)
 {
 	for (int i = 0; i < s_fullRateCount; ++i)
 		if (s_fullRate[i] == actor)
@@ -73,7 +73,7 @@ bool FullRate(const CActor* actor)
 	return false;
 }
 
-int IntervalFor(CHierarchicalActor* actor)
+static int IntervalFor(CHierarchicalActor* actor)
 {
 	if (!s_haveEye || s_opts.distance <= 0.0f || FullRate(actor))
 		return 1;
@@ -135,14 +135,14 @@ public:
 	}
 };
 
-void AddFullRate(PlayerClient* spawn)
+static void AddFullRate(PlayerClient* spawn)
 {
 	if (spawn && s_fullRateCount < kMaxFullRate)
 		if (CActorInterface* actor = spawn->GetActor())
 			s_fullRate[s_fullRateCount++] = actor;
 }
 
-void Status()
+static void Status()
 {
 	WriteChatf("\ag[MQEQGFX]\ax animation lod %s: distance %.0f, up to every %d frames; %s",
 		s_opts.enabled ? "\agon\ax" : "\aroff\ax", s_opts.distance, s_opts.maxInterval,
@@ -151,8 +151,6 @@ void Status()
 	WriteChatf("\ag[MQEQGFX]\ax last frame: %u animated, %u far, %u skipped",
 		st.animated, st.distant, st.skipped);
 }
-
-} // namespace
 
 void InstallAnimationLod()
 {
@@ -237,3 +235,5 @@ bool AnimationLodCommand(const char* szLine)
 	Status();
 	return true;
 }
+
+} // namespace eqgfx

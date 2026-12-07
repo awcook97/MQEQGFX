@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace {
+namespace eqgfx {
 
 using fnSetStreamSource = int (*)(CRenderStateCache* cache, uint32_t stream, Direct3DVertexBuffer9* vb,
 	uint32_t offset, uint32_t stride);
@@ -55,52 +55,51 @@ struct Api
 	fnBuildGlyphs         origUiBuild = nullptr;
 };
 
-constexpr size_t kPrepareVBSlot   = 0x28 / sizeof(uintptr_t);
-constexpr size_t kRenderSlot      = 0x30 / sizeof(uintptr_t);
-constexpr size_t kBuildGlyphsSlot = 0x38 / sizeof(uintptr_t);
+static constexpr size_t kPrepareVBSlot   = 0x28 / sizeof(uintptr_t);
+static constexpr size_t kRenderSlot      = 0x30 / sizeof(uintptr_t);
+static constexpr size_t kBuildGlyphsSlot = 0x38 / sizeof(uintptr_t);
 
-constexpr uint32_t kFVF             = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX1;
-constexpr uint32_t kVertsPerGlyph   = 4;
-constexpr uint32_t kGlyphBytes      = kVertsPerGlyph * sizeof(FONT_D3DTLVERTEX);
-constexpr uint32_t kMinBuildGlyphs  = 10;
-constexpr uint32_t kScratchSlack    = 4;
-constexpr float    kMaxScreenCoord  = 32768.0f;
-constexpr uint32_t kMaxQuadsPerDraw = 10922;
-constexpr uint32_t kVBUsage         = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
-constexpr int      kVBTag           = 7;
-constexpr uint32_t kPrimBatchHead   = 0x80000000;
+static constexpr uint32_t kFVF             = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX1;
+static constexpr uint32_t kVertsPerGlyph   = 4;
+static constexpr uint32_t kGlyphBytes      = kVertsPerGlyph * sizeof(FONT_D3DTLVERTEX);
+static constexpr uint32_t kMinBuildGlyphs  = 10;
+static constexpr uint32_t kScratchSlack    = 4;
+static constexpr float    kMaxScreenCoord  = 32768.0f;
+static constexpr uint32_t kMaxQuadsPerDraw = 10922;
+static constexpr uint32_t kVBUsage         = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
+static constexpr int      kVBTag           = 7;
+static constexpr uint32_t kPrimBatchHead   = 0x80000000;
 
 static_assert(sizeof(FONT_D3DTLVERTEX) == 0x20);
 static_assert(kFVF == 0x1C4);
 
-Api  s_api;
-bool s_resolved = false;
-bool s_resolveFailed = false;
-bool s_installed = false;
-bool s_installFailed = false;
-std::atomic<bool> s_enabled{ true };
-const char* s_failReason = "";
+static Api  s_api;
+static bool s_resolved = false;
+static bool s_resolveFailed = false;
+static bool s_installed = false;
+static bool s_installFailed = false;
+static std::atomic<bool> s_enabled{ true };
+static const char* s_failReason = "";
 
-std::atomic<uint32_t> s_statTags{ 0 };
-std::atomic<uint32_t> s_statDraws{ 0 };
-std::atomic<uint32_t> s_statRebuilds{ 0 };
-std::atomic<uint32_t> s_statBadQuads{ 0 };
-std::atomic<uint32_t> s_statBadRuns{ 0 };
+static std::atomic<uint32_t> s_statTags{ 0 };
+static std::atomic<uint32_t> s_statDraws{ 0 };
+static std::atomic<uint32_t> s_statRebuilds{ 0 };
+static std::atomic<uint32_t> s_statBadQuads{ 0 };
+static std::atomic<uint32_t> s_statBadRuns{ 0 };
 
-CRender* Render()                 { return s_api.renderSlot ? *s_api.renderSlot : nullptr; }
-CFontManager* FontManager()       { return s_api.fontMgrSlot ? *s_api.fontMgrSlot : nullptr; }
-bool HasVtable(const CTextObjectBase* obj, const uintptr_t* vtable)
+static CRender* Render()                 { return s_api.renderSlot ? *s_api.renderSlot : nullptr; }
+static CFontManager* FontManager()       { return s_api.fontMgrSlot ? *s_api.fontMgrSlot : nullptr; }
+static bool HasVtable(const CTextObjectBase* obj, const uintptr_t* vtable)
 {
 	return *reinterpret_cast<const uintptr_t* const*>(obj) == vtable;
 }
 
 using eqgfx::scan::Module;
 using eqgfx::scan::Rip;
-namespace sig = eqgfx::sig;
-inline uintptr_t Scan(const Module& m, const char* sig) { return eqgfx::scan::Find(m, sig); }
-inline uintptr_t Scan(const Module& m, const eqgfx::scan::SigList& sig) { return eqgfx::scan::Find(m, sig); }
+static inline uintptr_t Scan(const Module& m, const char* sig) { return eqgfx::scan::Find(m, sig); }
+static inline uintptr_t Scan(const Module& m, const eqgfx::scan::SigList& sig) { return eqgfx::scan::Find(m, sig); }
 
-uintptr_t* FindTextVtable(const Module& m, uintptr_t build, uintptr_t prepare, uintptr_t render)
+static uintptr_t* FindTextVtable(const Module& m, uintptr_t build, uintptr_t prepare, uintptr_t render)
 {
 	for (uintptr_t p = m.base; p + (kBuildGlyphsSlot + 1) * sizeof(uintptr_t) <= m.base + m.size; p += sizeof(uintptr_t))
 	{
@@ -113,7 +112,7 @@ uintptr_t* FindTextVtable(const Module& m, uintptr_t build, uintptr_t prepare, u
 	return nullptr;
 }
 
-bool Resolve()
+static bool Resolve()
 {
 	if (s_resolved) return true;
 	if (s_resolveFailed) return false;
@@ -204,7 +203,7 @@ struct Shadow
 	bool      valid = false;
 };
 
-uint32_t CollectRuns(const CTextObjectBase* obj, std::vector<Run>& runs)
+static uint32_t CollectRuns(const CTextObjectBase* obj, std::vector<Run>& runs)
 {
 	uint32_t total = 0;
 	for (const CTextPageRun* r = obj->m_pageRuns; r; r = r->pNext)
@@ -218,13 +217,13 @@ uint32_t CollectRuns(const CTextObjectBase* obj, std::vector<Run>& runs)
 	return total;
 }
 
-bool GoodVertex(const FONT_D3DTLVERTEX& v)
+static bool GoodVertex(const FONT_D3DTLVERTEX& v)
 {
 	return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w)
 		&& std::fabs(v.x) <= kMaxScreenCoord && std::fabs(v.y) <= kMaxScreenCoord;
 }
 
-void SanitizeQuads(FONT_D3DTLVERTEX* v, size_t count)
+static void SanitizeQuads(FONT_D3DTLVERTEX* v, size_t count)
 {
 	uint32_t bad = 0;
 	for (size_t q = 0; q + kVertsPerGlyph <= count; q += kVertsPerGlyph)
@@ -242,7 +241,7 @@ void SanitizeQuads(FONT_D3DTLVERTEX* v, size_t count)
 		s_statBadQuads.fetch_add(bad, std::memory_order_relaxed);
 }
 
-uint32_t RunVerts(const std::vector<Run>& runs)
+static uint32_t RunVerts(const std::vector<Run>& runs)
 {
 	uint32_t n = 0;
 	for (const Run& r : runs)
@@ -250,18 +249,18 @@ uint32_t RunVerts(const std::vector<Run>& runs)
 	return n;
 }
 
-std::unordered_map<const CTextObjectBase*, Shadow> s_shadows;
-std::vector<const CTextObjectBase*> s_order;
-std::vector<FONT_D3DTLVERTEX> s_scratch;
-uint32_t s_frame = 0;
-const CTextObjectBase* s_batchHead = nullptr;
-bool s_batchReady = false;
+static std::unordered_map<const CTextObjectBase*, Shadow> s_shadows;
+static std::vector<const CTextObjectBase*> s_order;
+static std::vector<FONT_D3DTLVERTEX> s_scratch;
+static uint32_t s_frame = 0;
+static const CTextObjectBase* s_batchHead = nullptr;
+static bool s_batchReady = false;
 
 struct PassVB { Direct3DVertexBuffer9* vb = nullptr; uint32_t bytes = 0; };
-PassVB s_tagVB;
-PassVB s_uiVB;
+static PassVB s_tagVB;
+static PassVB s_uiVB;
 
-bool UpdateShadow(CTextObjectBase* obj)
+static bool UpdateShadow(CTextObjectBase* obj)
 {
 	const uint32_t length = static_cast<uint32_t>(obj->m_text.length());
 	if (length == 0)
@@ -303,7 +302,7 @@ bool UpdateShadow(CTextObjectBase* obj)
 	return total > 0;
 }
 
-Direct3DTexture9* PageTexture(const CCachedFont* font, uint32_t page)
+static Direct3DTexture9* PageTexture(const CCachedFont* font, uint32_t page)
 {
 	const auto& textures = font->arTextures;
 	if (page >= static_cast<uint32_t>(textures.GetLength()))
@@ -312,7 +311,7 @@ Direct3DTexture9* PageTexture(const CCachedFont* font, uint32_t page)
 	return node ? node->pTexture : nullptr;
 }
 
-bool EnsureVB(CRender* render, PassVB& p, uint32_t bytes)
+static bool EnsureVB(CRender* render, PassVB& p, uint32_t bytes)
 {
 	if (p.vb && p.bytes >= bytes)
 		return true;
@@ -330,16 +329,16 @@ bool EnsureVB(CRender* render, PassVB& p, uint32_t bytes)
 	return true;
 }
 
-std::vector<CDeferredTextNode*> s_sortNodes;
-bool s_fallbackDrawn = false;
+static std::vector<CDeferredTextNode*> s_sortNodes;
+static bool s_fallbackDrawn = false;
 
-float SortKey(const CDeferredTextNode* node)
+static float SortKey(const CDeferredTextNode* node)
 {
 	const float d = static_cast<const CStringSpriteText*>(node->pText)->m_distance;
 	return std::isnan(d) ? -std::numeric_limits<float>::infinity() : d;
 }
 
-void SortDeferred(C2DPrimitiveManager* mgr)
+static void SortDeferred(C2DPrimitiveManager* mgr)
 {
 	if (s_sortNodes.size() < 2)
 		return;
@@ -358,7 +357,7 @@ void SortDeferred(C2DPrimitiveManager* mgr)
 	mgr->deferredTail = prev;
 }
 
-void PrepareBatch(const CTextObjectBase* head)
+static void PrepareBatch(const CTextObjectBase* head)
 {
 	++s_frame;
 	s_order.clear();
@@ -394,7 +393,7 @@ void PrepareBatch(const CTextObjectBase* head)
 	}
 }
 
-bool Upload(PassVB& p, const Shadow* const* list, size_t n)
+static bool Upload(PassVB& p, const Shadow* const* list, size_t n)
 {
 	CRender* render = Render();
 	if (!render)
@@ -418,7 +417,7 @@ bool Upload(PassVB& p, const Shadow* const* list, size_t n)
 	return true;
 }
 
-uint32_t DrawRange(const PassVB& p, const Shadow* const* list, const int* fonts, const uint32_t* counts, size_t n,
+static uint32_t DrawRange(const PassVB& p, const Shadow* const* list, const int* fonts, const uint32_t* counts, size_t n,
 	uint32_t base)
 {
 	CRender* render = Render();
@@ -483,7 +482,7 @@ uint32_t DrawRange(const PassVB& p, const Shadow* const* list, const int* fonts,
 	return draws;
 }
 
-bool DrawBatch()
+static bool DrawBatch()
 {
 	if (s_order.empty())
 	{
@@ -512,13 +511,13 @@ bool DrawBatch()
 	return true;
 }
 
-bool IsHead(const CTextObjectBase* obj)
+static bool IsHead(const CTextObjectBase* obj)
 {
 	const CDeferredTextNode* node = s_api.mgr->deferredHead;
 	return node && node->pText == obj;
 }
 
-void PrepareNative(CTextObjectBase* obj)
+static void PrepareNative(CTextObjectBase* obj)
 {
 	auto it = s_shadows.find(obj);
 	if (it != s_shadows.end())
@@ -529,7 +528,7 @@ void PrepareNative(CTextObjectBase* obj)
 	s_api.origPrepare(obj);
 }
 
-void Prepare_Hook(CTextObjectBase* obj)
+static void Prepare_Hook(CTextObjectBase* obj)
 {
 	if (!s_enabled.load(std::memory_order_relaxed))
 		return PrepareNative(obj);
@@ -546,7 +545,7 @@ void Prepare_Hook(CTextObjectBase* obj)
 	PrepareNative(obj);
 }
 
-void Render_Hook(CTextObjectBase* obj)
+static void Render_Hook(CTextObjectBase* obj)
 {
 	if (!s_enabled.load(std::memory_order_relaxed))
 		return s_api.origRender(obj);
@@ -574,27 +573,27 @@ void Render_Hook(CTextObjectBase* obj)
 	s_api.origRender(obj);
 }
 
-std::atomic<bool> s_uiEnabled{ true };
-bool s_uiInstalled = false;
+static std::atomic<bool> s_uiEnabled{ true };
+static bool s_uiInstalled = false;
 
-std::unordered_map<const CTextObjectBase*, Shadow> s_uiShadows;
-std::vector<FONT_D3DTLVERTEX> s_uiScratch;
+static std::unordered_map<const CTextObjectBase*, Shadow> s_uiShadows;
+static std::vector<FONT_D3DTLVERTEX> s_uiScratch;
 
-bool s_uiLastWasRender = true;
-bool s_uiPlanned = false;
-uint32_t s_uiPass = 0;
+static bool s_uiLastWasRender = true;
+static bool s_uiPlanned = false;
+static uint32_t s_uiPass = 0;
 
 struct UiMerge { size_t first; size_t count; uint32_t base; };
-std::unordered_map<const CTextObjectBase*, UiMerge> s_uiHeads;
-std::unordered_set<const CTextObjectBase*>          s_uiSkip;
-std::vector<const Shadow*>                          s_uiList;
-std::vector<int>                                    s_uiFonts;
-std::vector<uint32_t>                               s_uiCounts;
+static std::unordered_map<const CTextObjectBase*, UiMerge> s_uiHeads;
+static std::unordered_set<const CTextObjectBase*>          s_uiSkip;
+static std::vector<const Shadow*>                          s_uiList;
+static std::vector<int>                                    s_uiFonts;
+static std::vector<uint32_t>                               s_uiCounts;
 
-std::atomic<uint32_t> s_uiStatMerged{ 0 };
-std::atomic<uint32_t> s_uiStatDrawsSaved{ 0 };
+static std::atomic<uint32_t> s_uiStatMerged{ 0 };
+static std::atomic<uint32_t> s_uiStatDrawsSaved{ 0 };
 
-void UiBuild_Hook(CTextObjectBase* obj, FONT_D3DTLVERTEX* verts)
+static void UiBuild_Hook(CTextObjectBase* obj, FONT_D3DTLVERTEX* verts)
 {
 	if (!verts)
 		return s_api.origUiBuild(obj, verts);
@@ -628,7 +627,7 @@ void UiBuild_Hook(CTextObjectBase* obj, FONT_D3DTLVERTEX* verts)
 	sh.verts.assign(s_uiScratch.begin(), s_uiScratch.begin() + static_cast<ptrdiff_t>(count));
 }
 
-const Shadow* UiMergeable(const CTextObjectBase* obj)
+static const Shadow* UiMergeable(const CTextObjectBase* obj)
 {
 	if (!HasVtable(obj, s_api.uiVtable))
 		return nullptr;
@@ -644,7 +643,7 @@ const Shadow* UiMergeable(const CTextObjectBase* obj)
 	return &it->second;
 }
 
-void UiPrepare_Hook(CTextObjectBase* obj)
+static void UiPrepare_Hook(CTextObjectBase* obj)
 {
 	if (s_uiLastWasRender)
 		s_uiPlanned = false;
@@ -652,7 +651,7 @@ void UiPrepare_Hook(CTextObjectBase* obj)
 	s_api.origPrepare(obj);
 }
 
-void PlanUiPass()
+static void PlanUiPass()
 {
 	s_uiPlanned = true;
 	++s_uiPass;
@@ -732,7 +731,7 @@ void PlanUiPass()
 	}
 }
 
-void UiRender_Hook(CTextObjectBase* obj)
+static void UiRender_Hook(CTextObjectBase* obj)
 {
 	s_uiLastWasRender = true;
 	if (!s_uiEnabled.load(std::memory_order_relaxed))
@@ -759,7 +758,7 @@ void UiRender_Hook(CTextObjectBase* obj)
 }
 
 template <typename Hook, typename Original>
-bool PatchSlot(uintptr_t* vtable, size_t slot, Hook hook, Original original, std::string_view name)
+static bool PatchSlot(uintptr_t* vtable, size_t slot, Hook hook, Original original, std::string_view name)
 {
 	const uintptr_t replacement = reinterpret_cast<uintptr_t>(hook);
 	const uintptr_t expected = reinterpret_cast<uintptr_t>(original);
@@ -767,22 +766,22 @@ bool PatchSlot(uintptr_t* vtable, size_t slot, Hook hook, Original original, std
 		sizeof(replacement), reinterpret_cast<const uint8_t*>(&expected), name);
 }
 
-void UnpatchSlot(uintptr_t* vtable, size_t slot)
+static void UnpatchSlot(uintptr_t* vtable, size_t slot)
 {
 	mq::RemovePatch(reinterpret_cast<uintptr_t>(&vtable[slot]));
 }
 
-void UnpatchUiSlots()
+static void UnpatchUiSlots()
 {
 	UnpatchSlot(s_api.uiVtable, kRenderSlot);
 	UnpatchSlot(s_api.uiVtable, kPrepareVBSlot);
 	UnpatchSlot(s_api.uiVtable, kBuildGlyphsSlot);
 }
 
-uintptr_t s_insertAddr = 0;
-bool      s_insertScanned = false;
+static uintptr_t s_insertAddr = 0;
+static bool      s_insertScanned = false;
 
-void Unlink(C2DPrimitiveManager* mgr, CDeferredTextNode* node)
+static void Unlink(C2DPrimitiveManager* mgr, CDeferredTextNode* node)
 {
 	if (node == mgr->deferredHead)
 		mgr->deferredHead = node->pNext;
@@ -821,7 +820,7 @@ public:
 	}
 };
 
-void InstallDeferredInsert()
+static void InstallDeferredInsert()
 {
 	if (s_insertScanned || !eqlib::EQGraphicsBaseAddress)
 		return;
@@ -831,15 +830,13 @@ void InstallDeferredInsert()
 		s_insertAddr = 0;
 }
 
-void RemoveDeferredInsert()
+static void RemoveDeferredInsert()
 {
 	if (s_insertAddr)
 		RemoveDetour(s_insertAddr);
 	s_insertAddr = 0;
 	s_insertScanned = false;
 }
-
-} // namespace
 
 void InstallNametagBatch()
 {
@@ -1020,3 +1017,5 @@ void ResetTextBatchCaches()
 	s_statBadQuads.store(0);
 	s_statBadRuns.store(0);
 }
+
+} // namespace eqgfx

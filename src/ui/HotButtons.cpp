@@ -13,11 +13,9 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-HotButton s_buttons[kHotBars][kHotPages][kHotSlots];
-int       s_loadedSerial = -1;
-bool      s_needImport = false;
+static HotButton s_buttons[kHotBars][kHotPages][kHotSlots];
+static int       s_loadedSerial = -1;
+static bool      s_needImport = false;
 
 struct TimerSource
 {
@@ -27,21 +25,21 @@ struct TimerSource
 	uint32_t        itemUntil = 0;
 	const EQ_Spell* spell = nullptr;
 };
-std::unordered_map<std::string, TimerSource> s_sources;
+static std::unordered_map<std::string, TimerSource> s_sources;
 
 struct CachedAA
 {
 	CAltAbilityData* ability = nullptr;
 	double           checked = -100.0;
 };
-std::unordered_map<std::string, CachedAA> s_aa;
+static std::unordered_map<std::string, CachedAA> s_aa;
 
-std::string TimerId(const HotButton& b)
+static std::string TimerId(const HotButton& b)
 {
 	return std::to_string(static_cast<int>(b.timer)) + '|' + b.timerKey;
 }
 
-HotButton Decode(const std::string& in)
+static HotButton Decode(const std::string& in)
 {
 	std::string fields[6];
 	int f = 0;
@@ -68,7 +66,7 @@ HotButton Decode(const std::string& in)
 	return b;
 }
 
-settings::json& HotBarsNode()
+static settings::json& HotBarsNode()
 {
 	settings::json& bars = ProfileRoot()["HotBars"];
 	if (!bars.is_array())
@@ -76,7 +74,7 @@ settings::json& HotBarsNode()
 	return bars;
 }
 
-void SavePage(int bar, int page)
+static void SavePage(int bar, int page)
 {
 	settings::json& bars = HotBarsNode();
 	while (static_cast<int>(bars.size()) <= bar)
@@ -96,7 +94,7 @@ void SavePage(int bar, int page)
 	MarkProfileDirty();
 }
 
-void LoadAll()
+static void LoadAll()
 {
 	bool any = false;
 	const settings::json& bars = HotBarsNode();
@@ -123,7 +121,7 @@ void LoadAll()
 	s_needImport = !any && (imported == root.end() || !settings::AsBool(*imported, false));
 }
 
-void SetSpell(HotButton& b, const EQ_Spell* spell)
+static void SetSpell(HotButton& b, const EQ_Spell* spell)
 {
 	b.label = spell->Name;
 	b.cmd = std::string("/cast \"") + spell->Name + "\"";
@@ -133,7 +131,7 @@ void SetSpell(HotButton& b, const EQ_Spell* spell)
 	b.timerKey = spell->Name;
 }
 
-void SetItem(HotButton& b, const char* name, int iconId)
+static void SetItem(HotButton& b, const char* name, int iconId)
 {
 	b.label = name;
 	b.cmd = std::string("/useitem \"") + name + "\"";
@@ -146,7 +144,7 @@ void SetItem(HotButton& b, const char* name, int iconId)
 	b.timerKey = name;
 }
 
-void SetSocial(HotButton& b, int index, const char* label)
+static void SetSocial(HotButton& b, int index, const char* label)
 {
 	b.label = label;
 	constexpr int kSocials = NUM_SOCIAL_PAGES * SOCIALS_PER_PAGE;
@@ -174,7 +172,7 @@ void SetSocial(HotButton& b, int index, const char* label)
 	}
 }
 
-void SetAbility(HotButton& b, const char* label, bool disc)
+static void SetAbility(HotButton& b, const char* label, bool disc)
 {
 	b.label = label;
 	if (disc)
@@ -192,7 +190,7 @@ void SetAbility(HotButton& b, const char* label, bool disc)
 		b.cmd = std::string("/doability \"") + label + "\"";
 }
 
-HotButton FromEQ(const HotButtonData& d)
+static HotButton FromEQ(const HotButtonData& d)
 {
 	HotButton b;
 	const char* label = d.Label[0] ? d.Label : d.ItemName;
@@ -227,7 +225,7 @@ HotButton FromEQ(const HotButtonData& d)
 	return b;
 }
 
-void ImportFromEQ()
+static void ImportFromEQ()
 {
 	s_needImport = false;
 	if (!pEverQuestInfo)
@@ -251,7 +249,7 @@ void ImportFromEQ()
 	MarkProfileDirty();
 }
 
-constexpr const char* kButtonPayload = "EQGFX_BUTTON";
+static constexpr const char* kButtonPayload = "EQGFX_BUTTON";
 
 struct ButtonPayload
 {
@@ -263,7 +261,7 @@ struct ButtonPayload
 	uint8_t timer;
 };
 
-int GemWithSpell(const std::string& name)
+static int GemWithSpell(const std::string& name)
 {
 	for (int gem = 0; gem < NUM_SPELL_GEMS; ++gem)
 		if (EQ_Spell* spell = GetSpellByID(GetMemorizedSpell(gem)))
@@ -272,7 +270,7 @@ int GemWithSpell(const std::string& name)
 	return -1;
 }
 
-CAltAbilityData* FindAA(const std::string& name)
+static CAltAbilityData* FindAA(const std::string& name)
 {
 	CachedAA& cache = s_aa[name];
 	const double now = ImGui::GetTime();
@@ -298,7 +296,7 @@ CAltAbilityData* FindAA(const std::string& name)
 	return nullptr;
 }
 
-int AAIcon(const CAltAbilityData* ability)
+static int AAIcon(const CAltAbilityData* ability)
 {
 	if (!ability || ability->SpellID <= 0)
 		return -1;
@@ -306,7 +304,7 @@ int AAIcon(const CAltAbilityData* ability)
 	return spell && spell->SpellIcon > 0 ? spell->SpellIcon : -1;
 }
 
-CAltAbilityData* AAByGroup(int group)
+static CAltAbilityData* AAByGroup(int group)
 {
 	if (!pAltAdvManager || !pLocalPC || group <= 0)
 		return nullptr;
@@ -320,7 +318,7 @@ CAltAbilityData* AAByGroup(int group)
 	return nullptr;
 }
 
-std::string_view Trim(std::string_view v)
+static std::string_view Trim(std::string_view v)
 {
 	while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r'))
 		v.remove_prefix(1);
@@ -329,7 +327,7 @@ std::string_view Trim(std::string_view v)
 	return v;
 }
 
-std::string_view Word(std::string_view& v)
+static std::string_view Word(std::string_view& v)
 {
 	v = Trim(v);
 	if (!v.empty() && v.front() == '"')
@@ -345,12 +343,12 @@ std::string_view Word(std::string_view& v)
 	return w;
 }
 
-bool IsNumber(std::string_view v)
+static bool IsNumber(std::string_view v)
 {
 	return !v.empty() && std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-ButtonIcon IconFromName(const std::string& name, bool tryAA, bool trySpell, bool tryItem, int& icon)
+static ButtonIcon IconFromName(const std::string& name, bool tryAA, bool trySpell, bool tryItem, int& icon)
 {
 	if (name.empty())
 		return ButtonIcon::None;
@@ -381,7 +379,7 @@ ButtonIcon IconFromName(const std::string& name, bool tryAA, bool trySpell, bool
 	return ButtonIcon::None;
 }
 
-ButtonIcon IconFromLine(std::string_view line, int& icon)
+static ButtonIcon IconFromLine(std::string_view line, int& icon)
 {
 	const std::string verb(Word(line));
 	if (ci_equals(verb, "/alt") || ci_equals(verb, "/aa"))
@@ -439,9 +437,9 @@ struct ResolvedIconEntry
 	double     at = -100.0;
 };
 
-std::unordered_map<std::string, ResolvedIconEntry> s_resolvedIcons;
+static std::unordered_map<std::string, ResolvedIconEntry> s_resolvedIcons;
 
-uint32_t ItemUntil(const std::string& name, TimerSource& src, bool stale)
+static uint32_t ItemUntil(const std::string& name, TimerSource& src, bool stale)
 {
 	if (!stale)
 	{
@@ -465,7 +463,7 @@ uint32_t ItemUntil(const std::string& name, TimerSource& src, bool stale)
 	return src.itemUntil;
 }
 
-uint32_t UntilSecond(const HotButton& b, TimerSource& src)
+static uint32_t UntilSecond(const HotButton& b, TimerSource& src)
 {
 	if (!pLocalPC)
 		return 0;
@@ -501,10 +499,8 @@ struct StoredSet
 	bool                   stored = false;
 };
 
-std::unordered_map<std::string, StoredSet> s_sets;
-int s_setsSerial = -1;
-
-} // namespace
+static std::unordered_map<std::string, StoredSet> s_sets;
+static int s_setsSerial = -1;
 
 std::vector<HotButton>& ButtonSet(const std::string& name, bool* stored)
 {

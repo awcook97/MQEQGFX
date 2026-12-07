@@ -10,20 +10,18 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
-constexpr uint32_t Bit(int cls)
+static constexpr uint32_t Bit(int cls)
 {
 	return 1u << static_cast<uint32_t>(cls);
 }
 
-constexpr uint32_t kManaUsers = Bit(Cleric) | Bit(Paladin) | Bit(Ranger) | Bit(Shadowknight) | Bit(Druid)
+static constexpr uint32_t kManaUsers = Bit(Cleric) | Bit(Paladin) | Bit(Ranger) | Bit(Shadowknight) | Bit(Druid)
 	| Bit(Shaman) | Bit(Necromancer) | Bit(Wizard) | Bit(Mage) | Bit(Enchanter) | Bit(Beastlord);
-constexpr uint32_t kMelee = Bit(Warrior) | Bit(Paladin) | Bit(Ranger) | Bit(Shadowknight) | Bit(Monk)
+static constexpr uint32_t kMelee = Bit(Warrior) | Bit(Paladin) | Bit(Ranger) | Bit(Shadowknight) | Bit(Monk)
 	| Bit(Rogue) | Bit(Beastlord) | Bit(Berserker);
-constexpr uint32_t kTanks = Bit(Warrior) | Bit(Paladin) | Bit(Shadowknight);
-constexpr uint32_t kAll = 0xFFFFFFFFu;
-constexpr uint32_t kSnarers = Bit(Druid) | Bit(Ranger) | Bit(Necromancer) | Bit(Shadowknight) | Bit(Bard);
+static constexpr uint32_t kTanks = Bit(Warrior) | Bit(Paladin) | Bit(Shadowknight);
+static constexpr uint32_t kAll = 0xFFFFFFFFu;
+static constexpr uint32_t kSnarers = Bit(Druid) | Bit(Ranger) | Bit(Necromancer) | Bit(Shadowknight) | Bit(Bard);
 
 enum Need
 {
@@ -59,7 +57,7 @@ struct TypeDef
 	Match    match;
 };
 
-bool Effect(EQ_Spell* sp, int spa, int64_t& base)
+static bool Effect(EQ_Spell* sp, int spa, int64_t& base)
 {
 	const int n = sp->GetNumEffects();
 	for (int i = 0; i < n; ++i)
@@ -71,40 +69,40 @@ bool Effect(EQ_Spell* sp, int spa, int64_t& base)
 	return false;
 }
 
-bool Lowers(EQ_Spell* sp, int spa)
+static bool Lowers(EQ_Spell* sp, int spa)
 {
 	int64_t b = 0;
 	return Effect(sp, spa, b) && b < 0;
 }
 
-bool Raises(EQ_Spell* sp, int spa)
+static bool Raises(EQ_Spell* sp, int spa)
 {
 	int64_t b = 0;
 	return Effect(sp, spa, b) && b > 0;
 }
 
-bool Has(EQ_Spell* sp, int spa)
+static bool Has(EQ_Spell* sp, int spa)
 {
 	int64_t b = 0;
 	return Effect(sp, spa, b);
 }
 
-bool HpSlot(EQ_Spell* sp, int sub)
+static bool HpSlot(EQ_Spell* sp, int sub)
 {
 	return GetSpellCategory(sp) == SPELLCAT_HP_BUFFS && GetSpellSubcategory(sp) == sub;
 }
 
-bool Lasting(EQ_Spell* sp)
+static bool Lasting(EQ_Spell* sp)
 {
 	return sp->DurationCap > 0 || sp->DurationType > 0;
 }
 
-bool CastBy(EQ_Spell* sp, uint32_t mask)
+static bool CastBy(EQ_Spell* sp, uint32_t mask)
 {
 	return IsSpellUsableForClass(sp, mask);
 }
 
-constexpr TypeDef kTypes[] = {
+static constexpr TypeDef kTypes[] = {
 	{ { { Cleric, "Aegolism" } }, kAll, false, N_None, I_None, [](EQ_Spell* sp) {
 		return HpSlot(sp, SPELLCAT_AEGOLISM) || HpSlot(sp, SPELLCAT_SYMBOL); } },
 	{ { { Druid, "Skin" }, { Ranger, "Ranger HP" } }, kAll, false, N_None, I_None, [](EQ_Spell* sp) {
@@ -142,21 +140,21 @@ constexpr TypeDef kTypes[] = {
 				|| GetSpellSubcategory(sp) == SPELLCAT_SNARE; } },
 };
 
-constexpr size_t kTypeCount = sizeof(kTypes) / sizeof(kTypes[0]);
+static constexpr size_t kTypeCount = sizeof(kTypes) / sizeof(kTypes[0]);
 
-int s_icons[kTypeCount];
-bool s_iconsInit = false;
+static int s_icons[kTypeCount];
+static bool s_iconsInit = false;
 
-std::mutex            s_immuneMutex;
-std::set<std::string> s_immune[I_Count];
+static std::mutex            s_immuneMutex;
+static std::set<std::string> s_immune[I_Count];
 
-uint32_t ClassBit(PlayerClient* sp)
+static uint32_t ClassBit(PlayerClient* sp)
 {
 	const int cls = sp ? sp->GetClass() : 0;
 	return cls >= Warrior && cls <= Berserker ? Bit(cls) : 0u;
 }
 
-const char* LabelFor(const TypeDef& def, uint32_t group)
+static const char* LabelFor(const TypeDef& def, uint32_t group)
 {
 	if (def.immunity == I_Snare)
 		return (group & kSnarers) ? "Snare" : nullptr;
@@ -166,7 +164,7 @@ const char* LabelFor(const TypeDef& def, uint32_t group)
 	return nullptr;
 }
 
-bool IsGroupTank(PlayerClient* sp)
+static bool IsGroupTank(PlayerClient* sp)
 {
 	if (pLocalPC && pLocalPC->Group)
 	{
@@ -186,7 +184,7 @@ bool IsGroupTank(PlayerClient* sp)
 	return (ClassBit(sp) & kTanks) != 0;
 }
 
-bool OwnedByPlayer(PlayerClient* sp)
+static bool OwnedByPlayer(PlayerClient* sp)
 {
 	if (!sp->MasterID)
 		return false;
@@ -194,15 +192,13 @@ bool OwnedByPlayer(PlayerClient* sp)
 	return master && master->Type == SPAWN_PLAYER;
 }
 
-bool Immune(PlayerClient* sp, int kind)
+static bool Immune(PlayerClient* sp, int kind)
 {
 	if (kind < 0)
 		return false;
 	std::lock_guard<std::mutex> lock(s_immuneMutex);
 	return s_immune[kind].count(sp->DisplayedName) != 0;
 }
-
-} // namespace
 
 uint32_t GroupClassMask()
 {

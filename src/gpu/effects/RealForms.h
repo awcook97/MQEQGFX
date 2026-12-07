@@ -27,4 +27,11 @@ void ReleaseRealFormsDevice();
 void ForgetRealForms();
 void ShutdownRealForms();
 
+/**
+ * @brief Spawn-rate multiplier for particle effects at the current effects quality.
+ *
+ * @return float 0 at Low, 0.5 at Medium, 1.6 at Ultra, otherwise 1
+ */
+float EffectDensity();
+
 } // namespace eqgfx::gpu

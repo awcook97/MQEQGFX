@@ -1,6 +1,8 @@
 #include "Particles.h"
 #include "../PerfOptions.h"
 #include "../PerfStats.h"
+#include "FxMath.h"
+#include "StateGuard.h"
 
 #include <mq/Plugin.h>
 
@@ -17,14 +19,10 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
-template <class T> void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
-constexpr int kAtlas = 2048;
-constexpr int kCell = 512;
-constexpr int kMips = 10;
-constexpr float kPi = 3.14159265359f;
+static constexpr int kAtlas = 2048;
+static constexpr int kCell = 512;
+static constexpr int kMips = 10;
+static constexpr float kPi = 3.14159265359f;
 
 struct GpuParticle
 {
@@ -40,6 +38,7 @@ struct GpuParticle
 };
 static_assert(sizeof(GpuParticle) == 64, "GpuParticle must match the HLSL GP struct");
 
+namespace {
 struct CB
 {
 	float    viewProj[16];
@@ -51,9 +50,10 @@ struct CB
 	uint32_t baseParticle;
 	float    pad;
 };
+}
 static_assert(sizeof(CB) == 128, "CB must match the HLSL cbuffer");
 
-const char* kShader = R"HLSL(
+static const char* kShader = R"HLSL(
 cbuffer CB : register(b0)
 {
     row_major float4x4 gViewProj;
@@ -179,7 +179,7 @@ float4 PSMain(VSOut i) : SV_TARGET
 }
 )HLSL";
 
-bool Compile(const char* src, const char* entry, const char* target, std::string& code, std::string& error)
+static bool Compile(const char* src, const char* entry, const char* target, std::string& code, std::string& error)
 {
 	ID3DBlob* blob = nullptr;
 	ID3DBlob* err = nullptr;
@@ -198,8 +198,8 @@ bool Compile(const char* src, const char* entry, const char* target, std::string
 				ch = ' ';
 		error = std::string(entry) + ": " + msg;
 	}
-	Rel(blob);
-	Rel(err);
+	SafeRelease(blob);
+	SafeRelease(err);
 	return ok;
 }
 
@@ -211,19 +211,15 @@ struct Px
 	float a = 0.0f;
 };
 
-float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
-
-float Sstep(float e0, float e1, float x)
+static float Sstep(float e0, float e1, float x)
 {
 	const float t = Clamp01((x - e0) / (e1 - e0));
 	return t * t * (3.0f - 2.0f * t);
 }
 
-float Mix(float a, float b, float t) { return a + (b - a) * t; }
+static float Ctr(float n, float k) { return Clamp01((n - 0.5f) * k + 0.5f); }
 
-float Ctr(float n, float k) { return Clamp01((n - 0.5f) * k + 0.5f); }
-
-uint32_t HashU(int32_t x, int32_t y, uint32_t seed)
+static uint32_t HashU(int32_t x, int32_t y, uint32_t seed)
 {
 	uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u + seed * 2246822519u;
 	h = (h ^ (h >> 13)) * 1274126177u;
@@ -231,12 +227,12 @@ uint32_t HashU(int32_t x, int32_t y, uint32_t seed)
 	return h;
 }
 
-float Hash01(int32_t x, int32_t y, uint32_t seed)
+static float Hash01(int32_t x, int32_t y, uint32_t seed)
 {
 	return static_cast<float>(HashU(x, y, seed) & 0xFFFFFFu) / 16777216.0f;
 }
 
-float VNoise(float x, float y, uint32_t seed)
+static float VNoise(float x, float y, uint32_t seed)
 {
 	const float fx = std::floor(x);
 	const float fy = std::floor(y);
@@ -250,10 +246,10 @@ float VNoise(float x, float y, uint32_t seed)
 	const float b = Hash01(ix + 1, iy, seed);
 	const float c = Hash01(ix, iy + 1, seed);
 	const float d = Hash01(ix + 1, iy + 1, seed);
-	return Mix(Mix(a, b, tx), Mix(c, d, tx), ty);
+	return Lerp(Lerp(a, b, tx), Lerp(c, d, tx), ty);
 }
 
-float Fbm(float x, float y, int octaves, uint32_t seed)
+static float Fbm(float x, float y, int octaves, uint32_t seed)
 {
 	float sum = 0.0f;
 	float amp = 0.5f;
@@ -269,7 +265,7 @@ float Fbm(float x, float y, int octaves, uint32_t seed)
 	return sum / norm;
 }
 
-Px CellDust(float x, float y)
+static Px CellDust(float x, float y)
 {
 	const float r = std::sqrt(x * x + y * y);
 	if (r >= 1.0f)
@@ -284,7 +280,7 @@ Px CellDust(float x, float y)
 	return { lum, lum, lum * 0.97f, a };
 }
 
-Px CellDirt(float x, float y)
+static Px CellDirt(float x, float y)
 {
 	const float r = std::sqrt(x * x + y * y);
 	if (r >= 0.98f)
@@ -321,14 +317,14 @@ Px CellDirt(float x, float y)
 	}
 	if (VNoise(x * 38.0f, y * 38.0f, 16) > 0.86f)
 	{
-		cr = Mix(cr, 0.50f, 0.6f); cg = Mix(cg, 0.42f, 0.6f); cb = Mix(cb, 0.33f, 0.6f);
+		cr = Lerp(cr, 0.50f, 0.6f); cg = Lerp(cg, 0.42f, 0.6f); cb = Lerp(cb, 0.33f, 0.6f);
 	}
 	const float ao = 0.65f + 0.35f * Sstep(0.0f, 0.35f, -d);
 	const float k = shade * ao;
 	return { Clamp01(cr * k), Clamp01(cg * k), Clamp01(cb * k), a };
 }
 
-Px CellPebble(float x, float y)
+static Px CellPebble(float x, float y)
 {
 	const float rc = std::cos(0.4f);
 	const float rs = std::sin(0.4f);
@@ -361,7 +357,7 @@ Px CellPebble(float x, float y)
 	return { Clamp01(0.46f * k + spec), Clamp01(0.42f * k + spec), Clamp01(0.37f * k + spec), a };
 }
 
-Px CellSmoke(float x, float y)
+static Px CellSmoke(float x, float y)
 {
 	const float r = std::sqrt(x * x + y * y);
 	if (r >= 1.0f)
@@ -377,7 +373,7 @@ Px CellSmoke(float x, float y)
 	return { lum, lum, lum, a };
 }
 
-Px CellEmber(float x, float y)
+static Px CellEmber(float x, float y)
 {
 	const float r = std::sqrt(x * x + y * y);
 	if (r >= 1.0f)
@@ -390,7 +386,7 @@ Px CellEmber(float x, float y)
 	return { lum, lum, lum, a };
 }
 
-Px CellSpark(float x, float y)
+static Px CellSpark(float x, float y)
 {
 	const float ax = std::fabs(x);
 	const float ay = std::fabs(y);
@@ -414,7 +410,7 @@ struct ShardPoly
 	float py[7];
 };
 
-const ShardPoly& Shard()
+static const ShardPoly& Shard()
 {
 	static const ShardPoly s = []() {
 		ShardPoly p = {};
@@ -430,7 +426,7 @@ const ShardPoly& Shard()
 	return s;
 }
 
-Px CellShard(float x, float y)
+static Px CellShard(float x, float y)
 {
 	const ShardPoly& s = Shard();
 	const float rc = std::cos(0.5f);
@@ -486,7 +482,7 @@ Px CellShard(float x, float y)
 	return { Clamp01(lum * 0.97f), Clamp01(lum * 0.93f), Clamp01(lum * 0.84f), alpha };
 }
 
-Px CellWisp(float x, float y)
+static Px CellWisp(float x, float y)
 {
 	const float cx = 0.18f;
 	const float cy = 0.30f;
@@ -520,7 +516,7 @@ Px CellWisp(float x, float y)
 	return { lum, lum, lum, a };
 }
 
-Px CellBloodDrop(float x, float y)
+static Px CellBloodDrop(float x, float y)
 {
 	const float u = x / 0.62f;
 	const float v = y / 0.56f;
@@ -567,7 +563,7 @@ struct SplatShape
 	float dotAng[kDots];
 };
 
-const SplatShape& Splat()
+static const SplatShape& Splat()
 {
 	static const SplatShape s = []() {
 		SplatShape p = {};
@@ -594,7 +590,7 @@ const SplatShape& Splat()
 	return s;
 }
 
-float WrapAngle(float a)
+static float WrapAngle(float a)
 {
 	while (a > kPi)
 		a -= 2.0f * kPi;
@@ -603,7 +599,7 @@ float WrapAngle(float a)
 	return a;
 }
 
-Px BloodTone(float field, float thick, float x, float y, uint32_t seed)
+static Px BloodTone(float field, float thick, float x, float y, uint32_t seed)
 {
 	const float a = Sstep(-0.006f, 0.006f, field);
 	if (a <= 0.0f)
@@ -612,22 +608,22 @@ Px BloodTone(float field, float thick, float x, float y, uint32_t seed)
 	const float clot = Fbm(x * 26.0f, y * 26.0f, 2, seed + 7u);
 	const float rim = 1.0f - Sstep(0.0f, 0.028f, field);
 	const float inner = Sstep(0.0f, 0.18f, thick);
-	float cr = Mix(0.46f, 0.30f, inner) * (0.82f + 0.36f * mott);
+	float cr = Lerp(0.46f, 0.30f, inner) * (0.82f + 0.36f * mott);
 	float cg = 0.022f + 0.018f * mott;
 	float cb = 0.026f + 0.012f * mott;
 	if (clot > 0.72f)
 	{
 		cr *= 0.62f; cg *= 0.7f; cb *= 0.7f;
 	}
-	cr = Mix(cr, 0.17f, rim * 0.8f);
-	cg = Mix(cg, 0.035f, rim * 0.8f);
-	cb = Mix(cb, 0.025f, rim * 0.8f);
+	cr = Lerp(cr, 0.17f, rim * 0.8f);
+	cg = Lerp(cg, 0.035f, rim * 0.8f);
+	cb = Lerp(cb, 0.025f, rim * 0.8f);
 	const float gloss = std::pow(Clamp01(1.0f - std::fabs(thick - 0.06f) / 0.04f), 2.0f) * 0.10f * (1.0f - rim);
 	const float alpha = a * (0.86f + 0.14f * inner);
 	return { Clamp01(cr + gloss), Clamp01(cg + gloss * 0.7f), Clamp01(cb + gloss * 0.7f), alpha };
 }
 
-Px CellBloodSplat(float x, float y)
+static Px CellBloodSplat(float x, float y)
 {
 	const SplatShape& s = Splat();
 	const float r = std::sqrt(x * x + y * y);
@@ -673,7 +669,7 @@ Px CellBloodSplat(float x, float y)
 	return BloodTone(field, std::max(thick, 0.0f) + std::max(field, 0.0f) * 0.4f, x, y, 224);
 }
 
-Px CellBloodSmear(float x, float y)
+static Px CellBloodSmear(float x, float y)
 {
 	const float x0 = -0.66f;
 	const float x1 = 0.92f;
@@ -716,7 +712,7 @@ Px CellBloodSmear(float x, float y)
 	return p;
 }
 
-Px CellBloodMist(float x, float y)
+static Px CellBloodMist(float x, float y)
 {
 	const float r2 = x * x + y * y;
 	if (r2 >= 1.0f)
@@ -742,10 +738,10 @@ Px CellBloodMist(float x, float y)
 
 	const float a = Clamp01(std::max(haze, dot * 0.95f));
 	const float k = dot > haze ? 1.0f : 0.0f;
-	return { Mix(0.62f, 0.46f, k), Mix(0.07f, 0.025f, k), Mix(0.08f, 0.03f, k), a };
+	return { Lerp(0.62f, 0.46f, k), Lerp(0.07f, 0.025f, k), Lerp(0.08f, 0.03f, k), a };
 }
 
-float SegDist(float x, float y, float ax, float ay, float bx, float by)
+static float SegDist(float x, float y, float ax, float ay, float bx, float by)
 {
 	const float px = x - ax, py = y - ay, dx = bx - ax, dy = by - ay;
 	const float h = Clamp01((px * dx + py * dy) / std::max(dx * dx + dy * dy, 1e-6f));
@@ -753,7 +749,7 @@ float SegDist(float x, float y, float ax, float ay, float bx, float by)
 	return std::sqrt(qx * qx + qy * qy);
 }
 
-float EllipseDist(float x, float y, float cx, float cy, float rx, float ry, float ang)
+static float EllipseDist(float x, float y, float cx, float cy, float rx, float ry, float ang)
 {
 	const float c = std::cos(ang), s = std::sin(ang);
 	const float lx = (x - cx) * c + (y - cy) * s;
@@ -762,7 +758,7 @@ float EllipseDist(float x, float y, float cx, float cy, float rx, float ry, floa
 	return (k - 1.0f) * std::min(rx, ry);
 }
 
-float PathDist(float x, float y, const float* pts, int n, int samples)
+static float PathDist(float x, float y, const float* pts, int n, int samples)
 {
 	float best = 1e9f;
 	float prevX = pts[0], prevY = pts[1];
@@ -788,16 +784,16 @@ float PathDist(float x, float y, const float* pts, int n, int samples)
 	return best;
 }
 
-Px GlyphPx(float d, float aa)
+static Px GlyphPx(float d, float aa)
 {
 	const float core = 1.0f - Sstep(-aa, aa, d);
 	const float halo = std::exp(-std::max(d, 0.0f) * 14.0f) * 0.45f;
 	const float a = Clamp01(std::max(core, halo));
-	const float lum = Mix(0.75f, 1.0f, core);
+	const float lum = Lerp(0.75f, 1.0f, core);
 	return { lum, lum, lum, a };
 }
 
-Px CellNote(float x, float y)
+static Px CellNote(float x, float y)
 {
 	float d = EllipseDist(x, y, -0.22f, -0.50f, 0.27f, 0.18f, 0.42f);
 	d = std::min(d, SegDist(x, y, 0.02f, -0.45f, 0.02f, 0.70f) - 0.045f);
@@ -806,7 +802,7 @@ Px CellNote(float x, float y)
 	return GlyphPx(d, 0.02f);
 }
 
-Px CellNotePair(float x, float y)
+static Px CellNotePair(float x, float y)
 {
 	float d = EllipseDist(x, y, -0.52f, -0.52f, 0.22f, 0.15f, 0.42f);
 	d = std::min(d, EllipseDist(x, y, 0.28f, -0.38f, 0.22f, 0.15f, 0.42f));
@@ -817,7 +813,7 @@ Px CellNotePair(float x, float y)
 	return GlyphPx(d, 0.02f);
 }
 
-Px CellClef(float x, float y)
+static Px CellClef(float x, float y)
 {
 	const float path[] = {
 		-0.10f, -0.78f, 0.04f, -0.88f, 0.14f, -0.74f, 0.08f, -0.40f, 0.04f, 0.10f, 0.03f, 0.55f, 0.12f, 0.84f,
@@ -830,7 +826,7 @@ Px CellClef(float x, float y)
 	return GlyphPx(d, 0.02f);
 }
 
-Px CellSoundRing(float x, float y)
+static Px CellSoundRing(float x, float y)
 {
 	const float r = std::sqrt(x * x + y * y);
 	const float outer = std::exp(-((r - 0.80f) / 0.045f) * ((r - 0.80f) / 0.045f));
@@ -840,14 +836,14 @@ Px CellSoundRing(float x, float y)
 	return { 1.0f, 1.0f, 1.0f, a };
 }
 
-uint8_t ToU8(float v)
+static uint8_t ToU8(float v)
 {
 	return static_cast<uint8_t>(Clamp01(v) * 255.0f + 0.5f);
 }
 
 using CellFn = Px (*)(float, float);
 
-void FillCell(std::vector<uint8_t>& img, int cellX, int cellY, CellFn fn)
+static void FillCell(std::vector<uint8_t>& img, int cellX, int cellY, CellFn fn)
 {
 	const float half = static_cast<float>(kCell) * 0.5f;
 	for (int py = 0; py < kCell; ++py)
@@ -868,13 +864,11 @@ void FillCell(std::vector<uint8_t>& img, int cellX, int cellY, CellFn fn)
 	}
 }
 
-float Hash1(float a, float b, float c, float d)
+static float Hash1(float a, float b, float c, float d)
 {
 	const float s = std::sin(a * 12.9898f + b * 78.233f + c * 37.719f + d * 4.581f) * 43758.5453f;
 	return s - std::floor(s);
 }
-
-} // namespace
 
 ParticleFX::~ParticleFX() { ReleaseAll(); }
 
@@ -892,12 +886,12 @@ void ParticleFX::ReleaseAll()
 
 void ParticleFX::ReleaseDeviceObjects()
 {
-	Rel(m_vs); Rel(m_ps); Rel(m_cb);
-	Rel(m_bufferSrv); Rel(m_buffer);
-	Rel(m_atlas); Rel(m_atlasTex); Rel(m_sampler);
-	Rel(m_blendAlpha); Rel(m_blendAdd);
-	Rel(m_dssTest); Rel(m_dssNone); Rel(m_raster);
-	Rel(m_ctx);
+	SafeRelease(m_vs); SafeRelease(m_ps); SafeRelease(m_cb);
+	SafeRelease(m_bufferSrv); SafeRelease(m_buffer);
+	SafeRelease(m_atlas); SafeRelease(m_atlasTex); SafeRelease(m_sampler);
+	SafeRelease(m_blendAlpha); SafeRelease(m_blendAdd);
+	SafeRelease(m_dssTest); SafeRelease(m_dssNone); SafeRelease(m_raster);
+	SafeRelease(m_ctx);
 	m_device = nullptr;
 	m_ready = false;
 }
@@ -923,8 +917,8 @@ bool ParticleFX::CreateShaders()
 	if (FAILED(m_device->CreateVertexShader(vsCode.data(), vsCode.size(), nullptr, &m_vs))
 		|| FAILED(m_device->CreatePixelShader(psCode.data(), psCode.size(), nullptr, &m_ps)))
 	{
-		Rel(m_vs);
-		Rel(m_ps);
+		SafeRelease(m_vs);
+		SafeRelease(m_ps);
 		Fail("particle shader", "shader object creation failed");
 		return false;
 	}
@@ -1376,7 +1370,7 @@ void ParticleFX::Render(const float viewProj[16], const float camPos[3], const f
 	m_ctx->OMGetRenderTargets(1, &rtv, &dsv);
 	if (!rtv)
 	{
-		Rel(dsv);
+		SafeRelease(dsv);
 		return;
 	}
 	m_ctx->OMSetRenderTargets(1, &rtv, dsv);
@@ -1451,19 +1445,19 @@ void ParticleFX::Render(const float viewProj[16], const float camPos[3], const f
 	m_ctx->OMSetDepthStencilState(prevDss, prevStencilRef);
 	m_ctx->OMSetBlendState(prevBlend, prevBlendFactor, prevSampleMask);
 
-	Rel(prevPsSampler);
-	Rel(prevPsSrv);
-	Rel(prevVsSrv);
-	Rel(prevVsCb);
-	Rel(prevGs);
-	Rel(prevPs);
-	Rel(prevVs);
-	Rel(prevLayout);
-	Rel(prevRaster);
-	Rel(prevDss);
-	Rel(prevBlend);
-	Rel(rtv);
-	Rel(dsv);
+	SafeRelease(prevPsSampler);
+	SafeRelease(prevPsSrv);
+	SafeRelease(prevVsSrv);
+	SafeRelease(prevVsCb);
+	SafeRelease(prevGs);
+	SafeRelease(prevPs);
+	SafeRelease(prevVs);
+	SafeRelease(prevLayout);
+	SafeRelease(prevRaster);
+	SafeRelease(prevDss);
+	SafeRelease(prevBlend);
+	SafeRelease(rtv);
+	SafeRelease(dsv);
 }
 
 } // namespace eqgfx::gpu

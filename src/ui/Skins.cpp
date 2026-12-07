@@ -13,17 +13,15 @@
 
 namespace eqgfx::ui {
 
-namespace {
+static constexpr float kPad = 4.0f;
+static constexpr float kLongPress = 0.45f;
+static constexpr float kTapSlop = 6.0f;
 
-constexpr float kPad = 4.0f;
-constexpr float kLongPress = 0.45f;
-constexpr float kTapSlop = 6.0f;
+static std::unordered_map<std::string, BarLayout> s_layouts;
+static std::unordered_set<std::string>            s_resize;
+static int                                        s_layoutSerial = -1;
 
-std::unordered_map<std::string, BarLayout> s_layouts;
-std::unordered_set<std::string>            s_resize;
-int                                        s_layoutSerial = -1;
-
-void LoadLayouts()
+static void LoadLayouts()
 {
 	s_layouts.clear();
 	const settings::json& layouts = ProfileRoot()["Layout"];
@@ -53,7 +51,7 @@ void LoadLayouts()
 	}
 }
 
-void SaveLayouts()
+static void SaveLayouts()
 {
 	settings::json layouts = settings::json::object();
 	for (const auto& [id, l] : s_layouts)
@@ -63,7 +61,7 @@ void SaveLayouts()
 	MarkProfileDirty();
 }
 
-BarLayout& LayoutFor(const char* id)
+static BarLayout& LayoutFor(const char* id)
 {
 	if (s_layoutSerial != ProfileSerial())
 	{
@@ -83,14 +81,14 @@ struct OpenBar
 	int               stockColumns = 1;
 };
 
-OpenBar s_bar;
+static OpenBar s_bar;
 
-float CellSize(const BarLayout& l, float nativeSize)
+static float CellSize(const BarLayout& l, float nativeSize)
 {
 	return l.size > 0.0f ? l.size : nativeSize;
 }
 
-int StockColumns(const std::vector<NativeSlot>& natives)
+static int StockColumns(const std::vector<NativeSlot>& natives)
 {
 	std::vector<int> xs;
 	for (const NativeSlot& s : natives)
@@ -102,7 +100,7 @@ int StockColumns(const std::vector<NativeSlot>& natives)
 	return std::max(1, static_cast<int>(xs.size()));
 }
 
-int SnapColumns(float width, float cell, float gap, int n)
+static int SnapColumns(float width, float cell, float gap, int n)
 {
 	int best = 1;
 	for (int rows = n; rows >= 1; --rows)
@@ -123,14 +121,14 @@ struct AllBars
 	bool  loaded = false;
 };
 
-AllBars s_allBars;
+static AllBars s_allBars;
 
-bool IsHotbar(const std::string& id)
+static bool IsHotbar(const std::string& id)
 {
 	return id.rfind("Hotbar ", 0) == 0 && id.find("##eqgfx") != std::string::npos;
 }
 
-void ApplyToAllHotbars(const AllBars& a, int slots)
+static void ApplyToAllHotbars(const AllBars& a, int slots)
 {
 	const int n = std::max(1, slots);
 	const int count = std::clamp(a.count, 1, n);
@@ -148,7 +146,7 @@ void ApplyToAllHotbars(const AllBars& a, int slots)
 	SaveLayouts();
 }
 
-void AllHotbarsMenu()
+static void AllHotbarsMenu()
 {
 	if (!s_allBars.loaded)
 	{
@@ -177,7 +175,7 @@ void AllHotbarsMenu()
 		s_allBars = AllBars{ CellSize(BarLayout{}, s_bar.nativeSize), 0.0f, s_bar.stockColumns, false, true };
 }
 
-void LayoutMenu()
+static void LayoutMenu()
 {
 	BarLayout& l = *s_bar.layout;
 	bool changed = false;
@@ -244,8 +242,6 @@ void LayoutMenu()
 	if (changed)
 		SaveLayouts();
 }
-
-} // namespace
 
 const std::vector<Cell>& BeginBar(const char* id, const CXWnd* native, const std::vector<NativeSlot>& natives)
 {
@@ -548,8 +544,6 @@ void DrawCooldownOverlay(ImDrawList* dl, ImVec2 min, ImVec2 max, uint32_t leftMs
 	IconText(dl, ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f), text, Colors().iconText);
 }
 
-namespace {
-
 struct EtaTrack
 {
 	uint32_t eta = 0;
@@ -563,15 +557,15 @@ struct SecondTrack
 	uint32_t total = 0;
 };
 
-EtaTrack    s_gemTracks[NUM_SPELL_GEMS];
-EtaTrack    s_recoveryTrack;
-int         s_trackedFrame = -1;
-uint32_t    s_fastSecond = 0;
-double      s_fastTickAt = 0.0;
-double      s_fastSeenAt = -100.0;
-bool        s_fastPhaseKnown = false;
+static EtaTrack    s_gemTracks[NUM_SPELL_GEMS];
+static EtaTrack    s_recoveryTrack;
+static int         s_trackedFrame = -1;
+static uint32_t    s_fastSecond = 0;
+static double      s_fastTickAt = 0.0;
+static double      s_fastSeenAt = -100.0;
+static bool        s_fastPhaseKnown = false;
 
-double IntoSecond(uint32_t fast)
+static double IntoSecond(uint32_t fast)
 {
 	const double now = ImGui::GetTime();
 	if (fast != s_fastSecond)
@@ -584,7 +578,7 @@ double IntoSecond(uint32_t fast)
 	return s_fastPhaseKnown ? std::clamp(now - s_fastTickAt, 0.0, 0.999) : 0.0;
 }
 
-void Observe(EtaTrack& t, uint32_t eta, uint32_t now, bool twin)
+static void Observe(EtaTrack& t, uint32_t eta, uint32_t now, bool twin)
 {
 	if (eta == t.eta)
 		return;
@@ -594,7 +588,7 @@ void Observe(EtaTrack& t, uint32_t eta, uint32_t now, bool twin)
 	t.total = t.placeholder ? 0 : left;
 }
 
-uint32_t Remaining(const EtaTrack& t, uint32_t now, uint32_t& totalMs)
+static uint32_t Remaining(const EtaTrack& t, uint32_t now, uint32_t& totalMs)
 {
 	totalMs = 0;
 	if (t.eta <= now)
@@ -606,7 +600,7 @@ uint32_t Remaining(const EtaTrack& t, uint32_t now, uint32_t& totalMs)
 	return left;
 }
 
-void UpdateTracks()
+static void UpdateTracks()
 {
 	const int frame = ImGui::GetFrameCount();
 	if (frame == s_trackedFrame || !pLocalPlayer || !pDisplay)
@@ -626,7 +620,7 @@ void UpdateTracks()
 	IntoSecond(static_cast<uint32_t>(GetFastTime()));
 }
 
-uint32_t LinkedLeft(int gem, const EQ_Spell* spell, uint32_t& totalMs)
+static uint32_t LinkedLeft(int gem, const EQ_Spell* spell, uint32_t& totalMs)
 {
 	totalMs = 0;
 	if (!pLocalPC || spell->ReuseTimerIndex <= 0 || spell->ReuseTimerIndex >= 25)
@@ -635,8 +629,6 @@ uint32_t LinkedLeft(int gem, const EQ_Spell* spell, uint32_t& totalMs)
 		"gem7", "gem8", "gem9", "gem10", "gem11", "gem12", "gem13" };
 	return FastTimeLeft(kKeys[gem], pLocalPC->GetLinkedSpellReuseTimer(spell->ReuseTimerIndex), totalMs);
 }
-
-} // namespace
 
 uint32_t FastTimeLeft(const std::string& key, uint32_t untilSecond, uint32_t& totalMs)
 {

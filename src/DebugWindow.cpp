@@ -10,17 +10,17 @@
 #include <cstdio>
 #include <cstring>
 
-namespace {
+namespace eqgfx {
 
-bool s_shown = false;
-int  s_spellInput = 0;
-char s_spellName[64] = {};
-bool s_onTarget = true;
+static bool s_shown = false;
+static int  s_spellInput = 0;
+static char s_spellName[64] = {};
+static bool s_onTarget = true;
 
-int Me()     { return pLocalPlayer ? pLocalPlayer->SpawnID : 0; }
-int Target() { return s_onTarget && pTarget ? pTarget->SpawnID : Me(); }
+static int Me()     { return pLocalPlayer ? pLocalPlayer->SpawnID : 0; }
+static int Target() { return s_onTarget && pTarget ? pTarget->SpawnID : Me(); }
 
-void Status(const char* label, bool ok, const char* detail = nullptr)
+static void Status(const char* label, bool ok, const char* detail = nullptr)
 {
 	ImGui::TextColored(ok ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f) : ImVec4(1.0f, 0.4f, 0.4f, 1.0f), ok ? "on " : "off");
 	ImGui::SameLine();
@@ -32,7 +32,7 @@ void Status(const char* label, bool ok, const char* detail = nullptr)
 	}
 }
 
-void DrawCostTable()
+static void DrawCostTable()
 {
 	using namespace eqgfx::perf;
 	Sample();
@@ -67,7 +67,7 @@ void DrawCostTable()
 	ImGui::Text("plugin total: %.2f ms per second", total);
 }
 
-void DrawPerformance()
+static void DrawPerformance()
 {
 	DrawCostTable();
 	const FxStats fx = GetFxStats();
@@ -91,7 +91,7 @@ void DrawPerformance()
 			pg.rejected, static_cast<unsigned long long>(pg.rejectedTotal));
 }
 
-void DrawTextBatching()
+static void DrawTextBatching()
 {
 	const TextBatchStats t = GetTextBatchStats();
 
@@ -109,7 +109,7 @@ void DrawTextBatching()
 		ImGui::SetTooltip("every batched string and nametag rebuilds from the client's layout");
 }
 
-void DrawWorldEffects()
+static void DrawWorldEffects()
 {
 	GfxOptions o = GetGfxOptions();
 	bool changed = false;
@@ -127,7 +127,7 @@ void DrawWorldEffects()
 		ImGui::SetTooltip("chat-log every material swap the appearance capture records");
 }
 
-void DrawSpellLooks()
+static void DrawSpellLooks()
 {
 	bool enabled = SpellFxEnabled();
 	if (ImGui::Checkbox("spell animations", &enabled))
@@ -173,7 +173,7 @@ void DrawSpellLooks()
 	}
 }
 
-void DrawClassLines()
+static void DrawClassLines()
 {
 	ImGui::Checkbox("play at target##lines", &s_onTarget);
 	ImGui::SameLine();
@@ -212,7 +212,7 @@ void DrawClassLines()
 		ImGui::EndTable();
 }
 
-void DrawForms()
+static void DrawForms()
 {
 	if (ImGui::BeginTable("##forms", 5, ImGuiTableFlags_SizingStretchSame))
 	{
@@ -228,7 +228,7 @@ void DrawForms()
 	}
 }
 
-void DrawHooks()
+static void DrawHooks()
 {
 	const TextBatchStats t = GetTextBatchStats();
 	Status("nametag vtable", t.nametagsInstalled, t.nametagsInstalled ? "" : t.failReason);
@@ -242,8 +242,6 @@ void DrawHooks()
 	const FxStats fx = GetFxStats();
 	Status("gpu effect pipeline", fx.ready, fx.error);
 }
-
-} // namespace
 
 void ShowDebugWindow(bool on) { s_shown = on; }
 bool DebugWindowShown()       { return s_shown; }
@@ -275,3 +273,5 @@ void DrawDebugWindow()
 	}
 	ImGui::End();
 }
+
+} // namespace eqgfx

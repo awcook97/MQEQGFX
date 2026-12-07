@@ -3,6 +3,8 @@
 #include "../model/dds.h"
 #include "../model/eqg.h"
 
+#include <glm/vec3.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -28,6 +30,40 @@ struct MeshVertex
 	float nx, ny, nz;
 	float u, v;
 };
+
+/**
+ * @brief Fills in every field of a mesh vertex.
+ *
+ * @param vertex The vertex to write
+ * @param position The world position
+ * @param normal The surface normal
+ * @param texU The horizontal texture coordinate
+ * @param texV The vertical texture coordinate
+ */
+inline void SetMeshVertex(MeshVertex& vertex, const glm::vec3& position, const glm::vec3& normal, float texU, float texV)
+{
+	vertex.px = position.x;
+	vertex.py = position.y;
+	vertex.pz = position.z;
+	vertex.nx = normal.x;
+	vertex.ny = normal.y;
+	vertex.nz = normal.z;
+	vertex.u = texU;
+	vertex.v = texV;
+}
+
+/**
+ * @brief Moves a run of vertices onto one point so the triangles they form draw nothing.
+ *
+ * @param vertices The first vertex of the run
+ * @param count The number of vertices in the run
+ * @param position The point to collapse them onto
+ */
+inline void CollapseVertices(MeshVertex* vertices, int count, const glm::vec3& position)
+{
+	for (int index = 0; index < count; ++index)
+		SetMeshVertex(vertices[index], position, glm::vec3{ 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f);
+}
 
 struct MeshDraw
 {

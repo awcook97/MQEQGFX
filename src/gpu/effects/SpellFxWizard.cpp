@@ -6,24 +6,22 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kEther    { { 0.95f, 0.90f, 1.00f, 0.95f }, { 0.55f, 0.35f, 1.00f, 0.85f } };
+static constexpr Pair kRime     { { 1.00f, 1.00f, 1.00f, 0.95f }, { 0.55f, 0.85f, 1.00f, 0.85f } };
+static constexpr Pair kFrost    { { 0.75f, 0.92f, 1.00f, 0.95f }, { 0.15f, 0.45f, 0.95f, 0.85f } };
+static constexpr Pair kCrystal  { { 0.90f, 0.98f, 1.00f, 0.95f }, { 0.55f, 0.70f, 1.00f, 0.85f } };
+static constexpr Pair kWild     { { 0.40f, 1.00f, 0.70f, 0.95f }, { 1.00f, 0.30f, 0.80f, 0.85f } };
+static constexpr Pair kChaos    { { 1.00f, 0.55f, 0.20f, 0.95f }, { 0.60f, 0.10f, 0.70f, 0.85f } };
+static constexpr Pair kPlasma   { { 0.85f, 1.00f, 1.00f, 1.00f }, { 0.55f, 0.40f, 1.00f, 0.90f } };
+static constexpr Pair kVoid     { { 0.55f, 0.35f, 0.95f, 0.90f }, { 0.05f, 0.02f, 0.15f, 0.85f } };
+static constexpr Pair kSolar    { { 1.00f, 0.98f, 0.75f, 1.00f }, { 1.00f, 0.55f, 0.10f, 0.90f } };
+static constexpr Pair kCinder   { { 1.00f, 0.60f, 0.15f, 1.00f }, { 0.45f, 0.05f, 0.00f, 0.90f } };
+static constexpr Pair kStorm    { { 0.90f, 0.95f, 1.00f, 1.00f }, { 0.30f, 0.35f, 0.85f, 0.90f } };
+static constexpr Pair kMist     { { 0.80f, 0.85f, 0.90f, 0.70f }, { 0.40f, 0.45f, 0.55f, 0.50f } };
+static constexpr Pair kXuzl     { { 0.85f, 0.75f, 1.00f, 1.00f }, { 0.35f, 0.10f, 0.60f, 0.90f } };
+static constexpr Pair kFamiliar { { 0.80f, 0.95f, 1.00f, 0.90f }, { 0.60f, 0.40f, 1.00f, 0.80f } };
 
-constexpr Pair kEther    { { 0.95f, 0.90f, 1.00f, 0.95f }, { 0.55f, 0.35f, 1.00f, 0.85f } };
-constexpr Pair kRime     { { 1.00f, 1.00f, 1.00f, 0.95f }, { 0.55f, 0.85f, 1.00f, 0.85f } };
-constexpr Pair kFrost    { { 0.75f, 0.92f, 1.00f, 0.95f }, { 0.15f, 0.45f, 0.95f, 0.85f } };
-constexpr Pair kCrystal  { { 0.90f, 0.98f, 1.00f, 0.95f }, { 0.55f, 0.70f, 1.00f, 0.85f } };
-constexpr Pair kWild     { { 0.40f, 1.00f, 0.70f, 0.95f }, { 1.00f, 0.30f, 0.80f, 0.85f } };
-constexpr Pair kChaos    { { 1.00f, 0.55f, 0.20f, 0.95f }, { 0.60f, 0.10f, 0.70f, 0.85f } };
-constexpr Pair kPlasma   { { 0.85f, 1.00f, 1.00f, 1.00f }, { 0.55f, 0.40f, 1.00f, 0.90f } };
-constexpr Pair kVoid     { { 0.55f, 0.35f, 0.95f, 0.90f }, { 0.05f, 0.02f, 0.15f, 0.85f } };
-constexpr Pair kSolar    { { 1.00f, 0.98f, 0.75f, 1.00f }, { 1.00f, 0.55f, 0.10f, 0.90f } };
-constexpr Pair kCinder   { { 1.00f, 0.60f, 0.15f, 1.00f }, { 0.45f, 0.05f, 0.00f, 0.90f } };
-constexpr Pair kStorm    { { 0.90f, 0.95f, 1.00f, 1.00f }, { 0.30f, 0.35f, 0.85f, 0.90f } };
-constexpr Pair kMist     { { 0.80f, 0.85f, 0.90f, 0.70f }, { 0.40f, 0.45f, 0.55f, 0.50f } };
-constexpr Pair kXuzl     { { 0.85f, 0.75f, 1.00f, 1.00f }, { 0.35f, 0.10f, 0.60f, 0.90f } };
-constexpr Pair kFamiliar { { 0.80f, 0.95f, 1.00f, 0.90f }, { 0.60f, 0.40f, 1.00f, 0.80f } };
-
-constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
+static constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
 
 LOOK(kWizEthereal, "ethereal fire",
 	F(IM, FxForm_Lightning, 1, 40.0f, 64, 2, 0.1f, 1.0f, 1.0f, FIX, kEther, 1.0f, 0.30f),
@@ -605,6 +603,7 @@ LOOK(kAaGiftArcana, "gift of arcana",
 	G(IM, Glyph_Book, 0.6f, 7.6f, 4, 1, GA_PopAscend, 0, FIX, kGold, 2.2f),
 	F(IM, FxForm_Sparkle, 1.2f, 7.0f, 40, 20, 0.12f, 0, 0, FIX, kEther, 2.2f));
 
+namespace {
 enum Line : int
 {
 	Ethereal, Tears, RingFire, LureFire, Eruption, Pyroblade, Flash, Fire, Chaos, ChaoticWildfire, Beam,
@@ -621,8 +620,9 @@ enum Line : int
 	BeamDisplacement, Concussion, SilentFire, SpireArcanum, LowerElement, WardDestruction, Pyromancy,
 	Cryomancy, Arcomancy, DimensionalShield, DimensionalJolt, EtherealistUnity, EvokerSynergy, GiftArcana,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Ethereal (fire nuke)",             &kWizEthereal },
 	{ "Tears (fire nuke)",                &kWizTears },
 	{ "Ring / Presence (fire area)",      &kWizRingFire },
@@ -744,7 +744,7 @@ const LineLook kLines[] = {
 	{ "AA: Gift of Arcana",               &kAaGiftArcana },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Ethereal },    { 1, LureCold },    { 2, CrystalShield }, { 3, Tears },     { 4, Concussive },
 	{ 5, RingFire },    { 6, Harvest },     { 8, Cloudburst },  { 10, LureFire },    { 11, Armor },
 	{ 12, LightningBolt }, { 13, LightningStorm }, { 14, Leap }, { 15, Snap },       { 16, Husk },
@@ -759,7 +759,7 @@ const GroupLine kNumbered[] = {
 	{ 60, Gambit },     { 62, Composite },  { 64, Frostbound },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Ethereal },   { 20, LureCold },   { 40, Tears },      { 50, Concussive },  { 60, RingFire },
 	{ 70, Harvest },    { 80, Cloudburst }, { 90, LureFire },   { 100, Armor },      { 110, LightningBolt },
 	{ 120, LightningStorm }, { 130, Leap }, { 140, Snap },      { 150, Husk },       { 160, Eruption },
@@ -772,7 +772,7 @@ const GroupLine kModern[] = {
 	{ 590, Composite }, { 600, Frostbound },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 12000, LureCold },  { 12001, CrystalShield }, { 12002, Tears },   { 12004, Concussive }, { 12006, RingFire },
 	{ 12007, Harvest },   { 12009, Cloudburst }, { 12011, Impel },      { 12012, LureFire },   { 12013, Armor },
 	{ 12014, LightningBolt }, { 12015, LightningStorm }, { 12016, Leap }, { 12017, Snap },   { 12019, Husk },
@@ -793,7 +793,7 @@ const GroupLine kOther[] = {
 	{ 125110480, ShieldFate }, { 126110480, ShieldFate },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "mana burn",                    ManaBurn },
 	{ "harvest of druzzil",           HarvestDruzzil },
 	{ "improved familiar",            ImprovedFamiliar },
@@ -838,20 +838,7 @@ const NamedLine kAbilities[] = {
 	{ "improved twincast",            Twincast },
 };
 
-bool Contains(std::string_view s, std::string_view part)
-{
-	return s.find(part) != std::string_view::npos;
-}
-
-bool AnyOf(std::string_view base, std::initializer_list<std::string_view> names)
-{
-	for (std::string_view n : names)
-		if (base == n)
-			return true;
-	return false;
-}
-
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	if (EndsWith(base, " vortex effect"))
 		return VortexBurst;
@@ -859,7 +846,7 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return Freeze;
 	if (EndsWith(base, "mist grasp"))
 		return MistGrasp;
-	if (AnyOf(base, { "fire spiral", "power spiral", "ice spiral" }) || EndsWith(base, " spiral of al`kabor"))
+	if (EqualsAny(base, { "fire spiral", "power spiral", "ice spiral" }) || EndsWith(base, " spiral of al`kabor"))
 		return Spiral;
 
 	if (EndsWith(base, " gate") || base == "gate")
@@ -868,9 +855,9 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 		return Portal;
 	if (StartsWith(base, "translocate") || StartsWith(base, "teleport ") || EndsWith(base, "'s relocation"))
 		return Teleport;
-	if (AnyOf(base, { "evacuate", "lesser evacuate", "decession", "greater decession" }))
+	if (EqualsAny(base, { "evacuate", "lesser evacuate", "decession", "greater decession" }))
 		return Evac;
-	if (AnyOf(base, { "shadow step", "bounce", "phase walk", "yonder" }))
+	if (EqualsAny(base, { "shadow step", "bounce", "phase walk", "yonder" }))
 		return Blink;
 	if (Contains(base, "familiar"))
 		return Familiar;
@@ -879,13 +866,13 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 	if ((StartsWith(base, "focus ") && EndsWith(base, "empowering essence")) || Contains(base, "imbue fire opal"))
 		return SummonItem;
 
-	if (AnyOf(base, { "resistant skin", "elemental shield", "elemental armor", "elemental cloak",
+	if (EqualsAny(base, { "resistant skin", "elemental shield", "elemental armor", "elemental cloak",
 			"resistant armor", "elemental barrier" }))
 		return Resist;
-	if (Contains(base, "shielding") || AnyOf(base, { "shield of the magi", "shield of the arcane",
+	if (Contains(base, "shielding") || EqualsAny(base, { "shield of the magi", "shield of the arcane",
 			"force shield", "shield of maelin", "ether shield" }))
 		return Shielding;
-	if (EndsWith(base, "skin") || AnyOf(base, { "magi ward", "mana ward", "ether ward", "fire rune" }))
+	if (EndsWith(base, "skin") || EqualsAny(base, { "magi ward", "mana ward", "ether ward", "fire rune" }))
 		return Husk;
 	if (EndsWith(base, " of calrena"))
 		return Aegis;
@@ -896,14 +883,14 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 	if (base == "mana weave")
 		return Woven;
 
-	if (AnyOf(base, { "root", "immobilize", "paralyzing earth", "fetter", "greater fetter", "bonds of force",
+	if (EqualsAny(base, { "root", "immobilize", "paralyzing earth", "fetter", "greater fetter", "bonds of force",
 			"elnerick's entombment of ice" }))
 		return Root;
-	if (AnyOf(base, { "atol's spectral shackles", "clinging frost" }))
+	if (EqualsAny(base, { "atol's spectral shackles", "clinging frost" }))
 		return Snare;
-	if (AnyOf(base, { "gravity flux", "invert gravity" }))
+	if (EqualsAny(base, { "gravity flux", "invert gravity" }))
 		return Gravity;
-	if (AnyOf(base, { "tishan's clash", "markar's clash", "tishan's discord", "markar's discord", "force snap",
+	if (EqualsAny(base, { "tishan's clash", "markar's clash", "tishan's discord", "markar's discord", "force snap",
 			"force strike", "cast force" }))
 		return Stun;
 	if (base == "ancient: greater concussion")
@@ -920,62 +907,60 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 	if (StartsWith(base, "tears of "))
 		return Tears;
 
-	if (AnyOf(base, { "firestorm", "lava storm", "meteor storm" }))
+	if (EqualsAny(base, { "firestorm", "lava storm", "meteor storm" }))
 		return Eruption;
-	if (AnyOf(base, { "frost storm", "gelid rains" }))
+	if (EqualsAny(base, { "frost storm", "gelid rains" }))
 		return Cascade;
-	if (AnyOf(base, { "lightning storm", "pillar of lightning", "column of lightning" }))
+	if (EqualsAny(base, { "lightning storm", "pillar of lightning", "column of lightning" }))
 		return Cloudburst;
-	if (AnyOf(base, { "circle of thunder", "jyll's static pulse", "energy storm" }))
+	if (EqualsAny(base, { "circle of thunder", "jyll's static pulse", "energy storm" }))
 		return ThunderRing;
-	if (AnyOf(base, { "circle of fire", "jyll's wave of heat", "supernova", "coronal blast" }))
+	if (EqualsAny(base, { "circle of fire", "jyll's wave of heat", "supernova", "coronal blast" }))
 		return RingFire;
-	if (AnyOf(base, { "jyll's zephyr of ice", "winds of gelid" }))
+	if (EqualsAny(base, { "jyll's zephyr of ice", "winds of gelid" }))
 		return CrystalCircle;
-	if (AnyOf(base, { "pillar of fire", "pillar of flame" }))
+	if (EqualsAny(base, { "pillar of fire", "pillar of flame" }))
 		return FirePillar;
-	if (AnyOf(base, { "pillar of frost", "column of frost" }))
+	if (EqualsAny(base, { "pillar of frost", "column of frost" }))
 		return FrostPillar;
 
-	if (AnyOf(base, { "ancient: strike of chaos", "chaos flame" }))
+	if (EqualsAny(base, { "ancient: strike of chaos", "chaos flame" }))
 		return Chaos;
 	if (base == "ether flame")
 		return Ethereal;
-	if (AnyOf(base, { "flaming sword of xuzl", "ethantis's burning blade" }))
+	if (EqualsAny(base, { "flaming sword of xuzl", "ethantis's burning blade" }))
 		return Pyroblade;
-	if (AnyOf(base, { "sunstrike", "strike of solusek", "white fire", "corona flare", "ancient: core fire",
+	if (EqualsAny(base, { "sunstrike", "strike of solusek", "white fire", "corona flare", "ancient: core fire",
 			"spark of fire", "firebane", "flame shock", "inferno shock", "fire bolt", "shock of fire",
 			"fingers of fire", "conflagration", "inferno of al`kabor", "draught of fire", "draught of ro",
 			"porlos' fury" }))
 		return Fire;
 
-	if (AnyOf(base, { "ice comet", "gelidin comet", "ice meteor" }))
+	if (EqualsAny(base, { "ice comet", "gelidin comet", "ice meteor" }))
 		return IceComet;
 	if (base == "ice block")
 		return IceSlab;
-	if (AnyOf(base, { "claw of frost", "claw of vox" }))
+	if (EqualsAny(base, { "claw of frost", "claw of vox" }))
 		return Claw;
-	if (AnyOf(base, { "ice spear of solist", "solist's frozen sword", "ancient: spear of gelaqua",
+	if (EqualsAny(base, { "ice spear of solist", "solist's frozen sword", "ancient: spear of gelaqua",
 			"ancient: destruction of ice", "wrath of al`kabor", "hsagra's wrath", "draught of ice",
 			"draught of e`ci", "iceflame of e`ci" }))
 		return Torrent;
-	if (AnyOf(base, { "frost bolt", "blast of cold", "numbing cold", "icestrike", "shock of ice", "frost shock",
+	if (EqualsAny(base, { "frost bolt", "blast of cold", "numbing cold", "icestrike", "shock of ice", "frost shock",
 			"ice shock", "icebane", "spark of ice", "black ice", "frozen harpoon" }))
 		return Snap;
 
-	if (AnyOf(base, { "shock of lightning", "lightning bolt", "project lightning", "lightning shock",
+	if (EqualsAny(base, { "shock of lightning", "lightning bolt", "project lightning", "lightning shock",
 			"thunder strike", "thunderbolt", "thunderclap", "agnarr's thunder", "spark of lightning",
 			"spark of thunder", "lightningbane", "elnerick's electrical rending", "voltaic draught",
 			"draught of thunder", "draught of lightning" }))
 		return LightningBolt;
-	if (AnyOf(base, { "telaka", "telekara", "telekin", "thundaka", "shock of magic", "disintegrate",
+	if (EqualsAny(base, { "telaka", "telekara", "telekin", "thundaka", "shock of magic", "disintegrate",
 			"garrison's superior sundering", "garrison's mighty mana shock", "draught of jiva",
 			"ether shard strike", "retribution of al`kabor", "vengeance of al`kabor", "rend" }))
 		return Tela;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& WizardCatalogue()
 {

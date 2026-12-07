@@ -9,12 +9,12 @@
 #include <string>
 #include <unordered_map>
 
+namespace eqgfx {
+
 std::mutex             s_castMutex;
 std::vector<CastEvent> s_castEvents;
 
-namespace {
-
-void OnCastStart(int spellId, int spawnId, uint32_t castTimeMs)
+static void OnCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 {
 	spawnId = static_cast<uint16_t>(spawnId);
 	CDisplay* display = pDisplay.get();
@@ -30,25 +30,21 @@ void OnCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 	s_castEvents.push_back({ spellId, spawnId, castTimeMs, timestamp });
 }
 
-} // namespace
-
 bool s_castTapInstalled  = false;
 bool s_castTapFailed     = false;
 bool s_castTrackerOwned  = false;
 
-namespace {
-
 using fEqgfxCastCallback          = void (*)(int spellId, int spawnId, uint32_t castTimeMs);
 using fAddStartCastingCallback    = int  (*)(fEqgfxCastCallback);
 using fRemoveStartCastingCallback = void (*)(int);
-fRemoveStartCastingCallback s_fnRemoveCastCallback = nullptr;
+static fRemoveStartCastingCallback s_fnRemoveCastCallback = nullptr;
 
-int       s_castCallbackId    = -1;
-uintptr_t s_castDetourAddr    = 0;
-bool      s_castScanned       = false;
+static int       s_castCallbackId    = -1;
+static uintptr_t s_castDetourAddr    = 0;
+static bool      s_castScanned       = false;
 
 DETOUR_TRAMPOLINE_DEF(void, StartCasting_Trampoline, (void*, void*))
-void StartCasting_Detour(void* pThis, void* param2)
+static void StartCasting_Detour(void* pThis, void* param2)
 {
 	if (param2)
 	{
@@ -72,7 +68,7 @@ void StartCasting_Detour(void* pThis, void* param2)
 	StartCasting_Trampoline(pThis, param2);
 }
 
-void SweepExpiredCastingData(bool all = false)
+static void SweepExpiredCastingData(bool all = false)
 {
 	eqgfx::perf::Scope perfScope(eqgfx::perf::Section::CastSweep);
 	if (!pDisplay || !pSpawnList)
@@ -130,10 +126,8 @@ public:
 	}
 };
 
-SpawnCastExtType* s_castExtType = nullptr;
-constexpr const char* kCastExtTypeNames[] = { "spawn", "target" };
-
-} // namespace
+static SpawnCastExtType* s_castExtType = nullptr;
+static constexpr const char* kCastExtTypeNames[] = { "spawn", "target" };
 
 void InstallCastTap()
 {
@@ -219,17 +213,15 @@ void PulseCastTap()
 std::mutex                  s_interruptMutex;
 std::vector<InterruptEvent> s_interruptEvents;
 
-namespace {
-
-uint32_t NowMs()
+static uint32_t NowMs()
 {
 	CDisplay* display = pDisplay.get();
 	return display ? display->TimeStamp : 0;
 }
 
-std::unordered_map<int, int> s_interruptSerials;
+static std::unordered_map<int, int> s_interruptSerials;
 
-void PushInterruptEvent(const InterruptEvent& ev)
+static void PushInterruptEvent(const InterruptEvent& ev)
 {
 	{
 		std::scoped_lock lock(s_interruptMutex);
@@ -252,7 +244,7 @@ void PushInterruptEvent(const InterruptEvent& ev)
 	}
 }
 
-void ReportInterrupt(uint8_t kind, const std::string& name, const char* spellToken)
+static void ReportInterrupt(uint8_t kind, const std::string& name, const char* spellToken)
 {
 	InterruptEvent ev{};
 	ev.kind = kind;
@@ -282,15 +274,11 @@ void ReportInterrupt(uint8_t kind, const std::string& name, const char* spellTok
 	PushInterruptEvent(ev);
 }
 
-bool EndsWith(const std::string& text, const char* suffix)
+static bool EndsWith(const std::string& text, const char* suffix)
 {
 	const size_t n = strlen(suffix);
 	return text.size() >= n && text.compare(text.size() - n, n, suffix) == 0;
 }
-
-} // namespace
-
-namespace {
 
 struct CastWatch
 {
@@ -300,11 +288,11 @@ struct CastWatch
 	bool     seen;
 };
 
-std::vector<CastWatch> s_castWatches;
+static std::vector<CastWatch> s_castWatches;
 
-constexpr uint32_t kInterruptSlackMs = 250;
+static constexpr uint32_t kInterruptSlackMs = 250;
 
-void ReportCastInterrupt(int spawnId, int spellId, uint32_t eta, uint32_t now)
+static void ReportCastInterrupt(int spawnId, int spellId, uint32_t eta, uint32_t now)
 {
 	if (s_dmgDebug.load(std::memory_order_relaxed))
 		WriteChatf("\ag[MQEQGFX]\ax \atCASTEND\ax spawn=%d spell=%d eta=%u now=%u early", spawnId, spellId, eta, now);
@@ -318,8 +306,6 @@ void ReportCastInterrupt(int spawnId, int spellId, uint32_t eta, uint32_t now)
 		strncpy_s(ev.spellName, sizeof(ev.spellName), sp->Name, _TRUNCATE);
 	PushInterruptEvent(ev);
 }
-
-} // namespace
 
 void WatchCastStart(int spellId, int spawnId, uint32_t castTimeMs)
 {
@@ -434,3 +420,5 @@ int InterruptSerial(int spawnId)
 	auto it = s_interruptSerials.find(spawnId);
 	return it == s_interruptSerials.end() ? 0 : it->second;
 }
+
+} // namespace eqgfx

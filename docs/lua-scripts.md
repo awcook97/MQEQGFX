@@ -146,6 +146,16 @@ Changes are written half a second after the last edit. Editing these files by ha
 
 The scripts log to `<MQ>/config/MQEQGFX/eqgfx.log`. When it reaches 1 MB it is moved to `eqgfx.log.old` and a new log starts.
 
+## Developer tools
+
+Three small scripts in `lua/eqgfx/tools/` check the plugin's projection and portraits:
+
+| Script | Description |
+|--------|-------------|
+| `/lua run eqgfx/tools/debug` | Draws long red, green and blue lines along the world axes through you. |
+| `/lua run eqgfx/tools/calibrate` | Draws a box at the screen center and a crosshair on your target. `/eqdump` prints the screen size, your position, the camera eye, camera-space points and the view-projection matrix. |
+| `/lua run eqgfx/tools/portrait` | Opens a window showing a 3D portrait of your target. |
+
 ## Troubleshooting
 
 * **Plates draw over a window**: `/npui` lists the windows found, `/npui show` outlines them, and `/npui add <Name>` adds a missing one.

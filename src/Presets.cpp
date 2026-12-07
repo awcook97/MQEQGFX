@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <iterator>
 
-namespace {
+namespace eqgfx {
 
 using eqgfx::settings::json;
 
@@ -48,7 +48,7 @@ struct Preset
 	float atkSize;
 };
 
-constexpr Preset kPresets[] = {
+static constexpr Preset kPresets[] = {
 	{ "Bloons TowerQuest", "flash game on a work laptop: no spell effects, flat ring, no blood",
 		eqgfx::gpu::FxQuality_Low, false, 0, 150.0f, 0.80f, 100,
 		false, false, false, false, false, false, false, 0, 1.0f,
@@ -115,7 +115,7 @@ constexpr Preset kPresets[] = {
 		0, 3, 3, 3, 1.40f },
 };
 
-constexpr const char* kUnitFrames =
+static constexpr const char* kUnitFrames =
 	R"json({"OnlyWhenForeground":true,"focusAnimDamageFlash":true,"focusAnimFlashDur":0.30000001192092896,"focusAnimFlashThreshold":0.029997996985912323,)json"
 	R"json("focusAnimGlowSpeed":1.0,"focusAnimHealFlash":false,"focusAnimHpSmooth":true,"focusAnimHpSpeed":10.0,)json"
 	R"json("focusAnimLowHpPulse":true,"focusAnimLowHpSpeed":1.5,"focusAnimLowHpThreshold":0.30000001192092896,)json"
@@ -344,7 +344,7 @@ constexpr const char* kUnitFrames =
 	R"json("xtargetTipHp":true,"xtargetTipName":true,"xtargetTipPet":true,"xtargetTipRace":true,"xtargetTipRealName":true,)json"
 	R"json("xtargetTipRole":true,"xtargetTipTargetOf":true,"xtargetWidth":203.0})json";
 
-json SectionOf(const char* name)
+static json SectionOf(const char* name)
 {
 	const json& root = eqgfx::settings::Global().Root();
 	const auto it = root.find(name);
@@ -352,8 +352,6 @@ json SectionOf(const char* name)
 		return *it;
 	return json::object();
 }
-
-} // namespace
 
 int QualityPresetCount()
 {
@@ -477,3 +475,5 @@ void ApplyQualityPreset(int index)
 	file.MarkDirty();
 	WriteChatf("\ag[MQEQGFX]\ax defaults set to \ay%s\ax", p.name);
 }
+
+} // namespace eqgfx

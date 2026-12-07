@@ -17,8 +17,6 @@ namespace eqgfx::ui {
 
 using settings::json;
 
-namespace {
-
 struct Placement
 {
 	ImVec2 pos;
@@ -26,12 +24,12 @@ struct Placement
 	bool   pending = false;
 };
 
-std::string    s_class;
-settings::File s_file;
-int            s_serial = 0;
-std::unordered_map<std::string, Placement> s_windows;
+static std::string    s_class;
+static settings::File s_file;
+static int            s_serial = 0;
+static std::unordered_map<std::string, Placement> s_windows;
 
-std::string ClassNow()
+static std::string ClassNow()
 {
 	const PlayerClient* me = pLocalPlayer.get();
 	if (!me || GetGameState() != GAMESTATE_INGAME)
@@ -42,7 +40,7 @@ std::string ClassNow()
 	return ClassInfo[cls].ShortName;
 }
 
-json& Node(json& parent, const char* key)
+static json& Node(json& parent, const char* key)
 {
 	json& node = parent[key];
 	if (!node.is_object())
@@ -50,7 +48,7 @@ json& Node(json& parent, const char* key)
 	return node;
 }
 
-void LoadWindows()
+static void LoadWindows()
 {
 	s_windows.clear();
 	const json& windows = Node(s_file.Root(), "Windows");
@@ -67,12 +65,12 @@ void LoadWindows()
 	}
 }
 
-bool StartsWithCi(std::string_view s, std::string_view prefix)
+static bool StartsWithCi(std::string_view s, std::string_view prefix)
 {
 	return s.size() >= prefix.size() && ci_equals(s.substr(0, prefix.size()), prefix);
 }
 
-json ImportClassIni(const settings::IniFile& ini)
+static json ImportClassIni(const settings::IniFile& ini)
 {
 	json root = json::object();
 	json& options = Node(root, "Options");
@@ -184,8 +182,6 @@ json ImportClassIni(const settings::IniFile& ini)
 	root["HotBars"] = std::move(bars);
 	return root;
 }
-
-} // namespace
 
 const std::string& ProfileClass() { return s_class; }
 int ProfileSerial()               { return s_serial; }

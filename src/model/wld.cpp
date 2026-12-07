@@ -9,40 +9,36 @@
 
 namespace eqgfx::wld {
 
-namespace {
+static const uint8_t kKey[8] = { 0x95, 0x3A, 0xC5, 0x2A, 0x95, 0x7A, 0x95, 0x6A };
 
-const uint8_t kKey[8] = { 0x95, 0x3A, 0xC5, 0x2A, 0x95, 0x7A, 0x95, 0x6A };
-
-uint32_t ru32(const uint8_t* b, size_t o) { uint32_t v; std::memcpy(&v, b + o, 4); return v; }
-int32_t  ri32(const uint8_t* b, size_t o) { int32_t v; std::memcpy(&v, b + o, 4); return v; }
-uint16_t ru16(const uint8_t* b, size_t o) { uint16_t v; std::memcpy(&v, b + o, 2); return v; }
-int16_t  ri16(const uint8_t* b, size_t o) { int16_t v; std::memcpy(&v, b + o, 2); return v; }
-float    rf32(const uint8_t* b, size_t o) { float v; std::memcpy(&v, b + o, 4); return v; }
-int8_t   ri8(const uint8_t* b, size_t o)  { return static_cast<int8_t>(b[o]); }
+static uint32_t ru32(const uint8_t* b, size_t o) { uint32_t v; std::memcpy(&v, b + o, 4); return v; }
+static int32_t  ri32(const uint8_t* b, size_t o) { int32_t v; std::memcpy(&v, b + o, 4); return v; }
+static uint16_t ru16(const uint8_t* b, size_t o) { uint16_t v; std::memcpy(&v, b + o, 2); return v; }
+static int16_t  ri16(const uint8_t* b, size_t o) { int16_t v; std::memcpy(&v, b + o, 2); return v; }
+static float    rf32(const uint8_t* b, size_t o) { float v; std::memcpy(&v, b + o, 4); return v; }
+static int8_t   ri8(const uint8_t* b, size_t o)  { return static_cast<int8_t>(b[o]); }
 
 struct Frag { uint32_t id; const uint8_t* d; uint32_t sz; };
 
 struct Bone { float R[9]; float T[3]; std::string name; };
 
-void matmul(const float A[9], const float B[9], float out[9])
+static void matmul(const float A[9], const float B[9], float out[9])
 {
 	for (int i = 0; i < 3; ++i)
 		for (int j = 0; j < 3; ++j)
 			out[i * 3 + j] = A[i * 3 + 0] * B[0 * 3 + j] + A[i * 3 + 1] * B[1 * 3 + j] + A[i * 3 + 2] * B[2 * 3 + j];
 }
-void matvec(const float A[9], const float v[3], float out[3])
+static void matvec(const float A[9], const float v[3], float out[3])
 {
 	for (int i = 0; i < 3; ++i)
 		out[i] = A[i * 3 + 0] * v[0] + A[i * 3 + 1] * v[1] + A[i * 3 + 2] * v[2];
 }
 
-std::string upper(std::string s)
+static std::string upper(std::string s)
 {
 	for (char& c : s) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
 	return s;
 }
-
-} // namespace
 
 bool ParseCharacter(const uint8_t* data, size_t size, const std::string& raceCode,
 	eqg::Model& out, std::string& err, BoneXform* outHeadBone)

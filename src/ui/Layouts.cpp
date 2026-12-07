@@ -21,14 +21,12 @@ namespace eqgfx::ui {
 
 using settings::json;
 
-namespace {
-
-std::filesystem::path Folder()
+static std::filesystem::path Folder()
 {
 	return settings::LayoutsDir();
 }
 
-std::string Clean(const std::string& name)
+static std::string Clean(const std::string& name)
 {
 	std::string out;
 	for (char c : name)
@@ -40,24 +38,22 @@ std::string Clean(const std::string& name)
 	return out;
 }
 
-std::filesystem::path FileFor(const std::string& name)
+static std::filesystem::path FileFor(const std::string& name)
 {
 	return Folder() / (Clean(name) + ".json");
 }
 
-bool Travels(std::string_view key, bool withButtons)
+static bool Travels(std::string_view key, bool withButtons)
 {
 	if (key == "ImportedEqBars")
 		return false;
 	return withButtons || (key != "HotBars" && key != "ButtonSets");
 }
 
-void Say(const char* fmt, const std::string& name)
+static void Say(const char* fmt, const std::string& name)
 {
 	WriteChatf(fmt, name.c_str());
 }
-
-} // namespace
 
 std::vector<std::string> LayoutNames()
 {

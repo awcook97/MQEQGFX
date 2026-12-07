@@ -22,6 +22,17 @@ To update without restarting the game: `/plugin MQEQGFX unload`, replace the DLL
 | `src/Models.cpp`, `src/model/` | Model viewer and portraits (experimental) |
 | `lua/eqgfx/` | The Lua package: `init.lua`, the bundled scripts, `casts/`, `lib/` |
 
+## C++ conventions
+
+- Everything except the `PLUGIN_API` exports, `PreSetup` and `PLUGIN_VERSION` lives in `namespace eqgfx` (renderer code in `eqgfx::gpu`). File-local functions and variables are `static`, as in MacroQuest.
+- Use glm (`glm::vec3`, `glm::mat3`) for vectors and matrices; don't declare new vector or matrix types.
+- Reuse the shared helpers instead of copying them into a file:
+  - `src/gpu/FxMath.h`: clamping, smoothstep, lerp, `Normalize` with fallback, hashing, `SeededRandom`, `XorShiftRng`, `TakeWholeTicks`
+  - `src/gpu/TexGen.h`: RGBA image creation, `PutPixel`, tiling value and fractal noise
+  - `src/gpu/StateGuard.h`: `SafeRelease` for COM objects
+  - `src/gpu/MeshFX.h`, `src/gpu/FxCamera.h`, `src/gpu/Bones.h`: mesh vertex writes, camera position, spawn and body height
+- Give every function a Doxygen comment (`@brief`, `@param`, `@return`) and use descriptive names.
+
 ## Lua conventions
 
 - Each script keeps its types in a `_types.lua` with LuaLS annotations; keep `lua-language-server --check .` clean.

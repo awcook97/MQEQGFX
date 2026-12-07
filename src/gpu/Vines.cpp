@@ -6,6 +6,8 @@
 #include "../PerfOptions.h"
 
 #include "eqlib/graphics/CameraInterface.h"
+#include "TexGen.h"
+#include "FxCamera.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,178 +15,62 @@
 
 namespace eqgfx::gpu {
 
-namespace {
+static constexpr float kPi = 3.14159265f;
+static constexpr float kTwoPi = 6.28318531f;
 
-constexpr float kPi = 3.14159265f;
-constexpr float kTwoPi = 6.28318531f;
+static constexpr int kSlots = 5;
+static constexpr int kStrandsPerChain = 3;
+static constexpr int kStrands = kSlots * kStrandsPerChain;
+static constexpr int kRings = 32;
+static constexpr int kSides = 8;
+static constexpr int kRingVerts = kSides + 1;
+static constexpr int kTubeVertsPerStrand = kRings * kRingVerts;
+static constexpr int kThornsPerStrand = 12;
+static constexpr int kThornSides = 5;
+static constexpr int kThornVerts = kThornSides * 2 + 1;
+static constexpr int kLeavesPerStrand = 5;
+static constexpr int kLeafVerts = 4;
+static constexpr int kFlowersPerStrand = 2;
+static constexpr int kFlowerVerts = 8;
 
-constexpr int kSlots = 5;
-constexpr int kStrandsPerChain = 3;
-constexpr int kStrands = kSlots * kStrandsPerChain;
-constexpr int kRings = 32;
-constexpr int kSides = 8;
-constexpr int kRingVerts = kSides + 1;
-constexpr int kTubeVertsPerStrand = kRings * kRingVerts;
-constexpr int kThornsPerStrand = 12;
-constexpr int kThornSides = 5;
-constexpr int kThornVerts = kThornSides * 2 + 1;
-constexpr int kLeavesPerStrand = 5;
-constexpr int kLeafVerts = 4;
-constexpr int kFlowersPerStrand = 2;
-constexpr int kFlowerVerts = 8;
-
-constexpr uint32_t kThornBase = static_cast<uint32_t>(kStrands * kTubeVertsPerStrand);
-constexpr uint32_t kLeafBase = kThornBase + static_cast<uint32_t>(kStrands * kThornsPerStrand * kThornVerts);
-constexpr uint32_t kFlowerBase = kLeafBase + static_cast<uint32_t>(kStrands * kLeavesPerStrand * kLeafVerts);
-constexpr uint32_t kTotalVerts = kFlowerBase + static_cast<uint32_t>(kStrands * kFlowersPerStrand * kFlowerVerts);
+static constexpr uint32_t kThornBase = static_cast<uint32_t>(kStrands * kTubeVertsPerStrand);
+static constexpr uint32_t kLeafBase = kThornBase + static_cast<uint32_t>(kStrands * kThornsPerStrand * kThornVerts);
+static constexpr uint32_t kFlowerBase = kLeafBase + static_cast<uint32_t>(kStrands * kLeavesPerStrand * kLeafVerts);
+static constexpr uint32_t kTotalVerts = kFlowerBase + static_cast<uint32_t>(kStrands * kFlowersPerStrand * kFlowerVerts);
 static_assert(kTotalVerts <= 10000, "vine vertex budget");
 
-constexpr int   kPathSamples = 48;
-constexpr float kCullDistance = 600.0f;
+static constexpr int   kPathSamples = 48;
+static constexpr float kCullDistance = 600.0f;
 
-struct V3
-{
-	float x, y, z;
-};
-
-V3 operator+(const V3& a, const V3& b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
-V3 operator-(const V3& a, const V3& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
-V3 operator*(const V3& a, float s) { return { a.x * s, a.y * s, a.z * s }; }
-float Dot(const V3& a, const V3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-V3 Cross(const V3& a, const V3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
-float Length(const V3& a) { return std::sqrt(Dot(a, a)); }
-V3 Lerp(const V3& a, const V3& b, float t) { return a + (b - a) * t; }
-
-V3 Normalize(const V3& a, const V3& fallback)
-{
-	const float l = Length(a);
-	if (!(l > 1e-6f))
-		return fallback;
-	return a * (1.0f / l);
-}
-
-V3 AnyPerp(const V3& t)
-{
-	const V3 ref = std::fabs(t.z) < 0.9f ? V3{ 0.0f, 0.0f, 1.0f } : V3{ 1.0f, 0.0f, 0.0f };
-	return Normalize(Cross(t, ref), V3{ 1.0f, 0.0f, 0.0f });
-}
-
-float Clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
-float Smooth(float v) { v = Clamp01(v); return v * v * (3.0f - 2.0f * v); }
-
-float SmoothRange(float a, float b, float v)
-{
-	if (b <= a)
-		return v >= b ? 1.0f : 0.0f;
-	return Smooth((v - a) / (b - a));
-}
-
-uint32_t Hash(uint32_t x)
-{
-	x ^= x >> 16;
-	x *= 0x7feb352du;
-	x ^= x >> 15;
-	x *= 0x846ca68bu;
-	x ^= x >> 16;
-	return x;
-}
-
-float Hash01(uint32_t x) { return static_cast<float>(Hash(x) & 0xFFFFFFu) / 16777216.0f; }
-
-float Rand(uint32_t seed, uint32_t a, uint32_t b, uint32_t c)
-{
-	return Hash01(seed ^ Hash(a * 0x9E3779B9u ^ Hash(b * 0x85EBCA6Bu ^ Hash(c + 0x27D4EB2Fu))));
-}
-
-float Lattice(int x, int y, int px, int py, uint32_t seed)
-{
-	x = ((x % px) + px) % px;
-	y = ((y % py) + py) % py;
-	return Hash01(static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ Hash(seed));
-}
-
-float ValueNoise(float x, float y, int px, int py, uint32_t seed)
-{
-	const float fx = std::floor(x);
-	const float fy = std::floor(y);
-	const int ix = static_cast<int>(fx);
-	const int iy = static_cast<int>(fy);
-	float tx = x - fx;
-	float ty = y - fy;
-	tx = tx * tx * (3.0f - 2.0f * tx);
-	ty = ty * ty * (3.0f - 2.0f * ty);
-	const float a = Lattice(ix, iy, px, py, seed);
-	const float b = Lattice(ix + 1, iy, px, py, seed);
-	const float c = Lattice(ix, iy + 1, px, py, seed);
-	const float d = Lattice(ix + 1, iy + 1, px, py, seed);
-	return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
-}
-
-float Fbm(float u, float v, int px, int py, uint32_t seed, int octaves)
-{
-	float sum = 0.0f;
-	float amp = 0.5f;
-	float norm = 0.0f;
-	for (int o = 0; o < octaves; ++o)
-	{
-		const int sx = px << o;
-		const int sy = py << o;
-		sum += amp * ValueNoise(u * static_cast<float>(sx), v * static_cast<float>(sy), sx, sy, seed + static_cast<uint32_t>(o) * 1013u);
-		norm += amp;
-		amp *= 0.5f;
-	}
-	return norm > 0.0f ? sum / norm : 0.0f;
-}
-
-dds::Image MakeImage(uint32_t w, uint32_t h)
-{
-	dds::Image img;
-	img.width = w;
-	img.height = h;
-	img.format = dds::Image::RGBA8;
-	img.rowPitch = w * 4;
-	img.pixels.assign(static_cast<size_t>(w) * h * 4, 0);
-	return img;
-}
-
-void Put(dds::Image& img, uint32_t x, uint32_t y, const V3& c, float a)
-{
-	uint8_t* p = img.pixels.data() + static_cast<size_t>(y) * img.rowPitch + static_cast<size_t>(x) * 4;
-	p[0] = static_cast<uint8_t>(Clamp01(c.x) * 255.0f + 0.5f);
-	p[1] = static_cast<uint8_t>(Clamp01(c.y) * 255.0f + 0.5f);
-	p[2] = static_cast<uint8_t>(Clamp01(c.z) * 255.0f + 0.5f);
-	p[3] = static_cast<uint8_t>(Clamp01(a) * 255.0f + 0.5f);
-}
-
-dds::Image MakeBark(int style)
+static dds::Image MakeBark(int style)
 {
 	const uint32_t w = 128;
 	const uint32_t h = 256;
-	dds::Image img = MakeImage(w, h);
-	const V3 brown = style == 2 ? V3{ 0.25f, 0.17f, 0.10f } : V3{ 0.27f, 0.19f, 0.11f };
-	const V3 moss = style == 2 ? V3{ 0.20f, 0.26f, 0.10f } : V3{ 0.17f, 0.25f, 0.09f };
-	const V3 crack = { 0.055f, 0.04f, 0.028f };
-	const V3 char0 = { 0.055f, 0.045f, 0.04f };
-	const V3 ash = { 0.24f, 0.22f, 0.21f };
-	const V3 ember = { 1.0f, 0.42f, 0.08f };
-	const V3 dirt = { 0.21f, 0.16f, 0.11f };
+	dds::Image img = MakeRgbaImage(w, h);
+	const glm::vec3 brown = style == 2 ? glm::vec3{ 0.25f, 0.17f, 0.10f } : glm::vec3{ 0.27f, 0.19f, 0.11f };
+	const glm::vec3 moss = style == 2 ? glm::vec3{ 0.20f, 0.26f, 0.10f } : glm::vec3{ 0.17f, 0.25f, 0.09f };
+	const glm::vec3 crack = { 0.055f, 0.04f, 0.028f };
+	const glm::vec3 char0 = { 0.055f, 0.045f, 0.04f };
+	const glm::vec3 ash = { 0.24f, 0.22f, 0.21f };
+	const glm::vec3 ember = { 1.0f, 0.42f, 0.08f };
+	const glm::vec3 dirt = { 0.21f, 0.16f, 0.11f };
 	for (uint32_t y = 0; y < h; ++y)
 	{
 		for (uint32_t x = 0; x < w; ++x)
 		{
 			const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
 			const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-			const float ridgeN = Fbm(u, v, 10, 3, 11u, 4);
+			const float ridgeN = FractalNoise(u, v, 10, 3, 11u, 4);
 			const float ridge = 1.0f - std::fabs(2.0f * ridgeN - 1.0f);
-			const float furrow = SmoothRange(0.78f, 0.96f, ridge);
-			const float mossAmt = SmoothRange(0.52f, 0.72f, Fbm(u, v, 4, 2, 23u, 3));
-			const float fine = Fbm(u, v, 32, 16, 37u, 2);
+			const float furrow = SmoothStepRange(0.78f, 0.96f, ridge);
+			const float mossAmt = SmoothStepRange(0.52f, 0.72f, FractalNoise(u, v, 4, 2, 23u, 3));
+			const float fine = FractalNoise(u, v, 32, 16, 37u, 2);
 			const float band = 0.5f + 0.5f * std::sin(v * kTwoPi * 6.0f + ridgeN * 4.0f);
-			V3 col;
+			glm::vec3 col;
 			if (style == 1)
 			{
-				col = Lerp(char0, ash, SmoothRange(0.45f, 0.85f, ridge) * (0.5f + 0.5f * fine));
-				const float glowAmt = furrow * (0.6f + 0.4f * Fbm(u, v, 8, 4, 59u, 2));
+				col = Lerp(char0, ash, SmoothStepRange(0.45f, 0.85f, ridge) * (0.5f + 0.5f * fine));
+				const float glowAmt = furrow * (0.6f + 0.4f * FractalNoise(u, v, 8, 4, 59u, 2));
 				col = Lerp(col, ember, glowAmt);
 			}
 			else
@@ -192,52 +78,52 @@ dds::Image MakeBark(int style)
 				col = Lerp(brown, moss, mossAmt * (style == 2 ? 1.3f : 1.0f)) * ((0.78f + 0.44f * fine) * (0.94f + 0.12f * band) * (0.86f + 0.28f * ridgeN));
 				if (style == 2)
 				{
-					const float knot = SmoothRange(0.8f, 0.9f, Fbm(u, v, 3, 6, 61u, 3));
+					const float knot = SmoothStepRange(0.8f, 0.9f, FractalNoise(u, v, 3, 6, 61u, 3));
 					col = Lerp(col, crack * 1.6f, knot * 0.7f);
-					col = Lerp(col, dirt * (0.8f + 0.4f * fine), SmoothRange(0.55f, 0.75f, Fbm(u, v, 5, 3, 67u, 3)) * 0.6f);
+					col = Lerp(col, dirt * (0.8f + 0.4f * fine), SmoothStepRange(0.55f, 0.75f, FractalNoise(u, v, 5, 3, 67u, 3)) * 0.6f);
 				}
 				col = Lerp(col, crack, furrow * 0.85f);
 			}
-			Put(img, x, y, col, 1.0f);
+			PutPixel(img, x, y, col, 1.0f);
 		}
 	}
 	return img;
 }
 
-dds::Image MakeThorn(int style)
+static dds::Image MakeThorn(int style)
 {
 	const uint32_t w = 32;
 	const uint32_t h = 64;
-	dds::Image img = MakeImage(w, h);
-	const V3 pale = style == 1 ? V3{ 0.16f, 0.05f, 0.02f } : V3{ 0.82f, 0.74f, 0.56f };
-	const V3 tip = style == 1 ? V3{ 1.0f, 0.78f, 0.32f } : V3{ 0.17f, 0.085f, 0.055f };
+	dds::Image img = MakeRgbaImage(w, h);
+	const glm::vec3 pale = style == 1 ? glm::vec3{ 0.16f, 0.05f, 0.02f } : glm::vec3{ 0.82f, 0.74f, 0.56f };
+	const glm::vec3 tip = style == 1 ? glm::vec3{ 1.0f, 0.78f, 0.32f } : glm::vec3{ 0.17f, 0.085f, 0.055f };
 	for (uint32_t y = 0; y < h; ++y)
 	{
 		for (uint32_t x = 0; x < w; ++x)
 		{
 			const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
 			const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-			V3 col = Lerp(pale, tip, SmoothRange(0.3f, 1.0f, v));
+			glm::vec3 col = Lerp(pale, tip, SmoothStepRange(0.3f, 1.0f, v));
 			const float mid = std::sin(kPi * v);
-			col = col + V3{ 0.06f, -0.02f, -0.03f } * mid;
-			col = col * (0.86f + 0.26f * Fbm(u, v, 6, 2, 51u, 2));
-			Put(img, x, y, col, 1.0f);
+			col = col + glm::vec3{ 0.06f, -0.02f, -0.03f } * mid;
+			col = col * (0.86f + 0.26f * FractalNoise(u, v, 6, 2, 51u, 2));
+			PutPixel(img, x, y, col, 1.0f);
 		}
 	}
 	return img;
 }
 
-dds::Image MakeLeafAtlas()
+static dds::Image MakeLeafAtlas()
 {
 	const uint32_t w = 256;
 	const uint32_t h = 128;
-	dds::Image img = MakeImage(w, h);
-	const V3 leafDeep = { 0.15f, 0.34f, 0.08f };
-	const V3 leafEdge = { 0.30f, 0.50f, 0.15f };
-	const V3 rib = { 0.42f, 0.56f, 0.22f };
-	const V3 petalIn = { 0.84f, 0.28f, 0.50f };
-	const V3 petalOut = { 0.99f, 0.88f, 0.94f };
-	const V3 pollen = { 0.96f, 0.80f, 0.22f };
+	dds::Image img = MakeRgbaImage(w, h);
+	const glm::vec3 leafDeep = { 0.15f, 0.34f, 0.08f };
+	const glm::vec3 leafEdge = { 0.30f, 0.50f, 0.15f };
+	const glm::vec3 rib = { 0.42f, 0.56f, 0.22f };
+	const glm::vec3 petalIn = { 0.84f, 0.28f, 0.50f };
+	const glm::vec3 petalOut = { 0.99f, 0.88f, 0.94f };
+	const glm::vec3 pollen = { 0.96f, 0.80f, 0.22f };
 	for (uint32_t y = 0; y < h; ++y)
 	{
 		const float ly = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
@@ -252,8 +138,8 @@ dds::Image MakeLeafAtlas()
 				const bool stem = ly < 0.12f && dx < 0.018f;
 				const bool inside = dx < halfW && ly > 0.06f && ly < 0.97f;
 				const float rel = halfW > 1e-4f ? Clamp01(dx / halfW) : 1.0f;
-				V3 col = Lerp(leafDeep, leafEdge, rel * rel);
-				col = col * (0.82f + 0.36f * Fbm(lx, ly, 8, 8, 71u, 3));
+				glm::vec3 col = Lerp(leafDeep, leafEdge, rel * rel);
+				col = col * (0.82f + 0.36f * FractalNoise(lx, ly, 8, 8, 71u, 3));
 				const float vein = (ly * 10.0f - dx * 7.0f) - std::floor(ly * 10.0f - dx * 7.0f);
 				if (vein < 0.08f && dx > 0.012f)
 					col = col * 1.22f;
@@ -261,7 +147,7 @@ dds::Image MakeLeafAtlas()
 					col = rib;
 				if (rel > 0.9f)
 					col = col * 0.8f;
-				Put(img, x, y, col, (inside || stem) ? 1.0f : 0.0f);
+				PutPixel(img, x, y, col, (inside || stem) ? 1.0f : 0.0f);
 			}
 			else
 			{
@@ -272,19 +158,19 @@ dds::Image MakeLeafAtlas()
 				const float R = 0.46f * (0.55f + 0.45f * std::pow(std::fabs(std::cos(2.5f * th)), 0.7f));
 				const bool inside = r < R;
 				const float rr = R > 1e-4f ? Clamp01(r / R) : 1.0f;
-				V3 col;
+				glm::vec3 col;
 				if (r < 0.09f)
-					col = pollen * (0.75f + 0.5f * Fbm(cx + 0.5f, ly, 16, 16, 91u, 2));
+					col = pollen * (0.75f + 0.5f * FractalNoise(cx + 0.5f, ly, 16, 16, 91u, 2));
 				else
-					col = Lerp(petalIn, petalOut, SmoothRange(0.1f, 0.9f, rr)) * (0.92f + 0.08f * std::cos(th * 30.0f));
-				Put(img, x, y, col, inside ? 1.0f : 0.0f);
+					col = Lerp(petalIn, petalOut, SmoothStepRange(0.1f, 0.9f, rr)) * (0.92f + 0.08f * std::cos(th * 30.0f));
+				PutPixel(img, x, y, col, inside ? 1.0f : 0.0f);
 			}
 		}
 	}
 	return img;
 }
 
-void BuildModel(eqg::Model& m)
+static void BuildModel(eqg::Model& m)
 {
 	m = eqg::Model{};
 	m.vertices.assign(kTotalVerts, eqg::Vertex{});
@@ -360,19 +246,19 @@ struct ChainPath
 	bool  valid = false;
 	float length = 0.0f;
 	float avgR = 0.0f;
-	V3    p[kPathSamples];
-	V3    t[kPathSamples];
-	V3    n[kPathSamples];
+	glm::vec3    p[kPathSamples];
+	glm::vec3    t[kPathSamples];
+	glm::vec3    n[kPathSamples];
 	float r[kPathSamples];
 };
 
 struct PathSample
 {
-	V3    p, t, n, b;
+	glm::vec3    p, t, n, b;
 	float r;
 };
 
-bool BuildPath(const std::vector<V3>& pts, const std::vector<float>& rad, const V3& ref, float avgR, ChainPath& out)
+static bool BuildPath(const std::vector<glm::vec3>& pts, const std::vector<float>& rad, const glm::vec3& ref, float avgR, ChainPath& out)
 {
 	out.valid = false;
 	const size_t n = pts.size();
@@ -380,7 +266,7 @@ bool BuildPath(const std::vector<V3>& pts, const std::vector<float>& rad, const 
 		return false;
 	std::vector<float> cum(n, 0.0f);
 	for (size_t i = 1; i < n; ++i)
-		cum[i] = cum[i - 1] + Length(pts[i] - pts[i - 1]);
+		cum[i] = cum[i - 1] + glm::length(pts[i] - pts[i - 1]);
 	const float L = cum.back();
 	if (!(L > 0.05f) || !std::isfinite(L))
 		return false;
@@ -398,35 +284,35 @@ bool BuildPath(const std::vector<V3>& pts, const std::vector<float>& rad, const 
 	}
 	for (int pass = 0; pass < 2; ++pass)
 	{
-		V3 prev = out.p[0];
+		glm::vec3 prev = out.p[0];
 		for (int i = 1; i + 1 < kPathSamples; ++i)
 		{
-			const V3 cur = out.p[i];
+			const glm::vec3 cur = out.p[i];
 			out.p[i] = prev * 0.25f + cur * 0.5f + out.p[i + 1] * 0.25f;
 			prev = cur;
 		}
 	}
 
-	V3 lastT = { 0.0f, 0.0f, 1.0f };
+	glm::vec3 lastT = { 0.0f, 0.0f, 1.0f };
 	for (int i = 0; i < kPathSamples; ++i)
 	{
-		const V3 a = out.p[i > 0 ? i - 1 : 0];
-		const V3 b = out.p[i + 1 < kPathSamples ? i + 1 : kPathSamples - 1];
+		const glm::vec3 a = out.p[i > 0 ? i - 1 : 0];
+		const glm::vec3 b = out.p[i + 1 < kPathSamples ? i + 1 : kPathSamples - 1];
 		out.t[i] = Normalize(b - a, lastT);
 		lastT = out.t[i];
 	}
 
-	V3 n0 = ref - out.t[0] * Dot(ref, out.t[0]);
-	if (Length(n0) <= 0.3f)
+	glm::vec3 n0 = ref - out.t[0] * glm::dot(ref, out.t[0]);
+	if (glm::length(n0) <= 0.3f)
 	{
-		const V3 up = std::fabs(out.t[0].z) < 0.85f ? V3{ 0.0f, 0.0f, 1.0f } : V3{ 1.0f, 0.0f, 0.0f };
-		n0 = up - out.t[0] * Dot(up, out.t[0]);
+		const glm::vec3 up = std::fabs(out.t[0].z) < 0.85f ? glm::vec3{ 0.0f, 0.0f, 1.0f } : glm::vec3{ 1.0f, 0.0f, 0.0f };
+		n0 = up - out.t[0] * glm::dot(up, out.t[0]);
 	}
-	out.n[0] = Normalize(n0, AnyPerp(out.t[0]));
+	out.n[0] = Normalize(n0, AnyPerpendicular(out.t[0]));
 	for (int i = 1; i < kPathSamples; ++i)
 	{
-		const V3& prev = out.n[i - 1];
-		out.n[i] = Normalize(prev - out.t[i] * Dot(prev, out.t[i]), AnyPerp(out.t[i]));
+		const glm::vec3& prev = out.n[i - 1];
+		out.n[i] = Normalize(prev - out.t[i] * glm::dot(prev, out.t[i]), AnyPerpendicular(out.t[i]));
 	}
 
 	out.length = L;
@@ -435,7 +321,7 @@ bool BuildPath(const std::vector<V3>& pts, const std::vector<float>& rad, const 
 	return true;
 }
 
-PathSample Sample(const ChainPath& path, float s)
+static PathSample Sample(const ChainPath& path, float s)
 {
 	const float f = Clamp01(s / path.length) * static_cast<float>(kPathSamples - 1);
 	const int i = std::min(static_cast<int>(f), kPathSamples - 2);
@@ -443,9 +329,9 @@ PathSample Sample(const ChainPath& path, float s)
 	PathSample o;
 	o.p = Lerp(path.p[i], path.p[i + 1], a);
 	o.t = Normalize(Lerp(path.t[i], path.t[i + 1], a), path.t[i]);
-	const V3 nn = Lerp(path.n[i], path.n[i + 1], a);
-	o.n = Normalize(nn - o.t * Dot(nn, o.t), AnyPerp(o.t));
-	o.b = Cross(o.t, o.n);
+	const glm::vec3 nn = Lerp(path.n[i], path.n[i + 1], a);
+	o.n = Normalize(nn - o.t * glm::dot(nn, o.t), AnyPerpendicular(o.t));
+	o.b = glm::cross(o.t, o.n);
 	o.r = path.r[i] + (path.r[i + 1] - path.r[i]) * a;
 	return o;
 }
@@ -463,35 +349,35 @@ struct Strand
 	float gl = 0.0f;
 	float stretch = 1.0f;
 	bool  root = false;
-	V3    spread = { 0.0f, 0.0f, 0.0f };
+	glm::vec3    spread = { 0.0f, 0.0f, 0.0f };
 	float spreadLen = 0.0f;
 };
 
 struct StrandPoint
 {
-	V3    pos;
-	V3    radial;
-	V3    axis;
+	glm::vec3    pos;
+	glm::vec3    radial;
+	glm::vec3    axis;
 	float tube;
 };
 
-float TubeRadius(const Strand& st, float s)
+static float TubeRadius(const Strand& st, float s)
 {
 	if (st.gl <= 1e-4f || st.lmax <= 1e-4f)
 		return 0.0f;
 	const float body = 1.0f - (st.root ? 0.72f : 0.45f) * Clamp01(s / st.lmax);
 	const float startLen = std::max(0.02f, std::min(0.3f, st.lmax * 0.2f));
-	const float start = st.root ? 1.0f : 0.35f + 0.65f * Smooth(s / startLen);
+	const float start = st.root ? 1.0f : 0.35f + 0.65f * SmoothStep01(s / startLen);
 	const float tipLen = std::min(0.6f, std::max(0.05f, st.gl * 0.5f));
 	const float tip = std::pow(Clamp01((st.gl - s) / tipLen), 0.7f);
 	return st.vr * body * start * tip;
 }
 
-StrandPoint StrandAt(const Strand& st, float s)
+static StrandPoint StrandAt(const Strand& st, float s)
 {
 	const PathSample ps = Sample(*st.path, s);
 	const float th = st.phase + st.dir * kTwoPi * s / st.pitch + 0.25f * std::sin(s * 2.3f + st.w3);
-	const V3 off = ps.n * (std::cos(th) * st.depth) + ps.b * std::sin(th);
+	const glm::vec3 off = ps.n * (std::cos(th) * st.depth) + ps.b * std::sin(th);
 	const float lift = std::pow(1.0f - Clamp01((st.gl - s) / 0.5f), 2.0f) * st.vr * (st.root ? 1.2f : 2.5f);
 	const float gnarl = st.root ? 2.0f : 1.0f;
 	const float wrap = std::max(ps.r * 1.15f, ps.r + st.vr * 0.9f)
@@ -509,7 +395,7 @@ StrandPoint StrandAt(const Strand& st, float s)
 	return o;
 }
 
-V3 StrandTangent(const Strand& st, float s, const V3& fallback)
+static glm::vec3 StrandTangent(const Strand& st, float s, const glm::vec3& fallback)
 {
 	const float e = 0.03f;
 	const StrandPoint a = StrandAt(st, std::max(0.0f, s - e));
@@ -517,62 +403,44 @@ V3 StrandTangent(const Strand& st, float s, const V3& fallback)
 	return Normalize(b.pos - a.pos, fallback);
 }
 
-void TubeFrame(const V3& t, const V3& radial, V3& n, V3& b)
+static void TubeFrame(const glm::vec3& t, const glm::vec3& radial, glm::vec3& n, glm::vec3& b)
 {
-	n = Normalize(radial - t * Dot(radial, t), AnyPerp(t));
-	b = Cross(t, n);
+	n = Normalize(radial - t * glm::dot(radial, t), AnyPerpendicular(t));
+	b = glm::cross(t, n);
 }
 
-void SetV(MeshVertex& v, const V3& p, const V3& n, float u, float t)
-{
-	v.px = p.x;
-	v.py = p.y;
-	v.pz = p.z;
-	v.nx = n.x;
-	v.ny = n.y;
-	v.nz = n.z;
-	v.u = u;
-	v.v = t;
-}
-
-void Collapse(MeshVertex* v, int count, const V3& p)
-{
-	for (int i = 0; i < count; ++i)
-		SetV(v[i], p, V3{ 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f);
-}
-
-MeshVertex* StrandTube(std::vector<MeshVertex>& verts, int strand)
+static MeshVertex* StrandTube(std::vector<MeshVertex>& verts, int strand)
 {
 	return verts.data() + static_cast<size_t>(strand) * kTubeVertsPerStrand;
 }
 
-MeshVertex* StrandThorn(std::vector<MeshVertex>& verts, int strand, int k)
+static MeshVertex* StrandThorn(std::vector<MeshVertex>& verts, int strand, int k)
 {
 	return verts.data() + kThornBase + static_cast<size_t>(strand * kThornsPerStrand + k) * kThornVerts;
 }
 
-MeshVertex* StrandLeaf(std::vector<MeshVertex>& verts, int strand, int k)
+static MeshVertex* StrandLeaf(std::vector<MeshVertex>& verts, int strand, int k)
 {
 	return verts.data() + kLeafBase + static_cast<size_t>(strand * kLeavesPerStrand + k) * kLeafVerts;
 }
 
-MeshVertex* StrandFlower(std::vector<MeshVertex>& verts, int strand, int k)
+static MeshVertex* StrandFlower(std::vector<MeshVertex>& verts, int strand, int k)
 {
 	return verts.data() + kFlowerBase + static_cast<size_t>(strand * kFlowersPerStrand + k) * kFlowerVerts;
 }
 
-void CollapseStrand(std::vector<MeshVertex>& verts, int strand, const V3& p)
+static void CollapseStrand(std::vector<MeshVertex>& verts, int strand, const glm::vec3& p)
 {
-	Collapse(StrandTube(verts, strand), kTubeVertsPerStrand, p);
+	CollapseVertices(StrandTube(verts, strand), kTubeVertsPerStrand, p);
 	for (int k = 0; k < kThornsPerStrand; ++k)
-		Collapse(StrandThorn(verts, strand, k), kThornVerts, p);
+		CollapseVertices(StrandThorn(verts, strand, k), kThornVerts, p);
 	for (int k = 0; k < kLeavesPerStrand; ++k)
-		Collapse(StrandLeaf(verts, strand, k), kLeafVerts, p);
+		CollapseVertices(StrandLeaf(verts, strand, k), kLeafVerts, p);
 	for (int k = 0; k < kFlowersPerStrand; ++k)
-		Collapse(StrandFlower(verts, strand, k), kFlowerVerts, p);
+		CollapseVertices(StrandFlower(verts, strand, k), kFlowerVerts, p);
 }
 
-void WriteTube(const Strand& st, std::vector<MeshVertex>& verts, int strand)
+static void WriteTube(const Strand& st, std::vector<MeshVertex>& verts, int strand)
 {
 	MeshVertex* out = StrandTube(verts, strand);
 	StrandPoint pts[kRings];
@@ -587,173 +455,155 @@ void WriteTube(const Strand& st, std::vector<MeshVertex>& verts, int strand)
 	const float circ = std::max(0.05f, kTwoPi * st.vr);
 	for (int i = 0; i < kRings; ++i)
 	{
-		const V3 a = pts[i > 0 ? i - 1 : 0].pos;
-		const V3 b = pts[i + 1 < kRings ? i + 1 : kRings - 1].pos;
-		const V3 t = Normalize(b - a, pts[i].axis);
-		V3 n, bn;
+		const glm::vec3 a = pts[i > 0 ? i - 1 : 0].pos;
+		const glm::vec3 b = pts[i + 1 < kRings ? i + 1 : kRings - 1].pos;
+		const glm::vec3 t = Normalize(b - a, pts[i].axis);
+		glm::vec3 n, bn;
 		TubeFrame(t, pts[i].radial, n, bn);
 		const float v = ss[i] * st.stretch / (2.0f * circ);
 		for (int k = 0; k <= kSides; ++k)
 		{
 			const float phi = kTwoPi * static_cast<float>(k) / static_cast<float>(kSides);
-			const V3 d = n * std::cos(phi) + bn * std::sin(phi);
-			SetV(out[i * kRingVerts + k], pts[i].pos + d * pts[i].tube, d,
-				static_cast<float>(k) / static_cast<float>(kSides), v);
+			const glm::vec3 d = n * std::cos(phi) + bn * std::sin(phi);
+			SetMeshVertex(out[i * kRingVerts + k], pts[i].pos + d * pts[i].tube, d, static_cast<float>(k) / static_cast<float>(kSides), v);
 		}
 	}
 }
 
-void WriteThorns(const Strand& st, std::vector<MeshVertex>& verts, int strand, uint32_t seed, bool enabled,
-	const V3& collapse)
+static void WriteThorns(const Strand& st, std::vector<MeshVertex>& verts, int strand, uint32_t seed, bool enabled,
+	const glm::vec3& collapse)
 {
 	for (int k = 0; k < kThornsPerStrand; ++k)
 	{
 		MeshVertex* out = StrandThorn(verts, strand, k);
 		const uint32_t key = static_cast<uint32_t>(strand * 64 + k);
-		const float h1 = Rand(seed, key, 1, 7);
-		const float h2 = Rand(seed, key, 2, 7);
-		const float h3 = Rand(seed, key, 3, 7);
+		const float h1 = SeededRandom(seed, key, 1, 7);
+		const float h2 = SeededRandom(seed, key, 2, 7);
+		const float h3 = SeededRandom(seed, key, 3, 7);
 		const float sk = st.lmax * (0.05f + 0.92f * (static_cast<float>(k) + 0.2f + 0.6f * h1) / static_cast<float>(kThornsPerStrand));
 		const float grow = enabled ? Clamp01((st.gl - sk) / 0.35f) : 0.0f;
 		if (grow <= 0.001f)
 		{
-			Collapse(out, kThornVerts, collapse);
+			CollapseVertices(out, kThornVerts, collapse);
 			continue;
 		}
 		const StrandPoint sp = StrandAt(st, sk);
-		const V3 t = StrandTangent(st, sk, sp.axis);
-		V3 n, b;
+		const glm::vec3 t = StrandTangent(st, sk, sp.axis);
+		glm::vec3 n, b;
 		TubeFrame(t, sp.radial, n, b);
 		const float alpha = (h2 * 2.0f - 1.0f) * 1.7f;
-		const V3 dir0 = n * std::cos(alpha) + b * std::sin(alpha);
-		const V3 base = sp.pos + dir0 * (sp.tube * 0.8f);
+		const glm::vec3 dir0 = n * std::cos(alpha) + b * std::sin(alpha);
+		const glm::vec3 base = sp.pos + dir0 * (sp.tube * 0.8f);
 		const float len = st.vr * (2.4f + 1.6f * h3) * grow;
 		const float br = std::min(st.vr * 0.55f, sp.tube * 0.9f + 0.005f) * grow;
-		const V3 a1 = Normalize(dir0 - t * 0.35f, dir0);
-		const V3 a2 = Normalize(dir0 * 0.55f - t * 0.85f, a1);
-		const V3 am = Normalize(a1 + a2, a1);
-		const V3 mid = base + a1 * (len * 0.55f);
-		const V3 tip = mid + a2 * (len * 0.45f);
-		const V3 e1 = Normalize(Cross(a1, t), AnyPerp(a1));
-		const V3 e2 = Cross(a1, e1);
-		const V3 f1 = Normalize(Cross(am, t), AnyPerp(am));
-		const V3 f2 = Cross(am, f1);
+		const glm::vec3 a1 = Normalize(dir0 - t * 0.35f, dir0);
+		const glm::vec3 a2 = Normalize(dir0 * 0.55f - t * 0.85f, a1);
+		const glm::vec3 am = Normalize(a1 + a2, a1);
+		const glm::vec3 mid = base + a1 * (len * 0.55f);
+		const glm::vec3 tip = mid + a2 * (len * 0.45f);
+		const glm::vec3 e1 = Normalize(glm::cross(a1, t), AnyPerpendicular(a1));
+		const glm::vec3 e2 = glm::cross(a1, e1);
+		const glm::vec3 f1 = Normalize(glm::cross(am, t), AnyPerpendicular(am));
+		const glm::vec3 f2 = glm::cross(am, f1);
 		const float slope = len > 1e-5f ? br / len : 0.0f;
 		for (int q = 0; q < kThornSides; ++q)
 		{
 			const float phi = kTwoPi * static_cast<float>(q) / static_cast<float>(kThornSides);
 			const float c = std::cos(phi);
 			const float s = std::sin(phi);
-			const V3 d0 = e1 * c + e2 * s;
-			const V3 d1 = f1 * c + f2 * s;
+			const glm::vec3 d0 = e1 * c + e2 * s;
+			const glm::vec3 d1 = f1 * c + f2 * s;
 			const float u = static_cast<float>(q) / static_cast<float>(kThornSides);
-			SetV(out[q], base + d0 * br, Normalize(d0 + a1 * slope, d0), u, 0.0f);
-			SetV(out[kThornSides + q], mid + d1 * (br * 0.42f), Normalize(d1 + am * slope, d1), u, 0.55f);
+			SetMeshVertex(out[q], base + d0 * br, Normalize(d0 + a1 * slope, d0), u, 0.0f);
+			SetMeshVertex(out[kThornSides + q], mid + d1 * (br * 0.42f), Normalize(d1 + am * slope, d1), u, 0.55f);
 		}
-		SetV(out[kThornSides * 2], tip, a2, 0.5f, 1.0f);
+		SetMeshVertex(out[kThornSides * 2], tip, a2, 0.5f, 1.0f);
 	}
 }
 
-void WriteLeaves(const Strand& st, std::vector<MeshVertex>& verts, int strand, uint32_t seed, bool enabled, const V3& collapse)
+static void WriteLeaves(const Strand& st, std::vector<MeshVertex>& verts, int strand, uint32_t seed, bool enabled, const glm::vec3& collapse)
 {
 	for (int k = 0; k < kLeavesPerStrand; ++k)
 	{
 		MeshVertex* out = StrandLeaf(verts, strand, k);
 		const uint32_t key = static_cast<uint32_t>(strand * 64 + k);
-		const float h1 = Rand(seed, key, 1, 11);
-		const float h2 = Rand(seed, key, 2, 11);
-		const float h3 = Rand(seed, key, 3, 11);
-		const float h4 = Rand(seed, key, 4, 11);
+		const float h1 = SeededRandom(seed, key, 1, 11);
+		const float h2 = SeededRandom(seed, key, 2, 11);
+		const float h3 = SeededRandom(seed, key, 3, 11);
+		const float h4 = SeededRandom(seed, key, 4, 11);
 		const float sl = st.lmax * (0.12f + 0.82f * (static_cast<float>(k) + 0.5f * h1) / static_cast<float>(kLeavesPerStrand));
 		const float grow = enabled ? Clamp01((st.gl - sl) / 0.45f) : 0.0f;
 		if (grow <= 0.001f)
 		{
-			Collapse(out, kLeafVerts, collapse);
+			CollapseVertices(out, kLeafVerts, collapse);
 			continue;
 		}
 		const StrandPoint sp = StrandAt(st, sl);
-		const V3 t = StrandTangent(st, sl, sp.axis);
-		V3 n, b;
+		const glm::vec3 t = StrandTangent(st, sl, sp.axis);
+		glm::vec3 n, b;
 		TubeFrame(t, sp.radial, n, b);
 		const float alpha = (h2 * 2.0f - 1.0f) * 1.2f;
-		const V3 dir0 = n * std::cos(alpha) + b * std::sin(alpha);
-		const V3 base = sp.pos + dir0 * (sp.tube * 0.9f);
+		const glm::vec3 dir0 = n * std::cos(alpha) + b * std::sin(alpha);
+		const glm::vec3 base = sp.pos + dir0 * (sp.tube * 0.9f);
 		const float along = h4 < 0.5f ? 0.8f : -0.8f;
-		const V3 axis = Normalize(t * along + dir0 * 0.45f, dir0);
-		const V3 w = Normalize(Cross(dir0, t), b);
+		const glm::vec3 axis = Normalize(t * along + dir0 * 0.45f, dir0);
+		const glm::vec3 w = Normalize(glm::cross(dir0, t), b);
 		const float len = st.vr * (4.5f + 2.0f * h3) * grow;
 		const float half = len * 0.3f;
-		const V3 tipOff = axis * len + dir0 * (len * 0.15f);
-		const V3 nrm = Normalize(Cross(w, Normalize(tipOff, axis)), dir0);
-		SetV(out[0], base - w * half, nrm, 0.0f, 0.0f);
-		SetV(out[1], base + w * half, nrm, 0.5f, 0.0f);
-		SetV(out[2], base + tipOff - w * half, nrm, 0.0f, 1.0f);
-		SetV(out[3], base + tipOff + w * half, nrm, 0.5f, 1.0f);
+		const glm::vec3 tipOff = axis * len + dir0 * (len * 0.15f);
+		const glm::vec3 nrm = Normalize(glm::cross(w, Normalize(tipOff, axis)), dir0);
+		SetMeshVertex(out[0], base - w * half, nrm, 0.0f, 0.0f);
+		SetMeshVertex(out[1], base + w * half, nrm, 0.5f, 0.0f);
+		SetMeshVertex(out[2], base + tipOff - w * half, nrm, 0.0f, 1.0f);
+		SetMeshVertex(out[3], base + tipOff + w * half, nrm, 0.5f, 1.0f);
 	}
 }
 
-void WriteFlowers(const Strand& st, std::vector<MeshVertex>& verts, int strand, uint32_t seed, bool enabled,
-	const V3& collapse)
+static void WriteFlowers(const Strand& st, std::vector<MeshVertex>& verts, int strand, uint32_t seed, bool enabled,
+	const glm::vec3& collapse)
 {
 	for (int k = 0; k < kFlowersPerStrand; ++k)
 	{
 		MeshVertex* out = StrandFlower(verts, strand, k);
 		const uint32_t key = static_cast<uint32_t>(strand * 64 + k);
-		const float h1 = Rand(seed, key, 1, 13);
-		const float h2 = Rand(seed, key, 2, 13);
-		const float h3 = Rand(seed, key, 3, 13);
+		const float h1 = SeededRandom(seed, key, 1, 13);
+		const float h2 = SeededRandom(seed, key, 2, 13);
+		const float h3 = SeededRandom(seed, key, 3, 13);
 		const float sf = st.lmax * (0.3f + 0.45f * static_cast<float>(k) + 0.15f * h1);
 		const float grow = enabled ? Clamp01((st.gl - sf - 0.3f) / 0.5f) : 0.0f;
 		if (grow <= 0.001f)
 		{
-			Collapse(out, kFlowerVerts, collapse);
+			CollapseVertices(out, kFlowerVerts, collapse);
 			continue;
 		}
 		const StrandPoint sp = StrandAt(st, sf);
-		const V3 t = StrandTangent(st, sf, sp.axis);
-		V3 n, b;
+		const glm::vec3 t = StrandTangent(st, sf, sp.axis);
+		glm::vec3 n, b;
 		TubeFrame(t, sp.radial, n, b);
 		const float alpha = (h2 * 2.0f - 1.0f);
-		const V3 dir0 = n * std::cos(alpha) + b * std::sin(alpha);
-		const V3 center = sp.pos + dir0 * (sp.tube + st.vr * 0.3f);
-		const V3 e1 = Normalize(Cross(dir0, t), b);
-		const V3 e2 = Cross(e1, dir0);
+		const glm::vec3 dir0 = n * std::cos(alpha) + b * std::sin(alpha);
+		const glm::vec3 center = sp.pos + dir0 * (sp.tube + st.vr * 0.3f);
+		const glm::vec3 e1 = Normalize(glm::cross(dir0, t), b);
+		const glm::vec3 e2 = glm::cross(e1, dir0);
 		const float size = st.vr * (3.2f + 1.2f * h3) * grow;
 		const float rc = std::cos(0.6283f);
 		const float rs = std::sin(0.6283f);
-		const V3 g1 = e1 * rc + e2 * rs;
-		const V3 g2 = e2 * rc - e1 * rs;
-		const V3 c2 = center + dir0 * (st.vr * 0.15f);
+		const glm::vec3 g1 = e1 * rc + e2 * rs;
+		const glm::vec3 g2 = e2 * rc - e1 * rs;
+		const glm::vec3 c2 = center + dir0 * (st.vr * 0.15f);
 		const float s2 = size * 0.72f;
-		SetV(out[0], center - e1 * size - e2 * size, dir0, 0.5f, 0.0f);
-		SetV(out[1], center + e1 * size - e2 * size, dir0, 1.0f, 0.0f);
-		SetV(out[2], center + e1 * size + e2 * size, dir0, 1.0f, 1.0f);
-		SetV(out[3], center - e1 * size + e2 * size, dir0, 0.5f, 1.0f);
-		SetV(out[4], c2 - g1 * s2 - g2 * s2, dir0, 0.5f, 0.0f);
-		SetV(out[5], c2 + g1 * s2 - g2 * s2, dir0, 1.0f, 0.0f);
-		SetV(out[6], c2 + g1 * s2 + g2 * s2, dir0, 1.0f, 1.0f);
-		SetV(out[7], c2 - g1 * s2 + g2 * s2, dir0, 0.5f, 1.0f);
+		SetMeshVertex(out[0], center - e1 * size - e2 * size, dir0, 0.5f, 0.0f);
+		SetMeshVertex(out[1], center + e1 * size - e2 * size, dir0, 1.0f, 0.0f);
+		SetMeshVertex(out[2], center + e1 * size + e2 * size, dir0, 1.0f, 1.0f);
+		SetMeshVertex(out[3], center - e1 * size + e2 * size, dir0, 0.5f, 1.0f);
+		SetMeshVertex(out[4], c2 - g1 * s2 - g2 * s2, dir0, 0.5f, 0.0f);
+		SetMeshVertex(out[5], c2 + g1 * s2 - g2 * s2, dir0, 1.0f, 0.0f);
+		SetMeshVertex(out[6], c2 + g1 * s2 + g2 * s2, dir0, 1.0f, 1.0f);
+		SetMeshVertex(out[7], c2 - g1 * s2 + g2 * s2, dir0, 0.5f, 1.0f);
 	}
 }
 
-bool CameraPos(V3& out)
-{
-	CDisplay* display = pDisplay.get();
-	if (!display || !display->pCamera)
-		return false;
-	eqlib::CCamera* cam = display->pCamera->AsCamera();
-	if (!cam)
-		return false;
-	out = { cam->position.y, cam->position.x, cam->position.z };
-	return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
-}
-
-float SpawnHeight(PlayerClient* sp)
-{
-	return sp->AvatarHeight > 0.5f && sp->AvatarHeight < 200.0f ? sp->AvatarHeight : 6.0f;
-}
-
-bool FloorZ(PlayerClient* sp, const std::vector<BoneChain>& chains, float& out)
+static bool FloorZ(PlayerClient* sp, const std::vector<BoneChain>& chains, float& out)
 {
 	float toe = 1.0e9f;
 	for (const BoneChain& c : chains)
@@ -777,7 +627,7 @@ bool FloorZ(PlayerClient* sp, const std::vector<BoneChain>& chains, float& out)
 	return false;
 }
 
-void ChainWindow(int slot, float& g0, float& g1)
+static void ChainWindow(int slot, float& g0, float& g1)
 {
 	switch (slot)
 	{
@@ -788,9 +638,7 @@ void ChainWindow(int slot, float& g0, float& g1)
 	}
 }
 
-V3 ToV3(const std::array<float, 3>& a) { return { a[0], a[1], a[2] }; }
-
-V3 BodyForward(PlayerClient* sp, const std::vector<BoneChain>& chains)
+static glm::vec3 BodyForward(PlayerClient* sp, const std::vector<BoneChain>& chains)
 {
 	const BoneChain* l[2] = { nullptr, nullptr };
 	const BoneChain* a[2] = { nullptr, nullptr };
@@ -803,30 +651,30 @@ V3 BodyForward(PlayerClient* sp, const std::vector<BoneChain>& chains)
 		if (c.kind == BoneChainKind::ArmLeft) a[0] = &c;
 		if (c.kind == BoneChainKind::ArmRight) a[1] = &c;
 	}
-	const V3 up = { 0.0f, 0.0f, 1.0f };
+	const glm::vec3 up = { 0.0f, 0.0f, 1.0f };
 	const float h = sp->Heading * (kTwoPi / 512.0f);
-	const V3 heading = { std::sin(h), std::cos(h), 0.0f };
-	V3 side = { 0.0f, 0.0f, 0.0f };
+	const glm::vec3 heading = { std::sin(h), std::cos(h), 0.0f };
+	glm::vec3 side = { 0.0f, 0.0f, 0.0f };
 	if (l[0] && l[1])
-		side = ToV3(l[0]->pts.front()) - ToV3(l[1]->pts.front());
+		side = l[0]->pts.front() - l[1]->pts.front();
 	else if (a[0] && a[1])
-		side = ToV3(a[0]->pts.front()) - ToV3(a[1]->pts.front());
+		side = a[0]->pts.front() - a[1]->pts.front();
 	side.z = 0.0f;
-	if (Length(side) < 1e-3f)
+	if (glm::length(side) < 1e-3f)
 		return heading;
-	return Normalize(Cross(Normalize(side, heading), up), heading);
+	return Normalize(glm::cross(Normalize(side, heading), up), heading);
 }
 
-bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>& chains, std::vector<MeshVertex>& verts,
+static bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>& chains, std::vector<MeshVertex>& verts,
 	MeshDraw& draw)
 {
 	const bool full = eqgfx::perf::Get().meshDetail == eqgfx::perf::MeshDetail_Full;
 	float floor = 0.0f;
 	const bool haveFloor = FloorZ(sp, chains, floor);
-	const V3 fwd = BodyForward(sp, chains);
+	const glm::vec3 fwd = BodyForward(sp, chains);
 
 	ChainPath paths[kSlots];
-	std::vector<V3> pts;
+	std::vector<glm::vec3> pts;
 	std::vector<float> rad;
 	for (const BoneChain& c : chains)
 	{
@@ -842,12 +690,12 @@ bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 		for (size_t i = 0; i < c.pts.size(); ++i)
 		{
 			const size_t src = leg ? c.pts.size() - 1 - i : i;
-			pts.push_back(ToV3(c.pts[src]));
+			pts.push_back(c.pts[src]);
 			rad.push_back(std::max(0.02f, useRadii ? c.radii[src] : c.radius));
 		}
 		if (leg)
 		{
-			V3 anchor = pts.front();
+			glm::vec3 anchor = pts.front();
 			const float r0 = rad.front();
 			float z = anchor.z - r0 * 0.5f;
 			if (haveFloor)
@@ -859,7 +707,7 @@ bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 		BuildPath(pts, rad, fwd, std::max(0.02f, c.radius), paths[slot]);
 	}
 
-	V3 collapse = { sp->X, sp->Y, haveFloor ? floor : sp->Z };
+	glm::vec3 collapse = { sp->X, sp->Y, haveFloor ? floor : sp->Z };
 	bool any = false;
 	for (int s = 0; s < kSlots && !any; ++s)
 		if (paths[s].valid)
@@ -897,30 +745,30 @@ bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 			const uint32_t key = static_cast<uint32_t>(strand);
 			Strand st;
 			st.path = &path;
-			st.vr = std::clamp(path.avgR * 0.2f, 0.03f, 0.35f) * (0.8f + 0.35f * Rand(d.seed, key, 1, 3));
+			st.vr = std::clamp(path.avgR * 0.2f, 0.03f, 0.35f) * (0.8f + 0.35f * SeededRandom(d.seed, key, 1, 3));
 			st.root = d.roots;
 			if (d.roots)
 				st.vr = std::min(st.vr * 1.9f, 0.6f);
 			const float wrapAvg = std::max(path.avgR * 1.15f, path.avgR + st.vr * 0.9f);
-			st.phase = kTwoPi * static_cast<float>(j) / static_cast<float>(kStrandsPerChain) + (Rand(d.seed, key, 2, 3) - 0.5f) * 0.8f;
+			st.phase = kTwoPi * static_cast<float>(j) / static_cast<float>(kStrandsPerChain) + (SeededRandom(d.seed, key, 2, 3) - 0.5f) * 0.8f;
 			st.dir = j == 1 ? -1.0f : 1.0f;
 			st.pitch = std::clamp(kTwoPi * wrapAvg * (d.roots ? 0.95f : 0.6f), 0.35f, 12.0f);
 			st.depth = slot == 0 ? 0.72f : 1.0f;
 			st.lmax = path.length * endFrac[j] * capFrac;
 			if (d.roots && slot != 0 && path.length > 0.1f)
 			{
-				const float ang = st.phase + (Rand(d.seed, key, 6, 3) - 0.5f) * 0.9f;
-				const float dist = path.avgR * (2.2f + 2.0f * Rand(d.seed, key, 7, 3));
-				V3 nn = path.n[0];
-				const V3 bb = Cross(path.t[0], nn);
-				V3 dir = nn * std::cos(ang) + bb * std::sin(ang);
+				const float ang = st.phase + (SeededRandom(d.seed, key, 6, 3) - 0.5f) * 0.9f;
+				const float dist = path.avgR * (2.2f + 2.0f * SeededRandom(d.seed, key, 7, 3));
+				glm::vec3 nn = path.n[0];
+				const glm::vec3 bb = glm::cross(path.t[0], nn);
+				glm::vec3 dir = nn * std::cos(ang) + bb * std::sin(ang);
 				dir.z = 0.0f;
-				st.spread = Normalize(dir, V3{ 1.0f, 0.0f, 0.0f }) * dist;
+				st.spread = Normalize(dir, glm::vec3{ 1.0f, 0.0f, 0.0f }) * dist;
 				st.spreadLen = std::min(path.length * 0.35f, std::max(0.6f, path.avgR * 4.0f));
 			}
-			st.w1 = Rand(d.seed, key, 3, 3) * kTwoPi;
-			st.w2 = Rand(d.seed, key, 4, 3) * kTwoPi;
-			st.w3 = Rand(d.seed, key, 5, 3) * kTwoPi;
+			st.w1 = SeededRandom(d.seed, key, 3, 3) * kTwoPi;
+			st.w2 = SeededRandom(d.seed, key, 4, 3) * kTwoPi;
+			st.w3 = SeededRandom(d.seed, key, 5, 3) * kTwoPi;
 			const float ratio = kTwoPi * wrapAvg / st.pitch;
 			st.stretch = std::sqrt(1.0f + ratio * ratio);
 			const float delay = 0.12f * static_cast<float>(j);
@@ -931,7 +779,7 @@ bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 				CollapseStrand(verts, strand, path.p[0]);
 				continue;
 			}
-			const V3 start = StrandAt(st, 0.0f).pos;
+			const glm::vec3 start = StrandAt(st, 0.0f).pos;
 			WriteTube(st, verts, strand);
 			WriteThorns(st, verts, strand, d.seed, full && d.thorns && !d.roots, start);
 			WriteLeaves(st, verts, strand, d.seed, full && !d.roots && !d.charred, start);
@@ -957,12 +805,10 @@ bool Generate(const VineDesc& d, PlayerClient* sp, const std::vector<BoneChain>&
 	return true;
 }
 
-} // namespace
-
 void Vines::Build(const std::vector<VineDesc>& descs)
 {
-	V3 cam = { 0.0f, 0.0f, 0.0f };
-	const bool haveCam = CameraPos(cam);
+	glm::vec3 cam = { 0.0f, 0.0f, 0.0f };
+	const bool haveCam = CameraPosition(cam);
 	std::vector<BoneChain> chains;
 	int chainSpawn = -1;
 	bool chainOk = false;

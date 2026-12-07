@@ -2,6 +2,7 @@
 
 #include "Shimmer.h"
 #include "../PerfStats.h"
+#include "StateGuard.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -15,25 +16,15 @@
 namespace eqgfx::gpu {
 
 namespace {
-
-template <typename T>
-void Rel(T*& p)
-{
-	if (p)
-	{
-		p->Release();
-		p = nullptr;
-	}
-}
-
 struct CB
 {
 	float rect[4];
 	float params[4];
 };
+}
 static_assert(sizeof(CB) == 32, "shimmer cbuffer must be 32 bytes");
 
-const char kShader[] = R"(
+static const char kShader[] = R"(
 cbuffer CB : register(b0)
 {
     float4 gRect;
@@ -103,7 +94,7 @@ float4 PSMain(VSOut i) : SV_Target
 }
 )";
 
-bool Compile(const char* entry, const char* target, ID3DBlob** blob, std::string& error)
+static bool Compile(const char* entry, const char* target, ID3DBlob** blob, std::string& error)
 {
 	ID3DBlob* err = nullptr;
 	const HRESULT hr = D3DCompile(kShader, sizeof(kShader) - 1, "shimmer", nullptr, nullptr, entry, target,
@@ -116,14 +107,14 @@ bool Compile(const char* entry, const char* target, ID3DBlob** blob, std::string
 			if (c == '\n' || c == '\r')
 				c = ' ';
 		error = std::string(entry) + ": " + msg.substr(0, 300);
-		Rel(err);
+		SafeRelease(err);
 		return false;
 	}
-	Rel(err);
+	SafeRelease(err);
 	return true;
 }
 
-DXGI_FORMAT ViewFormat(DXGI_FORMAT f)
+static DXGI_FORMAT ViewFormat(DXGI_FORMAT f)
 {
 	switch (f)
 	{
@@ -135,8 +126,6 @@ DXGI_FORMAT ViewFormat(DXGI_FORMAT f)
 	default:                               return f;
 	}
 }
-
-} // namespace
 
 Shimmer::~Shimmer()
 {
@@ -157,17 +146,17 @@ void Shimmer::Fail(const std::string& msg)
 
 void Shimmer::ReleaseDeviceObjects()
 {
-	Rel(m_vs);
-	Rel(m_ps);
-	Rel(m_cb);
-	Rel(m_copySrv);
-	Rel(m_copy);
+	SafeRelease(m_vs);
+	SafeRelease(m_ps);
+	SafeRelease(m_cb);
+	SafeRelease(m_copySrv);
+	SafeRelease(m_copy);
 	m_copyW = m_copyH = m_copyFormat = 0;
-	Rel(m_sampler);
-	Rel(m_blend);
-	Rel(m_dss);
-	Rel(m_raster);
-	Rel(m_ctx);
+	SafeRelease(m_sampler);
+	SafeRelease(m_blend);
+	SafeRelease(m_dss);
+	SafeRelease(m_raster);
+	SafeRelease(m_ctx);
 	m_device = nullptr;
 	m_failedDevice = nullptr;
 	m_ready = false;
@@ -185,15 +174,15 @@ bool Shimmer::CreateObjects()
 	std::string error;
 	if (!Compile("VSMain", "vs_5_0", &vs, error) || !Compile("PSMain", "ps_5_0", &ps, error))
 	{
-		Rel(vs);
-		Rel(ps);
+		SafeRelease(vs);
+		SafeRelease(ps);
 		Fail(error);
 		return false;
 	}
 	const bool shaders = SUCCEEDED(m_device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &m_vs))
 		&& SUCCEEDED(m_device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &m_ps));
-	Rel(vs);
-	Rel(ps);
+	SafeRelease(vs);
+	SafeRelease(ps);
 	if (!shaders)
 	{
 		Fail("shader object creation failed");
@@ -293,8 +282,8 @@ bool Shimmer::EnsureCopy(uint32_t width, uint32_t height, uint32_t format)
 {
 	if (m_copy && m_copyW == width && m_copyH == height && m_copyFormat == format)
 		return true;
-	Rel(m_copySrv);
-	Rel(m_copy);
+	SafeRelease(m_copySrv);
+	SafeRelease(m_copy);
 	D3D11_TEXTURE2D_DESC td = {};
 	td.Width = width;
 	td.Height = height;
@@ -312,7 +301,7 @@ bool Shimmer::EnsureCopy(uint32_t width, uint32_t height, uint32_t format)
 	sv.Texture2D.MipLevels = 1;
 	if (FAILED(m_device->CreateShaderResourceView(m_copy, &sv, &m_copySrv)))
 	{
-		Rel(m_copy);
+		SafeRelease(m_copy);
 		return false;
 	}
 	m_copyW = width;
@@ -373,7 +362,7 @@ void Shimmer::Render(const ShimmerZone* zones, size_t count, const float viewPro
 	ID3D11RenderTargetView* rtv = nullptr;
 	ID3D11DepthStencilView* dsv = nullptr;
 	m_ctx->OMGetRenderTargets(1, &rtv, &dsv);
-	Rel(dsv);
+	SafeRelease(dsv);
 	if (!rtv)
 		return;
 	ID3D11Resource* res = nullptr;
@@ -381,18 +370,18 @@ void Shimmer::Render(const ShimmerZone* zones, size_t count, const float viewPro
 	ID3D11Texture2D* src = nullptr;
 	if (res)
 		res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&src));
-	Rel(res);
+	SafeRelease(res);
 	if (!src)
 	{
-		Rel(rtv);
+		SafeRelease(rtv);
 		return;
 	}
 	D3D11_TEXTURE2D_DESC desc = {};
 	src->GetDesc(&desc);
 	if (!EnsureCopy(desc.Width, desc.Height, static_cast<uint32_t>(desc.Format)))
 	{
-		Rel(src);
-		Rel(rtv);
+		SafeRelease(src);
+		SafeRelease(rtv);
 		return;
 	}
 	D3D11_RENDER_TARGET_VIEW_DESC rd = {};
@@ -402,8 +391,8 @@ void Shimmer::Render(const ShimmerZone* zones, size_t count, const float viewPro
 		m_ctx->ResolveSubresource(m_copy, 0, src, srcSub, ViewFormat(desc.Format));
 	else
 		m_ctx->CopySubresourceRegion(m_copy, 0, 0, 0, 0, src, srcSub, nullptr);
-	Rel(src);
-	Rel(rtv);
+	SafeRelease(src);
+	SafeRelease(rtv);
 
 	ID3D11VertexShader* oldVs = nullptr;
 	ID3D11PixelShader* oldPs = nullptr;
@@ -477,17 +466,17 @@ void Shimmer::Render(const ShimmerZone* zones, size_t count, const float viewPro
 	m_ctx->OMSetBlendState(oldBlend, oldFactor, oldMask);
 	m_ctx->OMSetDepthStencilState(oldDss, oldRef);
 	m_ctx->RSSetState(oldRaster);
-	Rel(oldVs);
-	Rel(oldPs);
-	Rel(oldGs);
-	Rel(oldLayout);
-	Rel(oldVsCb);
-	Rel(oldPsCb);
-	Rel(oldSrv);
-	Rel(oldSamp);
-	Rel(oldBlend);
-	Rel(oldDss);
-	Rel(oldRaster);
+	SafeRelease(oldVs);
+	SafeRelease(oldPs);
+	SafeRelease(oldGs);
+	SafeRelease(oldLayout);
+	SafeRelease(oldVsCb);
+	SafeRelease(oldPsCb);
+	SafeRelease(oldSrv);
+	SafeRelease(oldSamp);
+	SafeRelease(oldBlend);
+	SafeRelease(oldDss);
+	SafeRelease(oldRaster);
 }
 
 } // namespace eqgfx::gpu

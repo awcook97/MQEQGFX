@@ -9,8 +9,6 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
 struct RoleEntry
 {
 	eGroupRoles role;
@@ -18,7 +16,7 @@ struct RoleEntry
 	char        letter;
 };
 
-constexpr RoleEntry kRoles[] = {
+static constexpr RoleEntry kRoles[] = {
 	{ GroupRoleTank,         "Main Tank",     'T' },
 	{ GroupRoleAssist,       "Main Assist",   'A' },
 	{ GroupRolePuller,       "Puller",        'P' },
@@ -26,7 +24,7 @@ constexpr RoleEntry kRoles[] = {
 	{ GroupRoleMasterLooter, "Master Looter", 'L' },
 };
 
-const char* const kAssistSideLabels[] = { "right of the main assist", "left of the main assist", "under the main assist" };
+static const char* const kAssistSideLabels[] = { "right of the main assist", "left of the main assist", "under the main assist" };
 
 class GroupWindow : public UnitWindow
 {
@@ -237,8 +235,6 @@ private:
 	float m_assistWidth = 0.6f;
 	bool  m_assistCastBar = true;
 };
-
-} // namespace
 
 CGroupMember* GroupMemberFor(const PlayerClient* sp)
 {

@@ -48,15 +48,13 @@ const char* const kTextEdgeLabels[TextEdge::Count] = {
 	"none", "drop shadow", "outline",
 };
 
-namespace {
-
-void FormatColor(const ImVec4& c, char* out, size_t size)
+static void FormatColor(const ImVec4& c, char* out, size_t size)
 {
 	auto q = [](float v) { return static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
 	std::snprintf(out, size, "%02X%02X%02X%02X", q(c.x), q(c.y), q(c.z), q(c.w));
 }
 
-bool ParseColor(const char* text, ImVec4& out)
+static bool ParseColor(const char* text, ImVec4& out)
 {
 	if (!text || !*text)
 		return false;
@@ -80,7 +78,7 @@ bool ParseColor(const char* text, ImVec4& out)
 	return true;
 }
 
-bool MatchesFilter(const char* label, const char* filter)
+static bool MatchesFilter(const char* label, const char* filter)
 {
 	if (!filter || !*filter)
 		return true;
@@ -96,12 +94,10 @@ bool MatchesFilter(const char* label, const char* filter)
 	return false;
 }
 
-void KeyFor(char* out, size_t size, const char* prefix, const char* key)
+static void KeyFor(char* out, size_t size, const char* prefix, const char* key)
 {
 	std::snprintf(out, size, "%s%s", prefix, key);
 }
-
-} // namespace
 
 void SettingsPanel::Header(const char* label)
 {

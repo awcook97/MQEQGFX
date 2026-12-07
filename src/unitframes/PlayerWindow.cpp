@@ -6,8 +6,6 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
 class PlayerWindow : public UnitWindow
 {
 public:
@@ -77,8 +75,6 @@ private:
 	bool m_pet = true;
 	bool m_aggro = true;
 };
-
-} // namespace
 
 UnitWindow* CreatePlayerWindow()
 {

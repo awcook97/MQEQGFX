@@ -2,6 +2,7 @@
 
 #include "MeshFX.h"
 #include "../PerfStats.h"
+#include "StateGuard.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -14,12 +15,9 @@
 
 namespace eqgfx::gpu {
 
+static constexpr double kTimeWrap = 16384.0;
+
 namespace {
-
-template <class T> void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
-constexpr double kTimeWrap = 16384.0;
-
 struct CB
 {
 	float viewProj[16];
@@ -29,10 +27,11 @@ struct CB
 	float params[4];
 	float origin[4];
 };
+}
 static_assert(sizeof(CB) == 144, "CB must match the HLSL cbuffer");
 static_assert(sizeof(MeshVertex) == 32, "MeshVertex must match the input layout");
 
-const char* kMeshShader = R"HLSL(
+static const char* kMeshShader = R"HLSL(
 cbuffer MeshCB : register(b0)
 {
     row_major float4x4 gViewProj;
@@ -162,7 +161,7 @@ float4 PSMain(VSOut i) : SV_TARGET
 }
 )HLSL";
 
-bool Compile(const char* src, const char* entry, const char* target, std::string& code, std::string& error)
+static bool Compile(const char* src, const char* entry, const char* target, std::string& code, std::string& error)
 {
 	ID3DBlob* blob = nullptr;
 	ID3DBlob* err = nullptr;
@@ -179,17 +178,17 @@ bool Compile(const char* src, const char* entry, const char* target, std::string
 			msg.pop_back();
 		error = std::string(entry) + ": " + (msg.empty() ? std::string("compile failed") : msg.substr(0, 300));
 	}
-	Rel(blob);
-	Rel(err);
+	SafeRelease(blob);
+	SafeRelease(err);
 	return ok;
 }
 
-float Channel(uint32_t tint, int shift)
+static float Channel(uint32_t tint, int shift)
 {
 	return static_cast<float>((tint >> shift) & 0xFF) / 255.0f;
 }
 
-void BuildMips(const dds::Image& img, std::vector<std::vector<uint8_t>>& levels)
+static void BuildMips(const dds::Image& img, std::vector<std::vector<uint8_t>>& levels)
 {
 	uint32_t w = img.width;
 	uint32_t h = img.height;
@@ -228,7 +227,7 @@ void BuildMips(const dds::Image& img, std::vector<std::vector<uint8_t>>& levels)
 	}
 }
 
-ID3D11ShaderResourceView* CreateTextureSrv(ID3D11Device* device, const dds::Image& img)
+static ID3D11ShaderResourceView* CreateTextureSrv(ID3D11Device* device, const dds::Image& img)
 {
 	if (!device || !img.valid())
 		return nullptr;
@@ -286,8 +285,6 @@ ID3D11ShaderResourceView* CreateTextureSrv(ID3D11Device* device, const dds::Imag
 	return SUCCEEDED(hr) ? srv : nullptr;
 }
 
-} // namespace
-
 MeshFX::~MeshFX() { ReleaseAll(); }
 
 void MeshFX::Fail(const std::string& msg)
@@ -303,10 +300,10 @@ void MeshFX::Fail(const std::string& msg)
 
 void MeshFX::ReleaseAsset(Asset& a)
 {
-	Rel(a.ib);
-	Rel(a.vb);
+	SafeRelease(a.ib);
+	SafeRelease(a.vb);
 	for (ID3D11ShaderResourceView*& srv : a.textures)
-		Rel(srv);
+		SafeRelease(srv);
 	a.textures.clear();
 	a.uploaded = false;
 }
@@ -315,17 +312,17 @@ void MeshFX::ReleaseObjects()
 {
 	for (Asset& a : m_assets)
 		ReleaseAsset(a);
-	Rel(m_vs); Rel(m_ps); Rel(m_layout); Rel(m_cb);
-	Rel(m_sampler); Rel(m_blend);
-	Rel(m_dss); Rel(m_dssNoWrite); Rel(m_raster);
-	Rel(m_white);
+	SafeRelease(m_vs); SafeRelease(m_ps); SafeRelease(m_layout); SafeRelease(m_cb);
+	SafeRelease(m_sampler); SafeRelease(m_blend);
+	SafeRelease(m_dss); SafeRelease(m_dssNoWrite); SafeRelease(m_raster);
+	SafeRelease(m_white);
 	m_ready = false;
 }
 
 void MeshFX::ReleaseDeviceObjects()
 {
 	ReleaseObjects();
-	Rel(m_ctx);
+	SafeRelease(m_ctx);
 	m_device = nullptr;
 	m_failed = false;
 }
@@ -579,7 +576,7 @@ bool MeshFX::Upload(Asset& a)
 	if (FAILED(m_device->CreateBuffer(&vd, nullptr, &a.vb)))
 	{
 		a.vb = nullptr;
-		Rel(a.ib);
+		SafeRelease(a.ib);
 		Fail("mesh vertex buffer creation failed");
 		return false;
 	}
@@ -634,8 +631,8 @@ void MeshFX::Render(const MeshDraw* draws, size_t count, const float viewProj[16
 	if (!rtvs[0])
 	{
 		for (ID3D11RenderTargetView*& r : rtvs)
-			Rel(r);
-		Rel(dsv);
+			SafeRelease(r);
+		SafeRelease(dsv);
 		return;
 	}
 	bool extraTargets = false;
@@ -737,8 +734,8 @@ void MeshFX::Render(const MeshDraw* draws, size_t count, const float viewProj[16
 		m_ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
 
 	for (ID3D11RenderTargetView*& r : rtvs)
-		Rel(r);
-	Rel(dsv);
+		SafeRelease(r);
+	SafeRelease(dsv);
 }
 
 } // namespace eqgfx::gpu

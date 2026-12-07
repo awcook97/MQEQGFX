@@ -7,11 +7,9 @@
 
 namespace eqgfx::ui {
 
-namespace {
+static char s_filter[64] = {};
 
-char s_filter[64] = {};
-
-int FirstEmptyGem()
+static int FirstEmptyGem()
 {
 	for (int gem = 0; gem < NUM_SPELL_GEMS; ++gem)
 	{
@@ -22,7 +20,7 @@ int FirstEmptyGem()
 	return -1;
 }
 
-void SpellRow(const BookSpell& s, float iconSize)
+static void SpellRow(const BookSpell& s, float iconSize)
 {
 	ImGui::PushID(&s);
 	const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -62,8 +60,6 @@ void SpellRow(const BookSpell& s, float iconSize)
 	}
 	ImGui::PopID();
 }
-
-} // namespace
 
 void DrawSpellBook(SkinnedWindow& w)
 {

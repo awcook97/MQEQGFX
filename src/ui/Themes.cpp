@@ -31,18 +31,16 @@ namespace eqgfx::ui {
 
 using settings::json;
 
-namespace {
-
-constexpr float kMargin = 4.0f;
-constexpr float kGap = 4.0f;
-constexpr float kBarGap = 2.0f;
-constexpr float kBarPad = 4.0f;
-constexpr float kGroupWidth = 190.0f;
-constexpr float kBuffSpacing = 2.0f;
-constexpr int   kMaxDiscPages = 10;
-constexpr const char* kCombat = "CombatAbilities";
-constexpr const char* kDiscSet = "Discs";
-std::string BeforeThemeName()
+static constexpr float kMargin = 4.0f;
+static constexpr float kGap = 4.0f;
+static constexpr float kBarGap = 2.0f;
+static constexpr float kBarPad = 4.0f;
+static constexpr float kGroupWidth = 190.0f;
+static constexpr float kBuffSpacing = 2.0f;
+static constexpr int   kMaxDiscPages = 10;
+static constexpr const char* kCombat = "CombatAbilities";
+static constexpr const char* kDiscSet = "Discs";
+static std::string BeforeThemeName()
 {
 	const std::time_t now = std::time(nullptr);
 	std::tm local = {};
@@ -52,9 +50,9 @@ std::string BeforeThemeName()
 	return name;
 }
 
-constexpr const char* kThemeNames[] = { "big", "small", "optimal" };
-constexpr const char* kThemeSizeNames[] = { "small", "medium", "large" };
-constexpr const char* kSideNames[] = { "left", "right", "bottom", "top", "surround" };
+static constexpr const char* kThemeNames[] = { "big", "small", "optimal" };
+static constexpr const char* kThemeSizeNames[] = { "small", "medium", "large" };
+static constexpr const char* kSideNames[] = { "left", "right", "bottom", "top", "surround" };
 
 struct Chrome
 {
@@ -67,7 +65,7 @@ struct Chrome
 	float  scroll = 14.0f;
 };
 
-Chrome ChromeFor(float textScale)
+static Chrome ChromeFor(float textScale)
 {
 	Chrome c;
 	if (!ImGui::GetCurrentContext())
@@ -87,7 +85,7 @@ Chrome ChromeFor(float textScale)
 	return c;
 }
 
-ImVec2 WithChrome(ImVec2 body, const Chrome& c)
+static ImVec2 WithChrome(ImVec2 body, const Chrome& c)
 {
 	return ImVec2(std::floor(body.x + c.pad.x * 2.0f), std::floor(body.y + c.pad.y * 2.0f + c.title));
 }
@@ -108,7 +106,7 @@ struct Style
 	Chrome chrome;
 };
 
-float ThemeSizeMul(ThemeSize size)
+static float ThemeSizeMul(ThemeSize size)
 {
 	switch (size)
 	{
@@ -118,12 +116,12 @@ float ThemeSizeMul(ThemeSize size)
 	}
 }
 
-float PieceScale(float base, float piece)
+static float PieceScale(float base, float piece)
 {
 	return std::clamp(base * std::clamp(piece, 0.25f, 4.0f), 0.3f, 4.0f);
 }
 
-Style StyleFor(Theme theme, float screenH, ThemeSize size, const ThemeScale& sc)
+static Style StyleFor(Theme theme, float screenH, ThemeSize size, const ThemeScale& sc)
 {
 	const float base = std::clamp(screenH / 1080.0f, 0.6f, 3.0f) * ThemeSizeMul(size)
 		* std::clamp(sc.master, 0.25f, 4.0f);
@@ -162,12 +160,14 @@ struct Box
 	float H() const { return max.y - min.y; }
 };
 
-bool Overlaps(const Box& a, const Box& b, float gap)
+static bool Overlaps(const Box& a, const Box& b, float gap)
 {
 	return a.min.x < b.max.x + gap && b.min.x < a.max.x + gap && a.min.y < b.max.y + gap && b.min.y < a.max.y + gap;
 }
 
+namespace {
 enum class Kind { Window, Bar, Unit };
+}
 
 struct Item
 {
@@ -195,7 +195,7 @@ struct Plan
 	std::vector<Item> items;
 };
 
-int StableColumns(int n, int want)
+static int StableColumns(int n, int want)
 {
 	n = std::max(n, 1);
 	want = std::clamp(want, 1, n);
@@ -203,13 +203,13 @@ int StableColumns(int n, int want)
 	return std::max(1, (n + rows - 1) / rows);
 }
 
-ImVec2 BarSize(int n, int cols, float cell)
+static ImVec2 BarSize(int n, int cols, float cell)
 {
 	const int rows = (std::max(n, 1) + cols - 1) / cols;
 	return ImVec2(kBarPad * 2.0f + cols * cell, kBarPad * 2.0f + rows * cell);
 }
 
-void Resize(Item& it, float scale)
+static void Resize(Item& it, float scale)
 {
 	switch (it.kind)
 	{
@@ -226,12 +226,12 @@ void Resize(Item& it, float scale)
 	}
 }
 
-float GapBetween(const Item& a, const Item& b)
+static float GapBetween(const Item& a, const Item& b)
 {
 	return a.kind == Kind::Bar && b.kind == Kind::Bar ? kBarGap : kGap;
 }
 
-bool Fits(const Plan& plan, size_t idx, const Box& b)
+static bool Fits(const Plan& plan, size_t idx, const Box& b)
 {
 	const Box& z = plan.zone;
 	if (b.min.x < z.min.x || b.min.y < z.min.y || b.max.x > z.max.x || b.max.y > z.max.y)
@@ -242,7 +242,7 @@ bool Fits(const Plan& plan, size_t idx, const Box& b)
 	return true;
 }
 
-bool FindSpot(const Plan& plan, size_t idx, ImVec2 target, ImVec2 pivot, Box& out)
+static bool FindSpot(const Plan& plan, size_t idx, ImVec2 target, ImVec2 pivot, Box& out)
 {
 	const Item& it = plan.items[idx];
 	const float w = it.size.x;
@@ -282,7 +282,7 @@ bool FindSpot(const Plan& plan, size_t idx, ImVec2 target, ImVec2 pivot, Box& ou
 	return found;
 }
 
-bool Place(Plan& plan, int idx, ImVec2 target, ImVec2 pivot)
+static bool Place(Plan& plan, int idx, ImVec2 target, ImVec2 pivot)
 {
 	if (idx < 0)
 		return false;
@@ -305,7 +305,7 @@ bool Place(Plan& plan, int idx, ImVec2 target, ImVec2 pivot)
 	return false;
 }
 
-bool PlaceExact(Plan& plan, int idx, ImVec2 corner, ImVec2 pivot)
+static bool PlaceExact(Plan& plan, int idx, ImVec2 corner, ImVec2 pivot)
 {
 	if (idx < 0)
 		return false;
@@ -330,7 +330,7 @@ bool PlaceExact(Plan& plan, int idx, ImVec2 corner, ImVec2 pivot)
 	return false;
 }
 
-int Verify(Plan& plan)
+static int Verify(Plan& plan)
 {
 	const size_t n = plan.items.size();
 	for (int pass = 0; pass < 4; ++pass)
@@ -363,7 +363,7 @@ int Verify(Plan& plan)
 	return overlaps;
 }
 
-Box ScreenZone()
+static Box ScreenZone()
 {
 	float x0 = 0.0f, y0 = 0.0f, x1 = 1920.0f, y1 = 1080.0f;
 	const ImGuiViewport* vp = ImGui::GetCurrentContext() ? ImGui::GetMainViewport() : nullptr;
@@ -383,14 +383,7 @@ Box ScreenZone()
 		ImVec2(std::floor(x1 - kMargin), std::floor(y1 - kMargin)) };
 }
 
-std::string Lower(std::string s)
-{
-	for (char& c : s)
-		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	return s;
-}
-
-std::string VisibleName(const std::string& id)
+static std::string VisibleName(const std::string& id)
 {
 	return id.substr(0, id.find("##"));
 }
@@ -401,7 +394,7 @@ struct Present
 	std::unordered_set<int>         ids;
 };
 
-void NoteAltCommand(Present& p, const std::string& cmd)
+static void NoteAltCommand(Present& p, const std::string& cmd)
 {
 	size_t start = 0;
 	while (start < cmd.size())
@@ -409,7 +402,7 @@ void NoteAltCommand(Present& p, const std::string& cmd)
 		size_t end = cmd.find('\n', start);
 		if (end == std::string::npos)
 			end = cmd.size();
-		std::string line = Lower(cmd.substr(start, end - start));
+		std::string line = mq::to_lower_copy(cmd.substr(start, end - start));
 		start = end + 1;
 		const size_t first = line.find_first_not_of(" \t");
 		if (first == std::string::npos || line.compare(first, 5, "/alt ") != 0)
@@ -429,14 +422,14 @@ void NoteAltCommand(Present& p, const std::string& cmd)
 	}
 }
 
-void NoteButton(Present& p, const HotButton& b)
+static void NoteButton(Present& p, const HotButton& b)
 {
 	if (b.Empty())
 		return;
 	if (b.timer == ButtonTimer::AA && !b.timerKey.empty())
-		p.names.insert(Lower(b.timerKey));
+		p.names.insert(mq::to_lower_copy(b.timerKey));
 	if (!b.label.empty() && (b.timer == ButtonTimer::AA || b.timer == ButtonTimer::None))
-		p.names.insert(Lower(b.label));
+		p.names.insert(mq::to_lower_copy(b.label));
 	NoteAltCommand(p, b.cmd);
 }
 
@@ -446,7 +439,7 @@ struct OwnedAA
 	std::string      name;
 };
 
-int TypeRank(int type)
+static int TypeRank(int type)
 {
 	switch (type)
 	{
@@ -457,7 +450,7 @@ int TypeRank(int type)
 	}
 }
 
-std::vector<OwnedAA> ActivatableAAs()
+static std::vector<OwnedAA> ActivatableAAs()
 {
 	std::vector<OwnedAA> out;
 	if (!pAltAdvManager || !pLocalPC || !pLocalPlayer || !pDBStr)
@@ -509,7 +502,7 @@ std::vector<OwnedAA> ActivatableAAs()
 	return out;
 }
 
-HotButton AAButton(const OwnedAA& a)
+static HotButton AAButton(const OwnedAA& a)
 {
 	HotButton b;
 	b.label = a.name;
@@ -531,7 +524,7 @@ struct BarRef
 	std::vector<int> slots;
 };
 
-std::vector<int> VisibleSlots(CHotButtonWnd* wnd)
+static std::vector<int> VisibleSlots(CHotButtonWnd* wnd)
 {
 	std::vector<int> slots;
 	for (int b = 0; b < kHotSlots; ++b)
@@ -546,7 +539,7 @@ struct AAResult
 	int left = 0;
 };
 
-AAResult FillAAs()
+static AAResult FillAAs()
 {
 	AAResult result;
 	std::vector<BarRef> shown, hidden;
@@ -572,7 +565,7 @@ AAResult FillAAs()
 
 	std::vector<OwnedAA> missing;
 	for (OwnedAA& aa : ActivatableAAs())
-		if (!present.names.count(Lower(aa.name)) && !present.ids.count(aa.ability->GroupID))
+		if (!present.names.count(mq::to_lower_copy(aa.name)) && !present.ids.count(aa.ability->GroupID))
 			missing.push_back(std::move(aa));
 	if (missing.empty())
 		return result;
@@ -618,7 +611,7 @@ AAResult FillAAs()
 	return result;
 }
 
-HotButton DiscButton(const EQ_Spell* spell)
+static HotButton DiscButton(const EQ_Spell* spell)
 {
 	HotButton b;
 	b.label = spell->Name;
@@ -630,7 +623,7 @@ HotButton DiscButton(const EQ_Spell* spell)
 	return b;
 }
 
-bool DiscPresent(const std::vector<HotButton>& set, const EQ_Spell* spell)
+static bool DiscPresent(const std::vector<HotButton>& set, const EQ_Spell* spell)
 {
 	const std::string cmd = std::string("/disc ") + spell->Name;
 	for (const HotButton& b : set)
@@ -639,7 +632,7 @@ bool DiscPresent(const std::vector<HotButton>& set, const EQ_Spell* spell)
 	return false;
 }
 
-int FillDiscs(int rowCap)
+static int FillDiscs(int rowCap)
 {
 	if (!pLocalPC)
 		return 0;
@@ -710,7 +703,7 @@ int FillDiscs(int rowCap)
 	return static_cast<int>(missing.size());
 }
 
-ImVec2 CombatSize(const Style& st)
+static ImVec2 CombatSize(const Style& st)
 {
 	const int rows = ClassInt(kCombat, "Rows", 2, 1, 12);
 	const int cols = ClassInt(kCombat, "Cols", 4, 1, 12);
@@ -733,7 +726,7 @@ ImVec2 CombatSize(const Style& st)
 	return ImVec2(std::floor(std::max(w, 320.0f * st.panel)), std::floor(std::max(h, 240.0f * st.panel)));
 }
 
-ImVec2 UnitDefault(unitframes::Window w)
+static ImVec2 UnitDefault(unitframes::Window w)
 {
 	using unitframes::Window;
 	switch (w)
@@ -749,7 +742,7 @@ ImVec2 UnitDefault(unitframes::Window w)
 	}
 }
 
-int AddWindow(Plan& plan, const std::string& id, ImVec2 base, float minScale, int tier = 0)
+static int AddWindow(Plan& plan, const std::string& id, ImVec2 base, float minScale, int tier = 0)
 {
 	Item it;
 	it.id = id;
@@ -762,7 +755,7 @@ int AddWindow(Plan& plan, const std::string& id, ImVec2 base, float minScale, in
 	return static_cast<int>(plan.items.size()) - 1;
 }
 
-int AddBar(Plan& plan, const std::string& id, int count, float cell)
+static int AddBar(Plan& plan, const std::string& id, int count, float cell)
 {
 	Item it;
 	it.id = id;
@@ -776,19 +769,19 @@ int AddBar(Plan& plan, const std::string& id, int count, float cell)
 	return static_cast<int>(plan.items.size()) - 1;
 }
 
-void SetBarColumns(Item& it, int want)
+static void SetBarColumns(Item& it, int want)
 {
 	it.columns = StableColumns(it.count, want);
 	Resize(it, 1.0f);
 }
 
-void ColumnsForWidth(Item& it, float width)
+static void ColumnsForWidth(Item& it, float width)
 {
 	const int maxCols = std::max(1, static_cast<int>((width - kBarPad * 2.0f) / it.baseCell));
 	SetBarColumns(it, std::min(it.count, maxCols));
 }
 
-void ColumnsForHeight(Item& it, float height)
+static void ColumnsForHeight(Item& it, float height)
 {
 	const int maxRows = std::max(1, static_cast<int>((height - kBarPad * 2.0f) / it.baseCell));
 	const int rows = std::min(it.count, maxRows);
@@ -801,7 +794,7 @@ struct Strip
 	float firstRow = 0.0f;
 };
 
-Strip HorizontalStrip(Plan& plan, const std::vector<int>& bars, bool bottom, float share, float avoidLeft)
+static Strip HorizontalStrip(Plan& plan, const std::vector<int>& bars, bool bottom, float share, float avoidLeft)
 {
 	Strip strip;
 	if (bars.empty())
@@ -856,7 +849,7 @@ Strip HorizontalStrip(Plan& plan, const std::vector<int>& bars, bool bottom, flo
 	return strip;
 }
 
-float VerticalStrip(Plan& plan, const std::vector<int>& bars, bool left, float y0, float y1, float inset)
+static float VerticalStrip(Plan& plan, const std::vector<int>& bars, bool left, float y0, float y1, float inset)
 {
 	if (bars.empty())
 		return 0.0f;
@@ -920,36 +913,36 @@ struct Slots
 	int unit[unitframes::kWindowCount];
 };
 
-const Box* Placed(const Plan& plan, int idx)
+static const Box* Placed(const Plan& plan, int idx)
 {
 	return idx >= 0 && plan.items[idx].placed ? &plan.items[idx].box : nullptr;
 }
 
-float TopOf(const Plan& plan, int idx, float fallback)
+static float TopOf(const Plan& plan, int idx, float fallback)
 {
 	const Box* b = Placed(plan, idx);
 	return b ? b->min.y - kGap : fallback;
 }
 
-float BottomOf(const Plan& plan, int idx, float fallback)
+static float BottomOf(const Plan& plan, int idx, float fallback)
 {
 	const Box* b = Placed(plan, idx);
 	return b ? b->max.y + kGap : fallback;
 }
 
-float LeftOf(const Plan& plan, int idx, float fallback)
+static float LeftOf(const Plan& plan, int idx, float fallback)
 {
 	const Box* b = Placed(plan, idx);
 	return b ? b->min.x - kGap : fallback;
 }
 
-float RightOf(const Plan& plan, int idx, float fallback)
+static float RightOf(const Plan& plan, int idx, float fallback)
 {
 	const Box* b = Placed(plan, idx);
 	return b ? b->max.x + kGap : fallback;
 }
 
-void ArrangeCenter(Plan& plan, const Slots& s, const Box& in)
+static void ArrangeCenter(Plan& plan, const Slots& s, const Box& in)
 {
 	using unitframes::Window;
 	const float cx = std::floor((in.min.x + in.max.x) * 0.5f);
@@ -977,7 +970,7 @@ void ArrangeCenter(Plan& plan, const Slots& s, const Box& in)
 	Place(plan, raid, ImVec2(in.min.x, in.min.y), ImVec2(0.0f, 0.0f));
 }
 
-void ArrangeClassic(Plan& plan, const Slots& s, const Box& in)
+static void ArrangeClassic(Plan& plan, const Slots& s, const Box& in)
 {
 	using unitframes::Window;
 	const float cx = std::floor((in.min.x + in.max.x) * 0.5f);
@@ -1005,7 +998,7 @@ void ArrangeClassic(Plan& plan, const Slots& s, const Box& in)
 		Place(plan, s.actions, ImVec2(LeftOf(plan, s.combat, in.max.x), in.max.y), ImVec2(1.0f, 1.0f));
 }
 
-void ArrangePanels(Plan& plan, const Slots& s, const Box& in)
+static void ArrangePanels(Plan& plan, const Slots& s, const Box& in)
 {
 	const float cx = std::floor((in.min.x + in.max.x) * 0.5f);
 	const float cy = std::floor((in.min.y + in.max.y) * 0.5f);
@@ -1029,7 +1022,7 @@ struct PanelDef
 	ImVec2      size;
 };
 
-constexpr PanelDef kPanels[] = {
+static constexpr PanelDef kPanels[] = {
 	{ Skin::SpellBook, "Spell Book##eqgfx", ImVec2(360.0f, 480.0f) },
 	{ Skin::Inventory, "Inventory##eqgfx", ImVec2(360.0f, 560.0f) },
 	{ Skin::AltAbilities, "Alternate Abilities##eqgfx", ImVec2(460.0f, 480.0f) },
@@ -1038,7 +1031,7 @@ constexpr PanelDef kPanels[] = {
 	{ Skin::Mercenary, "Mercenary##eqgfx", ImVec2(300.0f, 260.0f) },
 };
 
-int* PanelSlot(Slots& s, Skin skin)
+static int* PanelSlot(Slots& s, Skin skin)
 {
 	switch (skin)
 	{
@@ -1052,7 +1045,7 @@ int* PanelSlot(Slots& s, Skin skin)
 	}
 }
 
-json& ObjectAt(json& parent, const char* key)
+static json& ObjectAt(json& parent, const char* key)
 {
 	json& node = parent[key];
 	if (!node.is_object())
@@ -1060,13 +1053,13 @@ json& ObjectAt(json& parent, const char* key)
 	return node;
 }
 
-void WriteWindow(const Item& it)
+static void WriteWindow(const Item& it)
 {
 	ObjectAt(ProfileRoot(), "Windows")[it.id] = json::array({ static_cast<int>(it.box.min.x),
 		static_cast<int>(it.box.min.y), static_cast<int>(it.box.W()), static_cast<int>(it.box.H()) });
 }
 
-void WriteBar(const Item& it)
+static void WriteBar(const Item& it)
 {
 	json& l = ObjectAt(ObjectAt(ProfileRoot(), "Layout"), it.id.c_str());
 	l["size"] = it.cell;
@@ -1081,7 +1074,7 @@ struct Outcome
 	std::vector<std::string> unplaced;
 };
 
-float UnitContentWidth(unitframes::Window w, const Style& st)
+static float UnitContentWidth(unitframes::Window w, const Style& st)
 {
 	if (w == unitframes::Window::Group)
 		return kGroupWidth * st.unitScale;
@@ -1100,7 +1093,7 @@ struct BuffPlan
 	float reserve = 0.0f;
 };
 
-BuffPlan BuffsFor(unitframes::Window w, const Style& st)
+static BuffPlan BuffsFor(unitframes::Window w, const Style& st)
 {
 	using unitframes::Window;
 	BuffPlan b;
@@ -1136,7 +1129,7 @@ BuffPlan BuffsFor(unitframes::Window w, const Style& st)
 	return b;
 }
 
-int UnitAuxBars(unitframes::Window w)
+static int UnitAuxBars(unitframes::Window w)
 {
 	using unitframes::Window;
 	switch (w)
@@ -1151,23 +1144,23 @@ int UnitAuxBars(unitframes::Window w)
 	}
 }
 
-int UnitTier(unitframes::Window w)
+static int UnitTier(unitframes::Window w)
 {
 	using unitframes::Window;
 	return (w == Window::Focus || w == Window::Raid) ? 1 : 0;
 }
 
-int UnitMembers(unitframes::Window w)
+static int UnitMembers(unitframes::Window w)
 {
 	return w == unitframes::Window::Group ? 6 : 1;
 }
 
-float UnitBarHeight(unitframes::Window w, const Style& st)
+static float UnitBarHeight(unitframes::Window w, const Style& st)
 {
 	return std::max(std::floor((w == unitframes::Window::Group ? 16.0f : 18.0f) * st.unitScale), 6.0f);
 }
 
-float UnitRowHeight(unitframes::Window w, const Style& st, const unitframes::WindowSettings& cfg)
+static float UnitRowHeight(unitframes::Window w, const Style& st, const unitframes::WindowSettings& cfg)
 {
 	const float aux = std::max(2.0f, std::floor(4.0f * st.unitScale)) + 1.0f;
 	float row = UnitBarHeight(w, st) + static_cast<float>(UnitAuxBars(w)) * aux;
@@ -1176,7 +1169,7 @@ float UnitRowHeight(unitframes::Window w, const Style& st, const unitframes::Win
 	return row;
 }
 
-ImVec2 UnitPlanSize(unitframes::Window w, const Style& st, const BuffPlan& b,
+static ImVec2 UnitPlanSize(unitframes::Window w, const Style& st, const BuffPlan& b,
 	const unitframes::WindowSettings& cfg)
 {
 	using unitframes::Window;
@@ -1221,7 +1214,7 @@ ImVec2 UnitPlanSize(unitframes::Window w, const Style& st, const BuffPlan& b,
 	return size;
 }
 
-void ApplyBuffDefaults(unitframes::Window w, unitframes::WindowSettings& cfg, const Style& st, float content)
+static void ApplyBuffDefaults(unitframes::Window w, unitframes::WindowSettings& cfg, const Style& st, float content)
 {
 	const BuffPlan b = BuffsFor(w, st);
 	cfg.buffs.iconSize = b.iconSize;
@@ -1238,7 +1231,7 @@ void ApplyBuffDefaults(unitframes::Window w, unitframes::WindowSettings& cfg, co
 	cfg.buffs.perRow = std::clamp(static_cast<int>((width + b.spacing) / (b.iconSize + b.spacing)), 4, 32);
 }
 
-Plan PlanLayout(const Style& st, BarSide side, float barScale, Slots& s)
+static Plan PlanLayout(const Style& st, BarSide side, float barScale, Slots& s)
 {
 	Plan plan;
 	plan.zone = ScreenZone();
@@ -1374,7 +1367,7 @@ Plan PlanLayout(const Style& st, BarSide side, float barScale, Slots& s)
 	return plan;
 }
 
-int Unplaced(const Plan& plan, int tier)
+static int Unplaced(const Plan& plan, int tier)
 {
 	int n = 0;
 	for (const Item& it : plan.items)
@@ -1383,7 +1376,7 @@ int Unplaced(const Plan& plan, int tier)
 	return n;
 }
 
-float OverlapArea(const Plan& plan, size_t idx, const Box& b, int tier)
+static float OverlapArea(const Plan& plan, size_t idx, const Box& b, int tier)
 {
 	float area = 0.0f;
 	for (size_t j = 0; j < plan.items.size(); ++j)
@@ -1399,7 +1392,7 @@ float OverlapArea(const Plan& plan, size_t idx, const Box& b, int tier)
 	return area;
 }
 
-void PlaceAnyway(Plan& plan, size_t idx)
+static void PlaceAnyway(Plan& plan, size_t idx)
 {
 	Item& it = plan.items[idx];
 	if (it.placed)
@@ -1445,7 +1438,7 @@ void PlaceAnyway(Plan& plan, size_t idx)
 	it.placed = true;
 }
 
-Outcome LayOut(const Style& st, BarSide side)
+static Outcome LayOut(const Style& st, BarSide side)
 {
 	Slots s;
 	Plan plan;
@@ -1529,7 +1522,7 @@ Outcome LayOut(const Style& st, BarSide side)
 	return out;
 }
 
-bool PetClass()
+static bool PetClass()
 {
 	const PlayerClient* me = pLocalPlayer.get();
 	if (!me)
@@ -1547,7 +1540,7 @@ bool PetClass()
 	}
 }
 
-void ShowPetWindowForClass()
+static void ShowPetWindowForClass()
 {
 	if (!PetClass())
 		return;
@@ -1556,13 +1549,13 @@ void ShowPetWindowForClass()
 	pet.ApplyThemeDefaults();
 }
 
-void Usage()
+static void Usage()
 {
 	WriteChatf("\ag[MQEQGFX]\ax usage: /eqgfx ui theme <big|small|optimal> [left|right|bottom|top|surround] "
 		"[size=small|medium|large] [scale=1.0] [bars=1.0] [gems=1.0] [chat=1.0] [panels=1.0] [units=1.0] [nobuttons]");
 }
 
-const char* TokenValue(const char* arg, const char* name)
+static const char* TokenValue(const char* arg, const char* name)
 {
 	const size_t n = std::strlen(name);
 	if (!ci_starts_with(arg, name) || arg[n] != '=' || !arg[n + 1])
@@ -1570,7 +1563,7 @@ const char* TokenValue(const char* arg, const char* name)
 	return arg + n + 1;
 }
 
-bool ReadScaleToken(const char* arg, ThemeScale& sc)
+static bool ReadScaleToken(const char* arg, ThemeScale& sc)
 {
 	struct Field
 	{
@@ -1589,8 +1582,6 @@ bool ReadScaleToken(const char* arg, ThemeScale& sc)
 		}
 	return false;
 }
-
-} // namespace
 
 const char* ThemeName(Theme theme)
 {

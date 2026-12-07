@@ -28,6 +28,7 @@ Most of these settings are also in the MacroQuest settings window under plugins/
 | Option | Description |
 |--------|-------------|
 | *(none)* | Print status: build, screen size, draw counters, active highlights, GPU effect state and whether the cast feed is available. |
+| `status` | Same as no arguments. |
 | `help` | List every subcommand. `?` is an alias. |
 | `options [off]` | Open (or close) the plugin options window. `opts` is an alias. |
 | `debug [on\|off]` | Toggle the test panel: feature toggles, live statistics and previews of every spell look, class animation and effect form. |
@@ -51,14 +52,15 @@ See [Unit frames](unit-frames.md) for a full description.
 | `cast [<window>]` | Cast the hotkey rotation of the window under the mouse (or the named window) at the hovered unit. Bind this to a key. |
 | `focus` | Set your focus (secondary target) to your current target. |
 | `focus <name>` | Set your focus by spawn name. |
-| `focus clear` | Clear your focus. |
+| `focus clear` | Clear your focus. `off` is an alias. |
 | `focus target` | Target your focus. |
 | `focus marker` | Toggle the ring drawn under your focus. |
 | `focus window` | Toggle the focus window. |
-| `frames [on\|off]` | Show, hide or toggle the group window. |
+| `frames [on\|off\|toggle]` | Show, hide or toggle the group window. |
 | `frames raid` | Toggle the raid window. |
 | `frames worldhover` | Toggle whether pointing at a spawn in the 3D world sets the hover unit. |
 | `frames fallback` | Toggle whether `/eqgfx cast` falls back to your focus, then your target, when nothing is hovered. |
+| `frames probe` | Toggle the buff probe: to show buffs on units you have never targeted, the plugin sends the server a target notification for the unit and then one for your real target. Your own target never changes, but the server briefly sees another one. Only available when eqlib has the `TargetNotifyPacket_x` offset for the client. |
 | `xtarget [on\|off]` | Show, hide or toggle the extended target window. |
 | `units` | Print focus, hover unit, targeting options and the number of live cast bars. |
 
@@ -82,6 +84,7 @@ See [Unit frames](unit-frames.md) for a full description.
 | `spells why <spell>` | Show which look a spell gets and why. Takes a spell ID or name. |
 | `spells test <spell>` | Play a spell's animation from you at your target. |
 | `spells clear` | Stop every running spell animation. |
+| `spells raise [<1-5>]` | Preview the summoning animation: that many figures (1 by default) rise from the ground around you. |
 
 `spellfx` is an alias of `spells`.
 
@@ -100,6 +103,15 @@ See [Unit frames](unit-frames.md) for a full description.
 | `highlight [<color>] [tint\|ambient\|both]` | Recolor your target's 3D model. `<color>` is `0xAARRGGBB` (red by default); the mode defaults to `tint`. |
 | `highlight off` | Remove the highlight from your target. |
 | `highlight clear` | Remove every highlight. |
+| `blood [on\|off\|toggle]` | Blood on melee and spell hits, leaving stains on the ground (on by default). No argument toggles. Not drawn at Low effects quality. |
+| `blood amount <0.25-3>` | How much blood each hit produces. |
+| `blood distance <50-1000>` | Distance beyond which stains are cleaned up. |
+| `blood status` | Print the blood settings. |
+| `demon on\|off` | Inner demon: while auto attack or auto fire is on, a huge class avatar tears out of you and fights (off by default). |
+| `demon test` | Show the demon for a few seconds without fighting. |
+| `demon scale <0.5-2>` | Size of the demon. |
+| `demon status` | Print the demon's state. `/eqgfx demon` alone does the same. |
+| `bones` | Print the bones and attachment points found on your target's model (or yours, with no target). |
 
 ### Stock windows
 
@@ -111,11 +123,20 @@ See [Stock windows](native-ui.md).
 | `ui <window> [on\|off]` | Replace a stock window with the plugin's version, restore it, or toggle. The window must exist. |
 | `ui all [on\|off]` | Replace or restore every listed window. |
 | `ui native [on\|off]` | Keep EverQuest drawing replaced windows underneath, to check alignment. |
+| `ui mirror [on\|off]` | Turn Mirror UI on, off, or toggle it. See [Mirror UI](native-ui.md#mirror-ui). |
+| `ui mirror list` | List the windows Mirror UI draws, and why the others are left to the game. |
+| `ui mapdebug [on\|off]` | Toggle the map diagnostics of Mirror UI and print the map status. |
+| `ui hits [clear]` | List top-level windows marked click-through and whether the plugin still wants them that way; `clear` removes the marks the plugin no longer needs. |
+| `ui theme <big\|small\|optimal> [<side>] [size=<size>] [<part>=<scale>] [nobuttons]` | Arrange the whole UI for your screen. See [Themes](native-ui.md#themes). |
+| `ui missing on\|off` | Show missing buffs instead of buff icons in the player, target and focus windows. |
+| `ui missing add <buff>` | Add a buff to the missing-buff list. |
+| `ui missing add <label>=<buff>, <buff>, ...` | Add a line that counts as present when any of the listed buffs is. |
 | `ui layout list` | List saved layouts. |
 | `ui layout save <name>` | Save the current window layout, unit frames and replaced windows as a named layout. |
 | `ui layout savebuttons <name>` | As `save`, including hot buttons and button sets. |
 | `ui layout load <name>` | Load a saved layout. |
 | `ui layout delete <name>` | Delete a saved layout. |
+| `ui layout deletebackups` | Delete every `before theme ...` layout that `ui theme` saved. |
 
 ### Performance
 
@@ -153,5 +174,8 @@ See [Stock windows](native-ui.md).
 /eqgfx highlight 0xFF40FF40 both
 /eqgfx ui CastSpellWnd on
 /eqgfx ui layout save raid
+/eqgfx ui theme optimal bottom size=large chat=0.9
+/eqgfx ui missing add Symbol=Unity of Gezat, Symbol of Gezat
+/eqgfx blood amount 0.5
 /eqgfx animlod on
 ```

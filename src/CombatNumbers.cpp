@@ -11,6 +11,8 @@
 #include <cstring>
 #include <iterator>
 
+namespace eqgfx {
+
 std::mutex               s_dmgMutex;
 std::vector<DamageEvent> s_dmgEvents;
 std::atomic<bool>        s_dmgDebug{ false };
@@ -53,9 +55,7 @@ const DamageFlagName kHealFlagNames[] = {
 };
 const size_t kHealFlagNameCount = std::size(kHealFlagNames);
 
-namespace {
-
-void PushDamageEvent(const DamageEvent& ev)
+static void PushDamageEvent(const DamageEvent& ev)
 {
 	std::scoped_lock lock(s_dmgMutex);
 	if (s_dmgEvents.size() >= kMaxDamageEvents)
@@ -63,7 +63,7 @@ void PushDamageEvent(const DamageEvent& ev)
 	s_dmgEvents.push_back(ev);
 }
 
-void AppendFlagTags(char* out, size_t outSize, uint32_t flags, const DamageFlagName* names, size_t count)
+static void AppendFlagTags(char* out, size_t outSize, uint32_t flags, const DamageFlagName* names, size_t count)
 {
 	for (size_t i = 0; i < count; ++i)
 	{
@@ -75,7 +75,7 @@ void AppendFlagTags(char* out, size_t outSize, uint32_t flags, const DamageFlagN
 	}
 }
 
-uint32_t NowMs()
+static uint32_t NowMs()
 {
 	CDisplay* display = pDisplay.get();
 	return display ? display->TimeStamp : 0;
@@ -94,14 +94,14 @@ struct SpellBinding
 	uint32_t anchorMs;
 };
 
-constexpr size_t   kMaxBindings = 256;
-constexpr uint32_t kBindingMaxAgeMs = 20 * 60 * 1000;
-constexpr uint32_t kDotTickMs = 6000;
+static constexpr size_t   kMaxBindings = 256;
+static constexpr uint32_t kBindingMaxAgeMs = 20 * 60 * 1000;
+static constexpr uint32_t kDotTickMs = 6000;
 
-std::vector<SpellBinding> s_bindings;
-std::atomic<size_t>       s_bindingCount{ 0 };
+static std::vector<SpellBinding> s_bindings;
+static std::atomic<size_t>       s_bindingCount{ 0 };
 
-void MobNameKey(const char* name, char* out, size_t outSize)
+static void MobNameKey(const char* name, char* out, size_t outSize)
 {
 	size_t n = 0;
 	for (const char* c = name ? name : ""; *c && n + 1 < outSize; ++c)
@@ -116,7 +116,7 @@ void MobNameKey(const char* name, char* out, size_t outSize)
 	out[n] = 0;
 }
 
-void SpellKey(const char* name, char* out, size_t outSize)
+static void SpellKey(const char* name, char* out, size_t outSize)
 {
 	char stripped[64];
 	strncpy_s(stripped, sizeof(stripped), name ? name : "", _TRUNCATE);
@@ -133,7 +133,7 @@ void SpellKey(const char* name, char* out, size_t outSize)
 	out[n] = 0;
 }
 
-void BindSpellLanding(int casterId, int targetId, int spellId)
+static void BindSpellLanding(int casterId, int targetId, int spellId)
 {
 	if (spellId <= 0 || targetId <= 0) return;
 
@@ -175,7 +175,7 @@ void BindSpellLanding(int casterId, int targetId, int spellId)
 	}
 }
 
-void RecordHitEvent(const EQSuccessfulHit& hit)
+static void RecordHitEvent(const EQSuccessfulHit& hit)
 {
 	if (s_dmgDebug.load(std::memory_order_relaxed))
 	{
@@ -199,7 +199,7 @@ void RecordHitEvent(const EQSuccessfulHit& hit)
 			(hit.Flags & SuccessfulHitFlag_Critical) != 0);
 }
 
-void RecordHealEvent(const EQSuccessfulHeal& heal)
+static void RecordHealEvent(const EQSuccessfulHeal& heal)
 {
 	if (s_dmgDebug.load(std::memory_order_relaxed))
 	{
@@ -216,7 +216,7 @@ void RecordHealEvent(const EQSuccessfulHeal& heal)
 		SpellFxNoteLanded(heal.HealerID, heal.HealedID, heal.SpellID, true);
 }
 
-void DumpRawReport(const char* tag, const uint8_t* p, size_t n)
+static void DumpRawReport(const char* tag, const uint8_t* p, size_t n)
 {
 	if (!s_dmgDebug.load(std::memory_order_relaxed) || !p) return;
 	char hex[3 * 0x30 + 1] = { 0 };
@@ -226,14 +226,10 @@ void DumpRawReport(const char* tag, const uint8_t* p, size_t n)
 	WriteChatf("\ag[MQEQGFX]\ax \ay%s raw\ax: %s", tag, hex);
 }
 
-} // namespace
+static constexpr int kTokenDamageIds[] = { 12956, 12954, 9072, 13327 };
+static int s_tokenCallbackIds[std::size(kTokenDamageIds)] = {};
 
-namespace {
-
-constexpr int kTokenDamageIds[] = { 12956, 12954, 9072, 13327 };
-int s_tokenCallbackIds[std::size(kTokenDamageIds)] = {};
-
-int TokenAmount(const std::string& token)
+static int TokenAmount(const std::string& token)
 {
 	long long value = 0;
 	for (const char* c = token.c_str(); *c; ++c)
@@ -249,7 +245,7 @@ struct TickMatch
 	int spellId;
 };
 
-bool ResolveTickTarget(const char* name, int spellId, const char* spellName, int casterId, TickMatch& out)
+static bool ResolveTickTarget(const char* name, int spellId, const char* spellName, int casterId, TickMatch& out)
 {
 	if (!name || !*name || !spellName || !*spellName) return false;
 
@@ -315,7 +311,7 @@ bool ResolveTickTarget(const char* name, int spellId, const char* spellName, int
 	}
 }
 
-void OnTokenDamage(const mq::TokenTextParam& param)
+static void OnTokenDamage(const mq::TokenTextParam& param)
 {
 	int targetIdx = -1;
 	int damageIdx = 0;
@@ -396,8 +392,6 @@ void OnTokenDamage(const mq::TokenTextParam& param)
 	PushDamageEvent(ev);
 }
 
-} // namespace
-
 int ParseSpellToken(const char* token, std::string& name)
 {
 	int spellId = 0;
@@ -419,8 +413,6 @@ int ParseSpellToken(const char* token, std::string& name)
 	return spellId;
 }
 
-namespace {
-
 class PlayerHitHook
 {
 public:
@@ -440,10 +432,8 @@ public:
 	}
 };
 
-uintptr_t s_hitDetourAddr = 0;
-bool      s_hitScanned = false;
-
-} // namespace
+static uintptr_t s_hitDetourAddr = 0;
+static bool      s_hitScanned = false;
 
 void InstallTokenDamageTap()
 {
@@ -484,8 +474,6 @@ void RemoveTokenDamageTap()
 
 #if defined(CEverQuest__ReportSuccessfulHit_x) && defined(CEverQuest__ReportSuccessfulHeal_x)
 
-namespace {
-
 class CEverQuestDmgHook
 {
 public:
@@ -512,11 +500,9 @@ public:
 	}
 };
 
-uintptr_t s_dmgHitAddr = 0;
-uintptr_t s_dmgHealAddr = 0;
-bool      s_dmgTapFailed = false;
-
-} // namespace
+static uintptr_t s_dmgHitAddr = 0;
+static uintptr_t s_dmgHealAddr = 0;
+static bool      s_dmgTapFailed = false;
 
 void InstallDamageTap()
 {
@@ -554,3 +540,5 @@ void RemoveDamageTap()
 void InstallDamageTap() {}
 void RemoveDamageTap() {}
 #endif
+
+} // namespace eqgfx

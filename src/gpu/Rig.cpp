@@ -10,16 +10,14 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
-std::string Upper(std::string s)
+static std::string Upper(std::string s)
 {
 	for (char& c : s)
 		c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
 	return s;
 }
 
-void QuatMat(const float q[4], float R[9])
+static void QuatMat(const float q[4], float R[9])
 {
 	const float x = q[0], y = q[1], z = q[2], w = q[3];
 	R[0] = 1 - 2 * (y * y + z * z); R[1] = 2 * (x * y - z * w);     R[2] = 2 * (x * z + y * w);
@@ -27,20 +25,20 @@ void QuatMat(const float q[4], float R[9])
 	R[6] = 2 * (x * z - y * w);     R[7] = 2 * (y * z + x * w);     R[8] = 1 - 2 * (x * x + y * y);
 }
 
-void Mul3(const float* A, const float* B, float* o)
+static void Mul3(const float* A, const float* B, float* o)
 {
 	for (int i = 0; i < 3; ++i)
 		for (int j = 0; j < 3; ++j)
 			o[i * 3 + j] = A[i * 3 + 0] * B[0 * 3 + j] + A[i * 3 + 1] * B[1 * 3 + j] + A[i * 3 + 2] * B[2 * 3 + j];
 }
 
-void Vec3(const float* A, const float* v, float* o)
+static void Vec3(const float* A, const float* v, float* o)
 {
 	for (int i = 0; i < 3; ++i)
 		o[i] = A[i * 3 + 0] * v[0] + A[i * 3 + 1] * v[1] + A[i * 3 + 2] * v[2];
 }
 
-bool SampleQuat(const wld::Animation* an, size_t bone, float frame, float q[4], float t[3])
+static bool SampleQuat(const wld::Animation* an, size_t bone, float frame, float q[4], float t[3])
 {
 	if (!an || bone >= an->bones.size() || an->bones[bone].empty())
 		return false;
@@ -61,7 +59,7 @@ bool SampleQuat(const wld::Animation* an, size_t bone, float frame, float q[4], 
 	return true;
 }
 
-void Normalize(float q[4])
+static void Normalize(float q[4])
 {
 	float len = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
 	len = len > 0.0f ? 1.0f / std::sqrt(len) : 1.0f;
@@ -69,7 +67,7 @@ void Normalize(float q[4])
 		q[c] *= len;
 }
 
-void Place(const Rig& rig, const RigPlacement& at, const float m[3], float out[3], bool point)
+static void Place(const Rig& rig, const RigPlacement& at, const float m[3], float out[3], bool point)
 {
 	const float s = at.scale;
 	const float cy = std::cos(at.yaw), sy = std::sin(at.yaw);
@@ -85,8 +83,6 @@ void Place(const Rig& rig, const RigPlacement& at, const float m[3], float out[3
 	out[1] = ex + (point ? at.y : 0.0f);
 	out[2] = pz + (point ? at.z : 0.0f);
 }
-
-} // namespace
 
 const wld::Animation* Rig::Find(const std::string& c) const
 {

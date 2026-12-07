@@ -1,12 +1,10 @@
 #include "../../MQEQGFX.h"
 
-namespace {
+namespace eqgfx {
 
-ParticleGpuStats s_counting;
-ParticleGpuStats s_last;
-ParticleGpuStats s_total;
-
-} // namespace
+static ParticleGpuStats s_counting;
+static ParticleGpuStats s_last;
+static ParticleGpuStats s_total;
 
 void NoteParticleGpuFrame(bool gated, const char* ungatedReason)
 {
@@ -38,3 +36,5 @@ void SampleParticleGpuStats()
 }
 
 ParticleGpuStats GetParticleGpuStats() { return s_last; }
+
+} // namespace eqgfx

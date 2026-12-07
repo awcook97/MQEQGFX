@@ -12,11 +12,9 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
+static bool s_shown = false;
 
-bool s_shown = false;
-
-void DrawWindowList()
+static void DrawWindowList()
 {
 	bool dirty = false;
 
@@ -109,7 +107,7 @@ void DrawWindowList()
 		MarkSettingsDirty();
 }
 
-void DrawTargeting()
+static void DrawTargeting()
 {
 	UnitOptions o = GetUnitOptions();
 	bool changed = false;
@@ -138,7 +136,7 @@ void DrawTargeting()
 		SetUnitOptions(o);
 }
 
-void DrawWorldEffects()
+static void DrawWorldEffects()
 {
 	GfxOptions o = GetGfxOptions();
 	bool changed = false;
@@ -171,7 +169,7 @@ void DrawWorldEffects()
 		SetGfxOptions(o);
 }
 
-void DrawPerformance()
+static void DrawPerformance()
 {
 	eqgfx::perf::DrawPerformanceOptions();
 	ImGui::SeparatorText("batching, lod and particles");
@@ -237,7 +235,7 @@ void DrawPerformance()
 		ShowDebugWindow(!DebugWindowShown());
 }
 
-void DrawQualityPresets()
+static void DrawQualityPresets()
 {
 	static int s_preset = QualityPresetCount() - 1;
 
@@ -264,7 +262,7 @@ void DrawQualityPresets()
 	ImGui::TextDisabled("every mode shares the same performance, targeting and unit frame settings");
 }
 
-void DrawOptionSections()
+static void DrawOptionSections()
 {
 	if (ImGui::CollapsingHeader("Set to defaults", ImGuiTreeNodeFlags_DefaultOpen))
 	{
@@ -332,8 +330,6 @@ void DrawOptionSections()
 		ImGui::PopID();
 	}
 }
-
-} // namespace
 
 void ShowPluginOptions(bool on) { s_shown = on; }
 bool PluginOptionsShown()       { return s_shown; }

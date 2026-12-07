@@ -3,6 +3,7 @@ project(MQEQGFX)
 
 add_library(MQEQGFX SHARED
     src/MQEQGFX.cpp
+    src/PerfOptions.cpp
     src/CombatNumbers.cpp
     src/Models.cpp
     src/Spells.cpp

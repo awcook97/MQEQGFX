@@ -1,6 +1,7 @@
 #include "LineFX.h"
 #include "Glyphs.h"
 #include "../PerfStats.h"
+#include "StateGuard.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -17,13 +18,10 @@
 
 namespace eqgfx::gpu {
 
+static constexpr uint32_t kVertsPerSeg = 6;
+static constexpr double   kTimeWrap = 16384.0;
+
 namespace {
-
-template <class T> void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
-constexpr uint32_t kVertsPerSeg = 6;
-constexpr double   kTimeWrap = 16384.0;
-
 struct CB
 {
 	float viewProj[16];
@@ -39,21 +37,22 @@ struct CB
 	float quality;
 	float pad;
 };
+}
 static_assert(sizeof(CB) == 144, "CB must match the HLSL cbuffer");
 
-constexpr int      kBuckets = 8;
-constexpr uint32_t kSmallSegs = 32;
+static constexpr int      kBuckets = 8;
+static constexpr uint32_t kSmallSegs = 32;
 
-std::atomic<int> s_quality{ FxQuality_High };
+static std::atomic<int> s_quality{ FxQuality_High };
 
-uint32_t SegsDrawn(const FxInstance& ix)
+static uint32_t SegsDrawn(const FxInstance& ix)
 {
 	if (ix.form == FxForm_Rect)
 		return 1;
 	return std::clamp(ix.segments, 1u, kMaxSegsPerInstance);
 }
 
-int BucketOf(const FxInstance& ix)
+static int BucketOf(const FxInstance& ix)
 {
 	const bool additive = (ix.flags & FxFlag_Additive) != 0;
 	const bool noDepth  = (ix.flags & (FxFlag_NoDepth | FxFlag_ScreenSpace)) != 0;
@@ -61,26 +60,26 @@ int BucketOf(const FxInstance& ix)
 	return blend * 2 + (SegsDrawn(ix) > kSmallSegs ? 1 : 0);
 }
 
-bool Tessellates(uint32_t form)
+static bool Tessellates(uint32_t form)
 {
 	return form == FxForm_Ring || form == FxForm_Helix || form == FxForm_Flame || form == FxForm_Vines
 		|| form == FxForm_Vortex || form == FxForm_Bolt;
 }
 
-constexpr const char* kFormNames[] = {
+static constexpr const char* kFormNames[] = {
 	"ring", "helix", "orbit", "polygon", "bloom", "spire", "lattice", "segment", "rect",
 	"flame", "vines", "thorns", "glyph", "wings", "lightning", "bolt", "rain", "sparkle",
 	"rune", "vortex", "dome", "crystal", "drain", "bubbles", "wind", "burst", "cracks",
 };
 static_assert(sizeof(kFormNames) / sizeof(kFormNames[0]) == FxForm_Count);
 
-bool UsesEndPoint(uint32_t form)
+static bool UsesEndPoint(uint32_t form)
 {
 	return form == FxForm_Segment || form == FxForm_Lightning || form == FxForm_Bolt
 		|| form == FxForm_Drain || form == FxForm_Rect;
 }
 
-bool AllFinite(const float* v, size_t n)
+static bool AllFinite(const float* v, size_t n)
 {
 	for (size_t i = 0; i < n; ++i)
 		if (!std::isfinite(v[i]))
@@ -88,10 +87,10 @@ bool AllFinite(const float* v, size_t n)
 	return true;
 }
 
-constexpr float kWorldLimit = 1.0e5f;
-constexpr float kOriginKeep = 100.0f;
+static constexpr float kWorldLimit = 1.0e5f;
+static constexpr float kOriginKeep = 100.0f;
 
-const char* RejectReason(const FxInstance& ix)
+static const char* RejectReason(const FxInstance& ix)
 {
 	const float scalars[] = { ix.radius, ix.height, ix.phase, ix.speed, ix.tilt, ix.width,
 		ix.p0, ix.p1, ix.p2, ix.p3, ix.p4, ix.p5, ix.yaw, ix.birth, ix.life };
@@ -118,7 +117,7 @@ const char* RejectReason(const FxInstance& ix)
 	return nullptr;
 }
 
-const char* kShader = R"HLSL(
+static const char* kShader = R"HLSL(
 cbuffer CB : register(b0)
 {
     row_major float4x4 gViewProj;
@@ -1043,8 +1042,6 @@ float4 PSMain(VSOut i) : SV_TARGET
 }
 )HLSL";
 
-} // namespace
-
 LineFX::~LineFX() { ReleaseAll(); }
 
 void LineFX::ReleaseAll()
@@ -1056,19 +1053,17 @@ void LineFX::ReleaseAll()
 
 void LineFX::ReleaseDeviceObjects()
 {
-	Rel(m_vs); Rel(m_ps); Rel(m_cb);
-	Rel(m_instSrv); Rel(m_instBuf);
+	SafeRelease(m_vs); SafeRelease(m_ps); SafeRelease(m_cb);
+	SafeRelease(m_instSrv); SafeRelease(m_instBuf);
 	m_instCap = 0;
-	Rel(m_blendAlpha); Rel(m_blendAdd);
-	Rel(m_dssTest); Rel(m_dssNone); Rel(m_raster);
-	Rel(m_ctx);
+	SafeRelease(m_blendAlpha); SafeRelease(m_blendAdd);
+	SafeRelease(m_dssTest); SafeRelease(m_dssNone); SafeRelease(m_raster);
+	SafeRelease(m_ctx);
 	m_device = nullptr;
 	m_ready = false;
 }
 
-namespace {
-
-uint64_t Fnv1a(const std::string& text)
+static uint64_t Fnv1a(const std::string& text)
 {
 	uint64_t h = 1469598103934665603ull;
 	for (unsigned char c : text)
@@ -1076,12 +1071,12 @@ uint64_t Fnv1a(const std::string& text)
 	return h;
 }
 
-std::string EffectSource()
+static std::string EffectSource()
 {
 	return GlyphHlsl() + kShader;
 }
 
-bool Compile(const std::string& src, const char* entry, const char* target, std::string& code, std::string& error)
+static bool Compile(const std::string& src, const char* entry, const char* target, std::string& code, std::string& error)
 {
 	ID3DBlob* blob = nullptr;
 	ID3DBlob* err = nullptr;
@@ -1094,14 +1089,12 @@ bool Compile(const std::string& src, const char* entry, const char* target, std:
 		const char* msg = err ? static_cast<const char*>(err->GetBufferPointer()) : nullptr;
 		error = std::string(entry) + ": " + (msg ? std::string(msg).substr(0, 200) : std::string("compile failed"));
 	}
-	Rel(blob);
-	Rel(err);
+	SafeRelease(blob);
+	SafeRelease(err);
 	return ok;
 }
 
-constexpr uint32_t kCacheMagic = 0x58464645;
-
-} // namespace
+static constexpr uint32_t kCacheMagic = 0x58464645;
 
 bool LineFX::LoadCache(uint64_t hash)
 {
@@ -1181,8 +1174,8 @@ bool LineFX::CreateShaders()
 		&& SUCCEEDED(m_device->CreatePixelShader(m_psCode.data(), m_psCode.size(), nullptr, &m_ps));
 	if (!ok)
 	{
-		Rel(m_vs);
-		Rel(m_ps);
+		SafeRelease(m_vs);
+		SafeRelease(m_ps);
 		m_error = "shader object creation failed";
 	}
 	return ok;
@@ -1190,7 +1183,7 @@ bool LineFX::CreateShaders()
 
 bool LineFX::CreateBuffers()
 {
-	Rel(m_cb);
+	SafeRelease(m_cb);
 	D3D11_BUFFER_DESC cbd = {};
 	cbd.ByteWidth = sizeof(CB);
 	cbd.Usage = D3D11_USAGE_DYNAMIC;
@@ -1212,8 +1205,8 @@ bool LineFX::EnsureInstanceCapacity(uint32_t count)
 	while (cap < count)
 		cap *= 2;
 	cap = std::min(cap, kMaxInstances);
-	Rel(m_instSrv);
-	Rel(m_instBuf);
+	SafeRelease(m_instSrv);
+	SafeRelease(m_instBuf);
 	m_instCap = 0;
 
 	D3D11_BUFFER_DESC ibd = {};
@@ -1245,8 +1238,8 @@ bool LineFX::EnsureInstanceCapacity(uint32_t count)
 
 bool LineFX::CreateStates()
 {
-	Rel(m_blendAlpha); Rel(m_blendAdd);
-	Rel(m_dssTest); Rel(m_dssNone); Rel(m_raster);
+	SafeRelease(m_blendAlpha); SafeRelease(m_blendAdd);
+	SafeRelease(m_dssTest); SafeRelease(m_dssNone); SafeRelease(m_raster);
 	D3D11_BLEND_DESC bd = {};
 	bd.RenderTarget[0].BlendEnable = TRUE;
 	bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
@@ -1550,8 +1543,8 @@ void LineFX::Render(const FxInstance* instances, size_t count,
 	}
 	m_lastInstances = static_cast<uint32_t>(count);
 
-	Rel(rtv);
-	Rel(dsv);
+	SafeRelease(rtv);
+	SafeRelease(dsv);
 }
 
 } // namespace eqgfx::gpu

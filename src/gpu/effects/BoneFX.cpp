@@ -10,6 +10,8 @@
 #include "../../PerfStats.h"
 
 #include "eqlib/graphics/CameraInterface.h"
+#include "../TexGen.h"
+#include "../FxCamera.h"
 
 #include <algorithm>
 #include <array>
@@ -28,82 +30,29 @@
 
 namespace eqgfx::gpu {
 
-namespace {
+static constexpr float kPi = 3.14159265f;
+static constexpr float kTwoPi = 6.28318531f;
 
-constexpr float kPi = 3.14159265f;
-constexpr float kTwoPi = 6.28318531f;
+static constexpr float  kCullDistance = 600.0f;
+static constexpr float  kDetrimentalCap = 30.0f;
+static constexpr float  kMaintainHold = 2.6f;
+static constexpr float  kFadeTime = 1.0f;
+static constexpr size_t kMaxEntries = 48;
+static constexpr size_t kMaxSpawnPerPulse = 450;
+static constexpr size_t kInstanceBudget = 600;
+static constexpr int    kVolumeBudget = 8;
 
-constexpr float  kCullDistance = 600.0f;
-constexpr float  kDetrimentalCap = 30.0f;
-constexpr float  kMaintainHold = 2.6f;
-constexpr float  kFadeTime = 1.0f;
-constexpr size_t kMaxEntries = 48;
-constexpr size_t kMaxSpawnPerPulse = 450;
-constexpr size_t kInstanceBudget = 600;
-constexpr int    kVolumeBudget = 8;
+static glm::vec3 Flat(const glm::vec3& a) { return { a.x, a.y, 0.0f }; }
+static constexpr glm::vec3 kUp = { 0.0f, 0.0f, 1.0f };
 
-struct V3
+static float Rand(uint32_t seed, uint32_t a, uint32_t b)
 {
-	float x, y, z;
-};
-
-V3 operator+(const V3& a, const V3& b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
-V3 operator-(const V3& a, const V3& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
-V3 operator*(const V3& a, float s) { return { a.x * s, a.y * s, a.z * s }; }
-float Dot(const V3& a, const V3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-V3 Cross(const V3& a, const V3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
-float Length(const V3& a) { return std::sqrt(Dot(a, a)); }
-V3 Lerp(const V3& a, const V3& b, float t) { return a + (b - a) * t; }
-
-V3 Normalize(const V3& a, const V3& fallback)
-{
-	const float l = Length(a);
-	if (!(l > 1e-6f))
-		return fallback;
-	return a * (1.0f / l);
+	return HashToUnit(seed ^ Hash(a * 0x9E3779B9u ^ Hash(b * 0x85EBCA6Bu + 0x27D4EB2Fu)));
 }
 
-V3 AnyPerp(const V3& t)
-{
-	const V3 ref = std::fabs(t.z) < 0.9f ? V3{ 0.0f, 0.0f, 1.0f } : V3{ 1.0f, 0.0f, 0.0f };
-	return Normalize(Cross(t, ref), V3{ 1.0f, 0.0f, 0.0f });
-}
+static uint32_t s_rng = 0x6C8E9CF5u;
 
-V3 Flat(const V3& a) { return { a.x, a.y, 0.0f }; }
-V3 ToV3(const std::array<float, 3>& a) { return { a[0], a[1], a[2] }; }
-
-constexpr V3 kUp = { 0.0f, 0.0f, 1.0f };
-
-float Clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
-float Smooth(float v) { v = Clamp01(v); return v * v * (3.0f - 2.0f * v); }
-
-float SmoothRange(float a, float b, float v)
-{
-	if (b <= a)
-		return v >= b ? 1.0f : 0.0f;
-	return Smooth((v - a) / (b - a));
-}
-
-uint32_t Hash(uint32_t x)
-{
-	x ^= x >> 16;
-	x *= 0x7feb352du;
-	x ^= x >> 15;
-	x *= 0x846ca68bu;
-	x ^= x >> 16;
-	return x;
-}
-
-float Hash01(uint32_t x) { return static_cast<float>(Hash(x) & 0xFFFFFFu) / 16777216.0f; }
-
-float Rand(uint32_t seed, uint32_t a, uint32_t b)
-{
-	return Hash01(seed ^ Hash(a * 0x9E3779B9u ^ Hash(b * 0x85EBCA6Bu + 0x27D4EB2Fu)));
-}
-
-uint32_t s_rng = 0x6C8E9CF5u;
-
-float Rnd()
+static float Rnd()
 {
 	s_rng ^= s_rng << 13;
 	s_rng ^= s_rng >> 17;
@@ -111,9 +60,9 @@ float Rnd()
 	return static_cast<float>(s_rng & 0xFFFFFF) / static_cast<float>(0x1000000);
 }
 
-float Range(float lo, float hi) { return lo + (hi - lo) * Rnd(); }
+static float Range(float lo, float hi) { return lo + (hi - lo) * Rnd(); }
 
-V3 RandDir()
+static glm::vec3 RandDir()
 {
 	const float z = Range(-1.0f, 1.0f);
 	const float a = Range(0.0f, kTwoPi);
@@ -121,77 +70,13 @@ V3 RandDir()
 	return { std::cos(a) * r, std::sin(a) * r, z };
 }
 
-float Density()
-{
-	switch (FxQuality())
-	{
-	case FxQuality_Low:    return 0.0f;
-	case FxQuality_Medium: return 0.5f;
-	case FxQuality_Ultra:  return 1.6f;
-	default:               return 1.0f;
-	}
-}
-
-size_t MaxSpawns()
+static size_t MaxSpawns()
 {
 	const size_t base = FxQuality() <= FxQuality_Medium ? 4 : 8;
 	return SpellFxAllModels() ? base * 2 : base;
 }
 
-float Lattice(int x, int y, int px, int py, uint32_t seed)
-{
-	x = ((x % px) + px) % px;
-	y = ((y % py) + py) % py;
-	return Hash01(static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ Hash(seed));
-}
-
-float ValueNoise(float x, float y, int px, int py, uint32_t seed)
-{
-	const float fx = std::floor(x);
-	const float fy = std::floor(y);
-	const int ix = static_cast<int>(fx);
-	const int iy = static_cast<int>(fy);
-	float tx = x - fx;
-	float ty = y - fy;
-	tx = tx * tx * (3.0f - 2.0f * tx);
-	ty = ty * ty * (3.0f - 2.0f * ty);
-	const float a = Lattice(ix, iy, px, py, seed);
-	const float b = Lattice(ix + 1, iy, px, py, seed);
-	const float c = Lattice(ix, iy + 1, px, py, seed);
-	const float d = Lattice(ix + 1, iy + 1, px, py, seed);
-	const float top = a + (b - a) * tx;
-	const float bottom = c + (d - c) * tx;
-	return top + (bottom - top) * ty;
-}
-
-float Fbm(float u, float v, int px, int py, uint32_t seed, int octaves)
-{
-	float sum = 0.0f;
-	float amp = 0.5f;
-	float norm = 0.0f;
-	for (int o = 0; o < octaves; ++o)
-	{
-		const int sx = px << o;
-		const int sy = py << o;
-		sum += amp * ValueNoise(u * static_cast<float>(sx), v * static_cast<float>(sy), sx, sy, seed + static_cast<uint32_t>(o) * 1013u);
-		norm += amp;
-		amp *= 0.5f;
-	}
-	return norm > 0.0f ? sum / norm : 0.0f;
-}
-
-dds::Image MakeImage(uint32_t w, uint32_t h)
-{
-	dds::Image img;
-	img.width = w;
-	img.height = h;
-	img.format = dds::Image::RGBA8;
-	img.rowPitch = w * 4;
-	img.pixels.assign(static_cast<size_t>(w) * h * 4, 0);
-	return img;
-}
-
-void Put(dds::Image& img, uint32_t x, uint32_t y, const V3& c)
+static void Put(dds::Image& img, uint32_t x, uint32_t y, const glm::vec3& c)
 {
 	uint8_t* p = img.pixels.data() + static_cast<size_t>(y) * img.rowPitch + static_cast<size_t>(x) * 4;
 	p[0] = static_cast<uint8_t>(Clamp01(c.x) * 255.0f + 0.5f);
@@ -200,23 +85,23 @@ void Put(dds::Image& img, uint32_t x, uint32_t y, const V3& c)
 	p[3] = 255;
 }
 
-dds::Image MakeHammerHead()
+static dds::Image MakeHammerHead()
 {
 	const uint32_t w = 128;
 	const uint32_t h = 128;
-	dds::Image img = MakeImage(w, h);
-	const V3 steel = { 0.46f, 0.48f, 0.52f };
-	const V3 dark = { 0.16f, 0.17f, 0.2f };
-	const V3 rune = { 1.0f, 1.0f, 0.97f };
+	dds::Image img = MakeRgbaImage(w, h);
+	const glm::vec3 steel = { 0.46f, 0.48f, 0.52f };
+	const glm::vec3 dark = { 0.16f, 0.17f, 0.2f };
+	const glm::vec3 rune = { 1.0f, 1.0f, 0.97f };
 	for (uint32_t y = 0; y < h; ++y)
 	{
 		for (uint32_t x = 0; x < w; ++x)
 		{
 			const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
 			const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-			const float dents = Fbm(u, v, 8, 8, 501u, 3);
-			const float scratch = SmoothRange(0.75f, 0.9f, Fbm(u, v, 32, 4, 503u, 2));
-			V3 col = Lerp(dark, steel, 0.45f + 0.55f * dents) * (0.9f + 0.2f * scratch);
+			const float dents = FractalNoise(u, v, 8, 8, 501u, 3);
+			const float scratch = SmoothStepRange(0.75f, 0.9f, FractalNoise(u, v, 32, 4, 503u, 2));
+			glm::vec3 col = Lerp(dark, steel, 0.45f + 0.55f * dents) * (0.9f + 0.2f * scratch);
 			const bool band = (v > 0.30f && v < 0.40f) || (v > 0.60f && v < 0.70f);
 			const bool edge = std::fabs(v - 0.30f) < 0.012f || std::fabs(v - 0.40f) < 0.012f
 				|| std::fabs(v - 0.60f) < 0.012f || std::fabs(v - 0.70f) < 0.012f;
@@ -242,23 +127,23 @@ dds::Image MakeHammerHead()
 	return img;
 }
 
-dds::Image MakeHammerHaft()
+static dds::Image MakeHammerHaft()
 {
 	const uint32_t w = 64;
 	const uint32_t h = 128;
-	dds::Image img = MakeImage(w, h);
-	const V3 leather = { 0.30f, 0.20f, 0.13f };
-	const V3 metal = { 0.42f, 0.43f, 0.47f };
+	dds::Image img = MakeRgbaImage(w, h);
+	const glm::vec3 leather = { 0.30f, 0.20f, 0.13f };
+	const glm::vec3 metal = { 0.42f, 0.43f, 0.47f };
 	for (uint32_t y = 0; y < h; ++y)
 	{
 		for (uint32_t x = 0; x < w; ++x)
 		{
 			const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
 			const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-			const float grain = Fbm(u, v, 8, 16, 601u, 3);
+			const float grain = FractalNoise(u, v, 8, 16, 601u, 3);
 			const float wrap = u + v * 12.0f;
 			const float seam = std::fabs(wrap - std::floor(wrap) - 0.5f);
-			V3 col = leather * (0.7f + 0.5f * grain) * (seam > 0.44f ? 0.5f : 1.0f);
+			glm::vec3 col = leather * (0.7f + 0.5f * grain) * (seam > 0.44f ? 0.5f : 1.0f);
 			if (v < 0.12f || v > 0.8f)
 				col = metal * (0.75f + 0.4f * grain);
 			Put(img, x, y, col);
@@ -267,28 +152,28 @@ dds::Image MakeHammerHaft()
 	return img;
 }
 
-dds::Image MakeIce()
+static dds::Image MakeIce()
 {
 	const uint32_t w = 128;
 	const uint32_t h = 128;
-	dds::Image img = MakeImage(w, h);
-	const V3 deep = { 0.42f, 0.66f, 0.86f };
-	const V3 pale = { 0.80f, 0.92f, 0.99f };
-	const V3 rime = { 0.97f, 0.99f, 1.00f };
-	const V3 crack = { 0.22f, 0.42f, 0.68f };
+	dds::Image img = MakeRgbaImage(w, h);
+	const glm::vec3 deep = { 0.42f, 0.66f, 0.86f };
+	const glm::vec3 pale = { 0.80f, 0.92f, 0.99f };
+	const glm::vec3 rime = { 0.97f, 0.99f, 1.00f };
+	const glm::vec3 crack = { 0.22f, 0.42f, 0.68f };
 	for (uint32_t y = 0; y < h; ++y)
 	{
 		for (uint32_t x = 0; x < w; ++x)
 		{
 			const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
 			const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-			const float cloud = Fbm(u, v, 4, 4, 301u, 4);
-			const float ridgeN = Fbm(u, v, 6, 6, 307u, 4);
+			const float cloud = FractalNoise(u, v, 4, 4, 301u, 4);
+			const float ridgeN = FractalNoise(u, v, 6, 6, 307u, 4);
 			const float ridge = 1.0f - std::fabs(2.0f * ridgeN - 1.0f);
-			const float fracture = SmoothRange(0.9f, 0.985f, ridge);
-			const float speck = SmoothRange(0.86f, 0.93f, Fbm(u, v, 32, 32, 311u, 1));
-			V3 col = Lerp(deep, pale, Clamp01(0.25f + 0.75f * cloud + 0.35f * v));
-			col = Lerp(col, rime, SmoothRange(0.7f, 1.0f, v) * 0.7f);
+			const float fracture = SmoothStepRange(0.9f, 0.985f, ridge);
+			const float speck = SmoothStepRange(0.86f, 0.93f, FractalNoise(u, v, 32, 32, 311u, 1));
+			glm::vec3 col = Lerp(deep, pale, Clamp01(0.25f + 0.75f * cloud + 0.35f * v));
+			col = Lerp(col, rime, SmoothStepRange(0.7f, 1.0f, v) * 0.7f);
 			col = Lerp(col, crack, fracture * 0.75f);
 			col = Lerp(col, rime, speck * 0.8f);
 			Put(img, x, y, col);
@@ -297,27 +182,27 @@ dds::Image MakeIce()
 	return img;
 }
 
-dds::Image MakeBone()
+static dds::Image MakeBone()
 {
 	const uint32_t w = 64;
 	const uint32_t h = 128;
-	dds::Image img = MakeImage(w, h);
-	const V3 ivory = { 0.90f, 0.86f, 0.74f };
-	const V3 old = { 0.66f, 0.56f, 0.38f };
-	const V3 pore = { 0.38f, 0.32f, 0.24f };
-	const V3 tipCol = { 0.97f, 0.95f, 0.88f };
+	dds::Image img = MakeRgbaImage(w, h);
+	const glm::vec3 ivory = { 0.90f, 0.86f, 0.74f };
+	const glm::vec3 old = { 0.66f, 0.56f, 0.38f };
+	const glm::vec3 pore = { 0.38f, 0.32f, 0.24f };
+	const glm::vec3 tipCol = { 0.97f, 0.95f, 0.88f };
 	for (uint32_t y = 0; y < h; ++y)
 	{
 		for (uint32_t x = 0; x < w; ++x)
 		{
 			const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
 			const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-			const float stain = Fbm(u, v, 3, 6, 401u, 4);
-			const float pores = SmoothRange(0.68f, 0.8f, Fbm(u, v, 16, 32, 409u, 2));
+			const float stain = FractalNoise(u, v, 3, 6, 401u, 4);
+			const float pores = SmoothStepRange(0.68f, 0.8f, FractalNoise(u, v, 16, 32, 409u, 2));
 			const float ridges = 0.5f + 0.5f * std::sin(v * kTwoPi * 18.0f + stain * 5.0f);
-			V3 col = Lerp(ivory, old, Clamp01((1.0f - v) * 0.75f * (0.5f + stain)));
+			glm::vec3 col = Lerp(ivory, old, Clamp01((1.0f - v) * 0.75f * (0.5f + stain)));
 			col = col * (0.9f + 0.1f * ridges);
-			col = Lerp(col, tipCol, SmoothRange(0.75f, 1.0f, v) * 0.6f);
+			col = Lerp(col, tipCol, SmoothStepRange(0.75f, 1.0f, v) * 0.6f);
 			col = Lerp(col, pore, pores * 0.6f);
 			Put(img, x, y, col);
 		}
@@ -325,36 +210,36 @@ dds::Image MakeBone()
 	return img;
 }
 
-constexpr int kHamSides = 8;
-constexpr int kHamRingVerts = kHamSides + 1;
-constexpr int kHaftRings = 8;
-constexpr int kHeadRings = 8;
-constexpr uint32_t kHeadBase = static_cast<uint32_t>(kHaftRings * kHamRingVerts);
-constexpr uint32_t kHammerVerts = kHeadBase + static_cast<uint32_t>(kHeadRings * kHamRingVerts);
+static constexpr int kHamSides = 8;
+static constexpr int kHamRingVerts = kHamSides + 1;
+static constexpr int kHaftRings = 8;
+static constexpr int kHeadRings = 8;
+static constexpr uint32_t kHeadBase = static_cast<uint32_t>(kHaftRings * kHamRingVerts);
+static constexpr uint32_t kHammerVerts = kHeadBase + static_cast<uint32_t>(kHeadRings * kHamRingVerts);
 
-constexpr int kShardSides = 5;
-constexpr int kShardVerts = kShardSides * 7;
-constexpr int kLegShards = 12;
-constexpr int kArmShards = 7;
-constexpr int kSpineShards = 8;
-constexpr int kGroundShards = 10;
-constexpr int kShards = kLegShards * 2 + kArmShards * 2 + kSpineShards + kGroundShards;
-constexpr uint32_t kFrostVerts = static_cast<uint32_t>(kShards * kShardVerts);
+static constexpr int kShardSides = 5;
+static constexpr int kShardVerts = kShardSides * 7;
+static constexpr int kLegShards = 12;
+static constexpr int kArmShards = 7;
+static constexpr int kSpineShards = 8;
+static constexpr int kGroundShards = 10;
+static constexpr int kShards = kLegShards * 2 + kArmShards * 2 + kSpineShards + kGroundShards;
+static constexpr uint32_t kFrostVerts = static_cast<uint32_t>(kShards * kShardVerts);
 
-constexpr int kSpikeSides = 6;
-constexpr int kSpikeRings = 5;
-constexpr int kSpikeRingVerts = kSpikeSides + 1;
-constexpr int kSpikeVerts = kSpikeRings * kSpikeRingVerts;
-constexpr int kBackSpikes = 7;
-constexpr int kShoulderSpikes = 3;
-constexpr int kSpikes = kBackSpikes + kShoulderSpikes * 2 + 2;
-constexpr int kRibs = 6;
-constexpr int kRibRings = 8;
-constexpr int kRibSides = 5;
-constexpr int kRibRingVerts = kRibSides + 1;
-constexpr int kRibVerts = kRibRings * kRibRingVerts;
-constexpr uint32_t kRibBase = static_cast<uint32_t>(kSpikes * kSpikeVerts);
-constexpr uint32_t kBoneVerts = kRibBase + static_cast<uint32_t>(kRibs * kRibVerts);
+static constexpr int kSpikeSides = 6;
+static constexpr int kSpikeRings = 5;
+static constexpr int kSpikeRingVerts = kSpikeSides + 1;
+static constexpr int kSpikeVerts = kSpikeRings * kSpikeRingVerts;
+static constexpr int kBackSpikes = 7;
+static constexpr int kShoulderSpikes = 3;
+static constexpr int kSpikes = kBackSpikes + kShoulderSpikes * 2 + 2;
+static constexpr int kRibs = 6;
+static constexpr int kRibRings = 8;
+static constexpr int kRibSides = 5;
+static constexpr int kRibRingVerts = kRibSides + 1;
+static constexpr int kRibVerts = kRibRings * kRibRingVerts;
+static constexpr uint32_t kRibBase = static_cast<uint32_t>(kSpikes * kSpikeVerts);
+static constexpr uint32_t kBoneVerts = kRibBase + static_cast<uint32_t>(kRibs * kRibVerts);
 
 static_assert(kHammerVerts <= 6000 && kFrostVerts <= 6000 && kBoneVerts <= 6000, "bone fx vertex budget");
 
@@ -366,9 +251,9 @@ enum MeshSlot : int
 	Mesh_Count
 };
 
-constexpr uint32_t kSlotVerts[Mesh_Count] = { kHammerVerts, kFrostVerts, kBoneVerts };
+static constexpr uint32_t kSlotVerts[Mesh_Count] = { kHammerVerts, kFrostVerts, kBoneVerts };
 
-void Grid(std::vector<uint32_t>& idx, uint32_t base, int cols, int rows)
+static void Grid(std::vector<uint32_t>& idx, uint32_t base, int cols, int rows)
 {
 	const uint32_t stride = static_cast<uint32_t>(cols + 1);
 	for (int i = 0; i < rows; ++i)
@@ -382,7 +267,7 @@ void Grid(std::vector<uint32_t>& idx, uint32_t base, int cols, int rows)
 		}
 }
 
-void FinishModel(eqg::Model& m, uint32_t verts, const char* name)
+static void FinishModel(eqg::Model& m, uint32_t verts, const char* name)
 {
 	m.vertices.assign(verts, eqg::Vertex{});
 	m.materials.resize(1);
@@ -394,7 +279,7 @@ void FinishModel(eqg::Model& m, uint32_t verts, const char* name)
 	m.submeshes[0].materialIndex = 0;
 }
 
-void BuildHammerModel(eqg::Model& m)
+static void BuildHammerModel(eqg::Model& m)
 {
 	m = eqg::Model{};
 	Grid(m.indices, 0, kHamSides, kHaftRings - 1);
@@ -415,7 +300,7 @@ void BuildHammerModel(eqg::Model& m)
 	m.submeshes[1].materialIndex = 1;
 }
 
-void BuildFrostModel(eqg::Model& m)
+static void BuildFrostModel(eqg::Model& m)
 {
 	m = eqg::Model{};
 	for (int s = 0; s < kShards; ++s)
@@ -427,7 +312,7 @@ void BuildFrostModel(eqg::Model& m)
 	FinishModel(m, kFrostVerts, "bonefx_ice");
 }
 
-void BuildBoneModel(eqg::Model& m)
+static void BuildBoneModel(eqg::Model& m)
 {
 	m = eqg::Model{};
 	for (int s = 0; s < kSpikes; ++s)
@@ -435,24 +320,6 @@ void BuildBoneModel(eqg::Model& m)
 	for (int r = 0; r < kRibs; ++r)
 		Grid(m.indices, kRibBase + static_cast<uint32_t>(r * kRibVerts), kRibSides, kRibRings - 1);
 	FinishModel(m, kBoneVerts, "bonefx_bone");
-}
-
-void SetV(MeshVertex& v, const V3& p, const V3& n, float u, float t)
-{
-	v.px = p.x;
-	v.py = p.y;
-	v.pz = p.z;
-	v.nx = n.x;
-	v.ny = n.y;
-	v.nz = n.z;
-	v.u = u;
-	v.v = t;
-}
-
-void Collapse(MeshVertex* v, int count, const V3& p)
-{
-	for (int i = 0; i < count; ++i)
-		SetV(v[i], p, kUp, 0.0f, 0.0f);
 }
 
 enum Kind : int
@@ -473,9 +340,9 @@ enum Kind : int
 	K_Count
 };
 
-constexpr uint32_t Bit(int k) { return 1u << static_cast<uint32_t>(k); }
+static constexpr uint32_t Bit(int k) { return 1u << static_cast<uint32_t>(k); }
 
-const char* const kKindNames[K_Count] = {
+static const char* const kKindNames[K_Count] = {
 	"fire", "arcs", "frost", "roots", "shadow", "runes", "toxic", "siphon", "bone", "thorns", "smite", "sleep", "briar",
 };
 
@@ -485,7 +352,7 @@ struct Tone
 	float cool[3] = { 0.6f, 0.6f, 0.6f };
 };
 
-Tone MakeTone(float r0, float g0, float b0, float r1, float g1, float b1)
+static Tone MakeTone(float r0, float g0, float b0, float r1, float g1, float b1)
 {
 	Tone t;
 	t.hot[0] = r0; t.hot[1] = g0; t.hot[2] = b0;
@@ -493,24 +360,24 @@ Tone MakeTone(float r0, float g0, float b0, float r1, float g1, float b1)
 	return t;
 }
 
-const Tone kToneFire = MakeTone(1.00f, 0.85f, 0.35f, 1.00f, 0.22f, 0.04f);
-const Tone kToneCold = MakeTone(0.92f, 0.98f, 1.00f, 0.35f, 0.75f, 1.00f);
-const Tone kToneMagic = MakeTone(0.88f, 0.72f, 1.00f, 0.45f, 0.30f, 1.00f);
-const Tone kToneShock = MakeTone(1.00f, 1.00f, 1.00f, 0.45f, 0.70f, 1.00f);
-const Tone kTonePoison = MakeTone(0.65f, 1.00f, 0.30f, 0.15f, 0.60f, 0.10f);
-const Tone kToneDisease = MakeTone(0.78f, 0.82f, 0.30f, 0.35f, 0.40f, 0.10f);
-const Tone kToneCorrupt = MakeTone(0.70f, 0.25f, 0.85f, 0.20f, 0.03f, 0.28f);
-const Tone kToneHoly = MakeTone(1.00f, 1.00f, 0.92f, 1.00f, 0.84f, 0.40f);
-const Tone kToneArcane = MakeTone(0.72f, 0.92f, 1.00f, 0.20f, 0.50f, 1.00f);
-const Tone kToneIllusion = MakeTone(1.00f, 0.62f, 1.00f, 0.50f, 0.30f, 1.00f);
-const Tone kToneNecro = MakeTone(0.60f, 1.00f, 0.60f, 0.10f, 0.30f, 0.10f);
-const Tone kToneShadow = MakeTone(0.45f, 0.15f, 0.55f, 0.06f, 0.00f, 0.10f);
-const Tone kToneBlood = MakeTone(1.00f, 0.25f, 0.22f, 0.45f, 0.00f, 0.04f);
-const Tone kToneSlow = MakeTone(0.75f, 0.85f, 1.00f, 0.20f, 0.30f, 0.85f);
-const Tone kToneTash = MakeTone(0.95f, 0.60f, 1.00f, 0.45f, 0.10f, 0.70f);
-const Tone kToneMalo = MakeTone(0.75f, 1.00f, 0.45f, 0.25f, 0.55f, 0.08f);
+static const Tone kToneFire = MakeTone(1.00f, 0.85f, 0.35f, 1.00f, 0.22f, 0.04f);
+static const Tone kToneCold = MakeTone(0.92f, 0.98f, 1.00f, 0.35f, 0.75f, 1.00f);
+static const Tone kToneMagic = MakeTone(0.88f, 0.72f, 1.00f, 0.45f, 0.30f, 1.00f);
+static const Tone kToneShock = MakeTone(1.00f, 1.00f, 1.00f, 0.45f, 0.70f, 1.00f);
+static const Tone kTonePoison = MakeTone(0.65f, 1.00f, 0.30f, 0.15f, 0.60f, 0.10f);
+static const Tone kToneDisease = MakeTone(0.78f, 0.82f, 0.30f, 0.35f, 0.40f, 0.10f);
+static const Tone kToneCorrupt = MakeTone(0.70f, 0.25f, 0.85f, 0.20f, 0.03f, 0.28f);
+static const Tone kToneHoly = MakeTone(1.00f, 1.00f, 0.92f, 1.00f, 0.84f, 0.40f);
+static const Tone kToneArcane = MakeTone(0.72f, 0.92f, 1.00f, 0.20f, 0.50f, 1.00f);
+static const Tone kToneIllusion = MakeTone(1.00f, 0.62f, 1.00f, 0.50f, 0.30f, 1.00f);
+static const Tone kToneNecro = MakeTone(0.60f, 1.00f, 0.60f, 0.10f, 0.30f, 0.10f);
+static const Tone kToneShadow = MakeTone(0.45f, 0.15f, 0.55f, 0.06f, 0.00f, 0.10f);
+static const Tone kToneBlood = MakeTone(1.00f, 0.25f, 0.22f, 0.45f, 0.00f, 0.04f);
+static const Tone kToneSlow = MakeTone(0.75f, 0.85f, 1.00f, 0.20f, 0.30f, 0.85f);
+static const Tone kToneTash = MakeTone(0.95f, 0.60f, 1.00f, 0.45f, 0.10f, 0.70f);
+static const Tone kToneMalo = MakeTone(0.75f, 1.00f, 0.45f, 0.25f, 0.55f, 0.08f);
 
-Tone ToneForResist(int resist)
+static Tone ToneForResist(int resist)
 {
 	switch (resist)
 	{
@@ -523,7 +390,7 @@ Tone ToneForResist(int resist)
 	}
 }
 
-bool LooksLikeFire(const float c[3])
+static bool LooksLikeFire(const float c[3])
 {
 	return c[0] > 0.55f && c[0] >= c[1] && c[0] > c[2] * 1.4f;
 }
@@ -541,28 +408,20 @@ struct Rule
 	Tone     tone[K_Count];
 };
 
-std::string Lower(const char* s)
+bool ContainsAny(const std::string& text, std::initializer_list<const char*> fragments)
 {
-	std::string out = s ? s : "";
-	for (char& c : out)
-		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	return out;
-}
-
-bool Has(const std::string& hay, std::initializer_list<const char*> needles)
-{
-	for (const char* n : needles)
-		if (hay.find(n) != std::string::npos)
+	for (const char* fragment : fragments)
+		if (text.find(fragment) != std::string::npos)
 			return true;
 	return false;
 }
 
-bool CastBy(const EQ_Spell* sp, int cls)
+bool CastableByClass(const EQ_Spell* spell, int classId)
 {
-	return cls >= 0 && cls <= MAX_CLASSES && sp->ClassLevel[cls] > 0 && sp->ClassLevel[cls] < 255;
+	return classId >= 0 && classId <= MAX_CLASSES && spell->ClassLevel[classId] > 0 && spell->ClassLevel[classId] < 255;
 }
 
-int KindCount(uint32_t kinds)
+static int KindCount(uint32_t kinds)
 {
 	int n = 0;
 	for (int k = 0; k < K_Count; ++k)
@@ -571,13 +430,13 @@ int KindCount(uint32_t kinds)
 	return n;
 }
 
-Rule MapSpell(EQ_Spell* sp)
+static Rule MapSpell(EQ_Spell* sp)
 {
 	Rule r;
 	if (!sp)
 		return r;
 
-	const std::string name = Lower(sp->Name);
+	const std::string name = mq::to_lower_copy(sp->Name);
 	const int resist = sp->Resist;
 	const int tt = sp->TargetType;
 	r.beneficial = sp->IsBeneficialSpell();
@@ -595,12 +454,12 @@ Rule MapSpell(EQ_Spell* sp)
 
 	const bool duration = sp->DurationCap > 0 || sp->DurationType > 0;
 	r.seconds = sp->DurationCap > 0 ? static_cast<float>(sp->DurationCap) * 6.0f : (duration ? kDetrimentalCap : 0.0f);
-	const bool necro = CastBy(sp, Necromancer) || CastBy(sp, Shadowknight);
+	const bool necro = CastableByClass(sp, Necromancer) || CastableByClass(sp, Shadowknight);
 	const bool hasHp = has(SPA_HP) || has(SPA_INSTANT_HP);
 	const int64_t hp = has(SPA_INSTANT_HP) ? base(SPA_INSTANT_HP) : base(SPA_HP);
-	const bool shadowName = Has(name, { "shadow", "dark", "umbra", "night", "shroud", "dread", "terror", "gloom", "void", "fear" });
-	const bool fireName = Has(name, { "fire", "flame", "blaze", "inferno", "burn", "ember", "magma", "pyre", "scorch", "immolat" });
-	const bool shockName = Has(name, { "lightning", "shock", "thunder", "storm", "spark", "jolt", "voltaic", "static",
+	const bool shadowName = ContainsAny(name, { "shadow", "dark", "umbra", "night", "shroud", "dread", "terror", "gloom", "void", "fear" });
+	const bool fireName = ContainsAny(name, { "fire", "flame", "blaze", "inferno", "burn", "ember", "magma", "pyre", "scorch", "immolat" });
+	const bool shockName = ContainsAny(name, { "lightning", "shock", "thunder", "storm", "spark", "jolt", "voltaic", "static",
 		"electr", "tempest" });
 	const Tone resTone = ToneForResist(resist);
 
@@ -640,14 +499,14 @@ Rule MapSpell(EQ_Spell* sp)
 		if (has(SPA_HASTE) && base(SPA_HASTE) < 100)
 			add(K_Shadow, kToneSlow);
 		if (sp->Subcategory == SPELLCAT_RESIST_DEBUFFS)
-			add(K_Runes, CastBy(sp, Enchanter) ? kToneTash : kToneMalo);
+			add(K_Runes, CastableByClass(sp, Enchanter) ? kToneTash : kToneMalo);
 		if (sp->Subcategory == SPELLCAT_DISEMPOWERING)
 			add(K_Shadow, kToneDisease);
 
 		if (hasHp && hp < 0)
 		{
 			r.dot = duration && !has(SPA_INSTANT_HP) && !has(SPA_STUN);
-			const bool tapName = Has(name, { " tap", "drain", "siphon", "leech", "vampir", "bond of", "blood" });
+			const bool tapName = ContainsAny(name, { " tap", "drain", "siphon", "leech", "vampir", "bond of", "blood" });
 			if (tt == TargetType_TargetDrain || (necro && tapName))
 				add(K_Siphon, kToneBlood);
 			if (r.dot)
@@ -673,7 +532,7 @@ Rule MapSpell(EQ_Spell* sp)
 	if (has(SPA_DAMAGE_SHIELD))
 	{
 		r.damageShield = true;
-		const bool nature = CastBy(sp, Druid) || CastBy(sp, Ranger);
+		const bool nature = CastableByClass(sp, Druid) || CastableByClass(sp, Ranger);
 		if (nature && !fireName)
 			add(K_Briar, MakeTone(0.80f, 1.00f, 0.45f, 0.20f, 0.55f, 0.12f));
 		else
@@ -694,21 +553,21 @@ Rule MapSpell(EQ_Spell* sp)
 
 	const bool absorb = has(SPA_STONESKIN) || has(SPA_ABSORB_HIT) || has(SPA_SPELL_GUARD) || has(SPA_MELEE_GUARD)
 		|| has(SPA_INVULNERABILITY);
-	const bool holy = CastBy(sp, Cleric) || CastBy(sp, Paladin);
-	const bool arcane = CastBy(sp, Enchanter) || CastBy(sp, Wizard) || CastBy(sp, Magician);
+	const bool holy = CastableByClass(sp, Cleric) || CastableByClass(sp, Paladin);
+	const bool arcane = CastableByClass(sp, Enchanter) || CastableByClass(sp, Wizard) || CastableByClass(sp, Magician);
 	const bool empower = (has(SPA_AC) && base(SPA_AC) > 0) || (has(SPA_MAX_HP) && base(SPA_MAX_HP) > 0) || has(SPA_HASTE)
 		|| (has(SPA_MANA) && base(SPA_MANA) > 0) || has(SPA_INT) || has(SPA_WIS) || has(SPA_RESIST_MAGIC) || has(SPA_RESIST_ALL);
 	if (absorb || (duration && (holy || arcane) && empower))
 	{
-		const Tone t = holy ? kToneHoly : (CastBy(sp, Enchanter) ? kToneIllusion : (arcane ? kToneArcane : kToneMagic));
+		const Tone t = holy ? kToneHoly : (CastableByClass(sp, Enchanter) ? kToneIllusion : (arcane ? kToneArcane : kToneMagic));
 		add(K_Runes, t);
 	}
 	return r;
 }
 
-std::unordered_map<int, Rule> s_rules;
+static std::unordered_map<int, Rule> s_rules;
 
-const Rule& RuleFor(int spellId)
+static const Rule& RuleFor(int spellId)
 {
 	auto it = s_rules.find(spellId);
 	if (it != s_rules.end())
@@ -718,7 +577,7 @@ const Rule& RuleFor(int spellId)
 	return s_rules.emplace(spellId, MapSpell(GetSpellByID(spellId))).first->second;
 }
 
-float HoldFor(const Rule& r, int kind)
+static float HoldFor(const Rule& r, int kind)
 {
 	float secs = r.seconds;
 	if (kind == K_Smite)
@@ -751,9 +610,9 @@ struct Entry
 	float    acc[6] = {};
 };
 
-std::vector<Entry> s_entries;
+static std::vector<Entry> s_entries;
 
-Entry* FindEntry(int spawnId, int kind)
+static Entry* FindEntry(int spawnId, int kind)
 {
 	for (Entry& e : s_entries)
 		if (e.spawnId == spawnId && e.kind == kind)
@@ -761,7 +620,7 @@ Entry* FindEntry(int spawnId, int kind)
 	return nullptr;
 }
 
-float DistanceToMe(int spawnId)
+static float DistanceToMe(int spawnId)
 {
 	PlayerClient* me = pLocalPlayer.get();
 	PlayerClient* sp = GetSpawnByID(static_cast<uint32_t>(spawnId));
@@ -773,14 +632,14 @@ float DistanceToMe(int spawnId)
 	return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-bool Favoured(int spawnId)
+static bool Favoured(int spawnId)
 {
 	PlayerClient* me = pLocalPlayer.get();
 	PlayerClient* tg = pTarget.get();
 	return (me && static_cast<int>(me->SpawnID) == spawnId) || (tg && static_cast<int>(tg->SpawnID) == spawnId);
 }
 
-bool Admit(int spawnId)
+static bool Admit(int spawnId)
 {
 	std::vector<int> spawns;
 	for (const Entry& e : s_entries)
@@ -813,7 +672,7 @@ bool Admit(int spawnId)
 	return true;
 }
 
-void Land(int spawnId, int casterId, int spellId, const Rule& r, int kind, float now, bool maintain)
+static void Land(int spawnId, int casterId, int spellId, const Rule& r, int kind, float now, bool maintain)
 {
 	const float hold = maintain ? kMaintainHold : HoldFor(r, kind);
 	if (Entry* e = FindEntry(spawnId, kind))
@@ -861,12 +720,12 @@ void Land(int spawnId, int casterId, int spellId, const Rule& r, int kind, float
 
 struct ChainPt
 {
-	V3    p;
-	V3    t;
+	glm::vec3    p;
+	glm::vec3    t;
 	float r;
 };
 
-ChainPt ChainAt(const BoneChain& c, float f)
+static ChainPt ChainAt(const BoneChain& c, float f)
 {
 	ChainPt o{ { 0.0f, 0.0f, 0.0f }, kUp, std::max(c.radius, 0.02f) };
 	const size_t n = c.pts.size();
@@ -875,20 +734,20 @@ ChainPt ChainAt(const BoneChain& c, float f)
 	const bool useRadii = c.radii.size() == n;
 	if (n == 1)
 	{
-		o.p = ToV3(c.pts[0]);
+		o.p = c.pts[0];
 		o.r = std::max(useRadii ? c.radii[0] : c.radius, 0.02f);
 		return o;
 	}
 	float total = 0.0f;
 	for (size_t i = 1; i < n; ++i)
-		total += Length(ToV3(c.pts[i]) - ToV3(c.pts[i - 1]));
+		total += glm::length(c.pts[i] - (c.pts[i - 1]));
 	const float want = Clamp01(f) * total;
 	float acc = 0.0f;
 	for (size_t i = 1; i < n; ++i)
 	{
-		const V3 a = ToV3(c.pts[i - 1]);
-		const V3 b = ToV3(c.pts[i]);
-		const float len = Length(b - a);
+		const glm::vec3 a = (c.pts[i - 1]);
+		const glm::vec3 b = c.pts[i];
+		const float len = glm::length(b - a);
 		if (acc + len >= want || i + 1 == n)
 		{
 			const float s = len > 1e-6f ? Clamp01((want - acc) / len) : 0.0f;
@@ -912,35 +771,18 @@ struct Body
 	float                  s = 1.0f;
 	float                  floor = 0.0f;
 	float                  camDist = 0.0f;
-	V3                     fwd = { 0.0f, 1.0f, 0.0f };
+	glm::vec3                     fwd = { 0.0f, 1.0f, 0.0f };
 	std::vector<BoneChain> chains;
 	const BoneChain*       spine = nullptr;
 	const BoneChain*       arm[2] = { nullptr, nullptr };
 	const BoneChain*       leg[2] = { nullptr, nullptr };
-	V3                     pelvis = {}, chest = {}, neck = {}, head = {}, chin = {}, center = {};
-	V3                     shoulder[2] = {}, elbow[2] = {}, hand[2] = {}, fist[2] = {}, tip[2] = {}, outward[2] = {};
-	V3                     hip[2] = {}, knee[2] = {}, foot[2] = {}, toe[2] = {};
+	glm::vec3                     pelvis = {}, chest = {}, neck = {}, head = {}, chin = {}, center = {};
+	glm::vec3                     shoulder[2] = {}, elbow[2] = {}, hand[2] = {}, fist[2] = {}, tip[2] = {}, outward[2] = {};
+	glm::vec3                     hip[2] = {}, knee[2] = {}, foot[2] = {}, toe[2] = {};
 	float                  armR[2] = { 0.2f, 0.2f };
 	float                  legR[2] = { 0.3f, 0.3f };
 	float                  spineR = 0.6f;
 };
-
-bool CameraPos(V3& out)
-{
-	CDisplay* display = pDisplay.get();
-	if (!display || !display->pCamera)
-		return false;
-	eqlib::CCamera* cam = display->pCamera->AsCamera();
-	if (!cam)
-		return false;
-	out = { cam->position.y, cam->position.x, cam->position.z };
-	return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
-}
-
-float SpawnHeight(PlayerClient* sp)
-{
-	return sp->AvatarHeight > 0.5f && sp->AvatarHeight < 200.0f ? sp->AvatarHeight : 6.0f;
-}
 
 struct FloorCache
 {
@@ -949,9 +791,9 @@ struct FloorCache
 	float when = -100.0f;
 };
 
-std::unordered_map<int, FloorCache> s_floors;
+static std::unordered_map<int, FloorCache> s_floors;
 
-float FloorFor(PlayerClient* sp, int id, const std::vector<BoneChain>& chains, float now)
+static float FloorFor(PlayerClient* sp, int id, const std::vector<BoneChain>& chains, float now)
 {
 	FloorCache& fc = s_floors[id];
 	if (now - fc.when < 0.5f && now >= fc.when && std::fabs(sp->X - fc.x) < 0.25f && std::fabs(sp->Y - fc.y) < 0.25f
@@ -977,7 +819,7 @@ float FloorFor(PlayerClient* sp, int id, const std::vector<BoneChain>& chains, f
 	return out;
 }
 
-bool MakeBody(PlayerClient* sp, float now, Body& b)
+static bool MakeBody(PlayerClient* sp, float now, Body& b)
 {
 	b.sp = sp;
 	b.id = static_cast<int>(sp->SpawnID);
@@ -1011,12 +853,12 @@ bool MakeBody(PlayerClient* sp, float now, Body& b)
 	const float hd = sp->Heading * (kTwoPi / 512.0f);
 	b.fwd = { std::sin(hd), std::cos(hd), 0.0f };
 
-	const V3 base = { sp->X, sp->Y, b.floor };
+	const glm::vec3 base = { sp->X, sp->Y, b.floor };
 	if (b.spine)
 	{
 		const size_t n = b.spine->pts.size();
-		b.pelvis = ToV3(b.spine->pts.front());
-		b.head = ToV3(b.spine->pts[n >= 3 ? n - 2 : n - 1]);
+		b.pelvis = b.spine->pts.front();
+		b.head = (b.spine->pts[n >= 3 ? n - 2 : n - 1]);
 		const ChainPt c = ChainAt(*b.spine, 0.35f);
 		b.chest = c.p;
 		b.neck = ChainAt(*b.spine, 0.66f).p;
@@ -1036,7 +878,7 @@ bool MakeBody(PlayerClient* sp, float now, Body& b)
 	for (int k = 0; k < 2; ++k)
 	{
 		const float sg = k == 0 ? 1.0f : -1.0f;
-		const V3 sideGuess = Cross(b.fwd, kUp) * (-sg);
+		const glm::vec3 sideGuess = glm::cross(b.fwd, kUp) * (-sg);
 		if (const BoneChain* a = b.arm[k])
 		{
 			b.shoulder[k] = ChainAt(*a, 0.1f).p;
@@ -1044,7 +886,7 @@ bool MakeBody(PlayerClient* sp, float now, Body& b)
 			const ChainPt h = ChainAt(*a, 0.86f);
 			b.hand[k] = h.p;
 			b.armR[k] = h.r;
-			b.tip[k] = ToV3(a->pts.back());
+			b.tip[k] = a->pts.back();
 			b.fist[k] = Lerp(b.hand[k], b.tip[k], 0.45f);
 		}
 		else
@@ -1059,17 +901,17 @@ bool MakeBody(PlayerClient* sp, float now, Body& b)
 		b.outward[k] = Normalize(Flat(b.shoulder[k] - b.chest), sideGuess);
 		if (const BoneChain* l = b.leg[k])
 		{
-			b.hip[k] = ToV3(l->pts.front());
+			b.hip[k] = l->pts.front();
 			b.knee[k] = ChainAt(*l, 0.44f).p;
 			const ChainPt f = ChainAt(*l, 0.85f);
 			b.foot[k] = f.p;
 			b.legR[k] = ChainAt(*l, 0.6f).r;
-			b.toe[k] = ToV3(l->pts.back());
+			b.toe[k] = l->pts.back();
 		}
 		else
 		{
 			b.hip[k] = b.pelvis + sideGuess * (0.08f * b.H);
-			b.knee[k] = Lerp(b.hip[k], V3{ b.hip[k].x, b.hip[k].y, b.floor }, 0.5f);
+			b.knee[k] = Lerp(b.hip[k], glm::vec3{ b.hip[k].x, b.hip[k].y, b.floor }, 0.5f);
 			b.foot[k] = { b.hip[k].x, b.hip[k].y, b.floor + 0.04f * b.H };
 			b.toe[k] = b.foot[k] + b.fwd * (0.08f * b.H);
 			b.legR[k] = 0.05f * b.H;
@@ -1078,49 +920,58 @@ bool MakeBody(PlayerClient* sp, float now, Body& b)
 	return true;
 }
 
-void Frame(const V3& t, const V3& ref, V3& n, V3& bn)
+static void Frame(const glm::vec3& t, const glm::vec3& ref, glm::vec3& n, glm::vec3& bn)
 {
-	V3 r = ref;
-	const V3 rn = Normalize(ref, kUp);
-	if (std::fabs(Dot(rn, t)) > 0.85f)
-		r = std::fabs(t.z) < 0.85f ? kUp : V3{ 1.0f, 0.0f, 0.0f };
-	n = Normalize(r - t * Dot(r, t), AnyPerp(t));
-	bn = Cross(t, n);
+	glm::vec3 r = ref;
+	const glm::vec3 rn = Normalize(ref, kUp);
+	if (std::fabs(glm::dot(rn, t)) > 0.85f)
+		r = std::fabs(t.z) < 0.85f ? kUp : glm::vec3{ 1.0f, 0.0f, 0.0f };
+	n = Normalize(r - t * glm::dot(r, t), AnyPerpendicular(t));
+	bn = glm::cross(t, n);
 }
 
-std::vector<Particle> s_spawn;
-size_t                s_instUsed = 0;
-int                   s_volumesUsed = 0;
+static std::vector<Particle> s_spawn;
+static size_t                s_instUsed = 0;
+static int                   s_volumesUsed = 0;
 
-void Push(const Particle& p)
+static void Push(const Particle& p)
 {
 	if (s_spawn.size() < kMaxSpawnPerPulse)
 		s_spawn.push_back(p);
 }
 
-float Tick(float& acc, float rate, float dt)
+/**
+ * @brief Like TakeWholeTicks, but ignores a negative rate and caps the result at 32 per call.
+ *
+ * @param accumulator The running count; it keeps the fractional remainder
+ * @param ratePerSecond The number of ticks one second produces
+ * @param deltaSeconds The elapsed time
+ *
+ * @return float The number of whole ticks to run now, at most 32
+ */
+static float TickCapped(float& accumulator, float ratePerSecond, float deltaSeconds)
 {
-	acc += std::max(rate, 0.0f) * dt;
-	const float n = std::floor(acc);
-	acc -= n;
-	return std::min(n, 32.0f);
+	accumulator += std::max(ratePerSecond, 0.0f) * deltaSeconds;
+	const float wholeTicks = std::floor(accumulator);
+	accumulator -= wholeTicks;
+	return std::min(wholeTicks, 32.0f);
 }
 
-void SetPos(Particle& p, const V3& v)
+static void SetPos(Particle& p, const glm::vec3& v)
 {
 	p.pos[0] = v.x;
 	p.pos[1] = v.y;
 	p.pos[2] = v.z;
 }
 
-void SetVel(Particle& p, const V3& v)
+static void SetVel(Particle& p, const glm::vec3& v)
 {
 	p.vel[0] = v.x;
 	p.vel[1] = v.y;
 	p.vel[2] = v.z;
 }
 
-void SetCol(Particle& p, const float c0[3], float a0, const float c1[3], float a1)
+static void SetCol(Particle& p, const float c0[3], float a0, const float c1[3], float a1)
 {
 	for (int c = 0; c < 3; ++c)
 	{
@@ -1131,18 +982,18 @@ void SetCol(Particle& p, const float c0[3], float a0, const float c1[3], float a
 	p.rgbaEnd[3] = a1;
 }
 
-void SetCol(Particle& p, float r, float g, float b, float a0, float a1)
+static void SetCol(Particle& p, float r, float g, float b, float a0, float a1)
 {
 	const float c[3] = { r, g, b };
 	SetCol(p, c, a0, c, a1);
 }
 
-bool Room(const std::vector<FxInstance>& out, size_t n)
+static bool Room(const std::vector<FxInstance>& out, size_t n)
 {
 	return out.size() + n <= kMaxInstances && s_instUsed + n <= kInstanceBudget;
 }
 
-void BoltPath(const V3& a, const V3& b, int levels, float rough, uint32_t& rng, std::vector<V3>& pts)
+static void BoltPath(const glm::vec3& a, const glm::vec3& b, int levels, float rough, uint32_t& rng, std::vector<glm::vec3>& pts)
 {
 	auto next = [&rng]() {
 		rng = Hash(rng + 0x9E3779B9u);
@@ -1151,8 +1002,8 @@ void BoltPath(const V3& a, const V3& b, int levels, float rough, uint32_t& rng, 
 	pts.clear();
 	pts.push_back(a);
 	pts.push_back(b);
-	float amp = Length(b - a) * rough;
-	std::vector<V3> grown;
+	float amp = glm::length(b - a) * rough;
+	std::vector<glm::vec3> grown;
 	for (int l = 0; l < levels; ++l)
 	{
 		grown.clear();
@@ -1160,11 +1011,11 @@ void BoltPath(const V3& a, const V3& b, int levels, float rough, uint32_t& rng, 
 		for (size_t i = 0; i + 1 < pts.size(); ++i)
 		{
 			grown.push_back(pts[i]);
-			const V3 m = Lerp(pts[i], pts[i + 1], 0.5f);
+			const glm::vec3 m = Lerp(pts[i], pts[i + 1], 0.5f);
 			const float jx = next();
 			const float jy = next();
 			const float jz = next();
-			grown.push_back(m + V3{ jx, jy, jz } * amp);
+			grown.push_back(m + glm::vec3{ jx, jy, jz } * amp);
 		}
 		grown.push_back(pts.back());
 		pts.swap(grown);
@@ -1172,7 +1023,7 @@ void BoltPath(const V3& a, const V3& b, int levels, float rough, uint32_t& rng, 
 	}
 }
 
-void BoltStrip(const std::vector<V3>& pts, const float core[3], const float glow[3], float alpha, float coreW, float glowW,
+static void BoltStrip(const std::vector<glm::vec3>& pts, const float core[3], const float glow[3], float alpha, float coreW, float glowW,
 	std::vector<FxInstance>& out)
 {
 	if (pts.size() < 2)
@@ -1208,27 +1059,27 @@ void BoltStrip(const std::vector<V3>& pts, const float core[3], const float glow
 	s_instUsed += need;
 }
 
-float GrowOf(const Entry& e, float now, float span)
+static float GrowOf(const Entry& e, float now, float span)
 {
 	return span > 0.0f ? Clamp01((now - e.start) / span) : 1.0f;
 }
 
-float FadeOf(const Entry& e, float now)
+static float FadeOf(const Entry& e, float now)
 {
 	return Clamp01((e.until - now) / kFadeTime);
 }
 
-void EmitFire(Entry& e, const Body& b, float a, float dt, float now, float density)
+static void EmitFire(Entry& e, const Body& b, float a, float dt, float now, float density)
 {
 	const bool fireTone = LooksLikeFire(e.tone.hot) || LooksLikeFire(e.tone.cool);
 	for (int k = 0; k < 2; ++k)
 	{
-		const V3 fist = b.fist[k];
+		const glm::vec3 fist = b.fist[k];
 		bool volume = false;
 		if (s_volumesUsed < kVolumeBudget && RealFormsFireAvailable())
 		{
 			VolumeDesc d;
-			const V3 at = fist - kUp * (0.035f * b.H);
+			const glm::vec3 at = fist - kUp * (0.035f * b.H);
 			d.pos[0] = at.x; d.pos[1] = at.y; d.pos[2] = at.z;
 			d.radius = std::clamp(0.045f * b.H, 0.12f, 1.4f);
 			d.height = std::clamp(0.13f * b.H, 0.35f, 3.5f);
@@ -1246,11 +1097,11 @@ void EmitFire(Entry& e, const Body& b, float a, float dt, float now, float densi
 			}
 		}
 
-		for (float n = Tick(e.acc[k], (volume ? 14.0f : 22.0f) * density * a, dt); n > 0.0f; n -= 1.0f)
+		for (float n = TickCapped(e.acc[k], (volume ? 14.0f : 22.0f) * density * a, dt); n > 0.0f; n -= 1.0f)
 		{
 			Particle p;
 			SetPos(p, fist + RandDir() * (0.04f * b.H));
-			SetVel(p, V3{ Range(-0.5f, 0.5f), Range(-0.5f, 0.5f), Range(1.6f, 3.6f) } * b.s);
+			SetVel(p, glm::vec3{ Range(-0.5f, 0.5f), Range(-0.5f, 0.5f), Range(1.6f, 3.6f) } * b.s);
 			p.gravity = -1.0f * b.s;
 			p.drag = 0.8f;
 			p.size = Range(0.03f, 0.07f) * b.s;
@@ -1264,11 +1115,11 @@ void EmitFire(Entry& e, const Body& b, float a, float dt, float now, float densi
 		}
 		if (!volume)
 		{
-			for (float n = Tick(e.acc[2 + k], 26.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+			for (float n = TickCapped(e.acc[2 + k], 26.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 			{
 				Particle p;
 				SetPos(p, fist + RandDir() * (0.03f * b.H));
-				SetVel(p, V3{ Range(-0.25f, 0.25f), Range(-0.25f, 0.25f), Range(1.8f, 3.2f) } * b.s);
+				SetVel(p, glm::vec3{ Range(-0.25f, 0.25f), Range(-0.25f, 0.25f), Range(1.8f, 3.2f) } * b.s);
 				p.drag = 1.5f;
 				p.size = Range(0.16f, 0.26f) * b.s;
 				p.sizeEnd = p.size * 0.25f;
@@ -1282,11 +1133,11 @@ void EmitFire(Entry& e, const Body& b, float a, float dt, float now, float densi
 				Push(p);
 			}
 		}
-		for (float n = Tick(e.acc[4], 2.5f * density * a, dt); n > 0.0f; n -= 1.0f)
+		for (float n = TickCapped(e.acc[4], 2.5f * density * a, dt); n > 0.0f; n -= 1.0f)
 		{
 			Particle p;
 			SetPos(p, fist + kUp * (0.14f * b.H) + RandDir() * (0.03f * b.H));
-			SetVel(p, V3{ Range(-0.2f, 0.2f), Range(-0.2f, 0.2f), Range(0.8f, 1.5f) } * b.s);
+			SetVel(p, glm::vec3{ Range(-0.2f, 0.2f), Range(-0.2f, 0.2f), Range(0.8f, 1.5f) } * b.s);
 			p.gravity = -0.2f;
 			p.drag = 0.5f;
 			p.size = 0.15f * b.s;
@@ -1302,9 +1153,9 @@ void EmitFire(Entry& e, const Body& b, float a, float dt, float now, float densi
 	}
 }
 
-void EmitArcs(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
+static void EmitArcs(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
 {
-	V3 pairs[12][2];
+	glm::vec3 pairs[12][2];
 	int np = 0;
 	for (int k = 0; k < 2; ++k)
 	{
@@ -1329,14 +1180,14 @@ void EmitArcs(Entry& e, const Body& b, float a, float dt, float now, float densi
 	const int arcs = (high ? 3 : 2) + static_cast<int>(next() * 2.99f);
 	const float coreW = std::clamp(0.006f * b.H, 0.015f, 0.3f);
 	const float glowW = std::clamp(0.04f * b.H, 0.08f, 1.5f);
-	std::vector<V3> pts;
-	std::vector<V3> twig;
+	std::vector<glm::vec3> pts;
+	std::vector<glm::vec3> twig;
 	for (int i = 0; i < arcs; ++i)
 	{
 		const int pick = static_cast<int>(next() * static_cast<float>(np)) % np;
-		const V3 p0 = pairs[pick][0];
-		const V3 p1 = pairs[pick][1];
-		if (Length(p1 - p0) < 0.01f)
+		const glm::vec3 p0 = pairs[pick][0];
+		const glm::vec3 p1 = pairs[pick][1];
+		if (glm::length(p1 - p0) < 0.01f)
 			continue;
 		const float flick = next() < 0.2f ? 0.3f : 0.75f + 0.25f * next();
 		uint32_t pr = rng;
@@ -1345,15 +1196,15 @@ void EmitArcs(Entry& e, const Body& b, float a, float dt, float now, float densi
 		if (pts.size() > 4 && next() < 0.55f)
 		{
 			const size_t at = 1 + static_cast<size_t>(next() * static_cast<float>(pts.size() - 3));
-			const float reach = Length(p1 - p0) * (0.3f + 0.3f * next());
-			const V3 dir = Normalize(RandDir() + Normalize(p1 - p0, kUp) * 0.5f, kUp);
+			const float reach = glm::length(p1 - p0) * (0.3f + 0.3f * next());
+			const glm::vec3 dir = Normalize(RandDir() + Normalize(p1 - p0, kUp) * 0.5f, kUp);
 			BoltPath(pts[at], pts[at] + dir * reach, levels - 1, 0.2f, pr, twig);
 			BoltStrip(twig, e.tone.hot, e.tone.cool, a * flick * 0.55f, coreW * 0.6f, glowW * 0.55f, out);
 		}
 		rng ^= pr;
 	}
 
-	for (float n = Tick(e.acc[0], 36.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[0], 36.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		const int pick = static_cast<int>(Rnd() * static_cast<float>(np)) % np;
 		Particle p;
@@ -1375,15 +1226,15 @@ void EmitArcs(Entry& e, const Body& b, float a, float dt, float now, float densi
 	}
 }
 
-float ChainLength(const BoneChain& c)
+static float ChainLength(const BoneChain& c)
 {
 	float len = 0.0f;
 	for (size_t i = 1; i < c.pts.size(); ++i)
-		len += Length(ToV3(c.pts[i]) - ToV3(c.pts[i - 1]));
+		len += glm::length(c.pts[i] - (c.pts[i - 1]));
 	return len;
 }
 
-const BoneChain* RandomLimb(const Body& b, V3& p, V3& t, float& r)
+static const BoneChain* RandomLimb(const Body& b, glm::vec3& p, glm::vec3& t, float& r)
 {
 	float total = 0.0f;
 	for (const BoneChain& c : b.chains)
@@ -1411,17 +1262,17 @@ const BoneChain* RandomLimb(const Body& b, V3& p, V3& t, float& r)
 	return chosen;
 }
 
-float FrostLevel(const Entry& e, float now)
+static float FrostLevel(const Entry& e, float now)
 {
-	return e.frostReach * Smooth(GrowOf(e, now, 3.0f));
+	return e.frostReach * SmoothStep01(GrowOf(e, now, 3.0f));
 }
 
-void EmitFrost(Entry& e, const Body& b, float a, float dt, float now, float density)
+static void EmitFrost(Entry& e, const Body& b, float a, float dt, float now, float density)
 {
 	const float level = FrostLevel(e, now);
-	for (float n = Tick(e.acc[0], 10.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[0], 10.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
-		V3 p, t;
+		glm::vec3 p, t;
 		float r;
 		if (!RandomLimb(b, p, t, r))
 			break;
@@ -1429,7 +1280,7 @@ void EmitFrost(Entry& e, const Body& b, float a, float dt, float now, float dens
 			continue;
 		Particle q;
 		SetPos(q, p + RandDir() * (r * 1.3f));
-		SetVel(q, V3{ Range(-0.1f, 0.1f), Range(-0.1f, 0.1f), Range(0.0f, 0.2f) });
+		SetVel(q, glm::vec3{ Range(-0.1f, 0.1f), Range(-0.1f, 0.1f), Range(0.0f, 0.2f) });
 		q.drag = 1.0f;
 		q.size = Range(0.04f, 0.08f) * b.s;
 		q.sizeEnd = 0.0f;
@@ -1442,13 +1293,13 @@ void EmitFrost(Entry& e, const Body& b, float a, float dt, float now, float dens
 		q.flags = ParticleFlag_Additive;
 		Push(q);
 	}
-	for (float n = Tick(e.acc[1], 5.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[1], 5.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		const int k = Rnd() < 0.5f ? 0 : 1;
 		const float ang = Range(0.0f, kTwoPi);
-		const V3 dir = { std::cos(ang), std::sin(ang), 0.0f };
+		const glm::vec3 dir = { std::cos(ang), std::sin(ang), 0.0f };
 		Particle q;
-		SetPos(q, V3{ b.foot[k].x, b.foot[k].y, b.floor + 0.05f * b.s } + dir * (Range(0.0f, 0.15f) * b.H));
+		SetPos(q, glm::vec3{ b.foot[k].x, b.foot[k].y, b.floor + 0.05f * b.s } + dir * (Range(0.0f, 0.15f) * b.H));
 		SetVel(q, dir * (0.3f * b.s) + kUp * (0.05f * b.s));
 		q.gravity = 0.02f;
 		q.drag = 0.4f;
@@ -1465,19 +1316,19 @@ void EmitFrost(Entry& e, const Body& b, float a, float dt, float now, float dens
 	}
 }
 
-void EmitShadow(Entry& e, const Body& b, float a, float dt, float now, float density)
+static void EmitShadow(Entry& e, const Body& b, float a, float dt, float now, float density)
 {
-	for (float n = Tick(e.acc[0], 40.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[0], 40.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
-		V3 p, t;
+		glm::vec3 p, t;
 		float r;
 		if (!RandomLimb(b, p, t, r))
 			break;
-		V3 nn, bn;
+		glm::vec3 nn, bn;
 		Frame(t, b.fwd, nn, bn);
 		const float th = Range(0.0f, kTwoPi) + now * 2.5f;
-		const V3 radial = nn * std::cos(th) + bn * std::sin(th);
-		const V3 curl = bn * std::cos(th) - nn * std::sin(th);
+		const glm::vec3 radial = nn * std::cos(th) + bn * std::sin(th);
+		const glm::vec3 curl = bn * std::cos(th) - nn * std::sin(th);
 		Particle q;
 		SetPos(q, p + radial * (r * 1.25f));
 		SetVel(q, curl * (1.5f * b.s) + t * (0.6f * b.s) + kUp * (0.3f * b.s));
@@ -1503,12 +1354,12 @@ void EmitShadow(Entry& e, const Body& b, float a, float dt, float now, float den
 		}
 		Push(q);
 	}
-	const V3 mid = { b.center.x, b.center.y, b.floor };
-	for (float n = Tick(e.acc[1], 3.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	const glm::vec3 mid = { b.center.x, b.center.y, b.floor };
+	for (float n = TickCapped(e.acc[1], 3.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		const float ang = Range(0.0f, kTwoPi);
 		Particle q;
-		SetPos(q, mid + V3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.0f, 0.18f) * b.H) + kUp * 0.02f);
+		SetPos(q, mid + glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.0f, 0.18f) * b.H) + kUp * 0.02f);
 		q.groundZ = b.floor;
 		q.size = 0.35f * b.H;
 		q.sizeEnd = 0.55f * b.H;
@@ -1521,12 +1372,12 @@ void EmitShadow(Entry& e, const Body& b, float a, float dt, float now, float den
 		q.flags = ParticleFlag_Flat;
 		Push(q);
 	}
-	for (float n = Tick(e.acc[2], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[2], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		const float ang = Range(0.0f, kTwoPi);
 		Particle q;
-		SetPos(q, mid + V3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.05f, 0.25f) * b.H) + kUp * 0.05f);
-		SetVel(q, V3{ 0.0f, 0.0f, Range(0.4f, 0.9f) * b.s });
+		SetPos(q, mid + glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.05f, 0.25f) * b.H) + kUp * 0.05f);
+		SetVel(q, glm::vec3{ 0.0f, 0.0f, Range(0.4f, 0.9f) * b.s });
 		q.drag = 0.6f;
 		q.size = 0.2f * b.s;
 		q.sizeEnd = 0.7f * b.s;
@@ -1540,7 +1391,7 @@ void EmitShadow(Entry& e, const Body& b, float a, float dt, float now, float den
 	}
 }
 
-void RuneAt(const V3& at, float radius, float width, const Entry& e, float a, int sides, bool flat, float spin,
+static void RuneAt(const glm::vec3& at, float radius, float width, const Entry& e, float a, int sides, bool flat, float spin,
 	std::vector<FxInstance>& out)
 {
 	FxInstance r = {};
@@ -1565,7 +1416,7 @@ void RuneAt(const V3& at, float radius, float width, const Entry& e, float a, in
 	++s_instUsed;
 }
 
-void RingAt(const V3& at, float radius, float width, float tilt, float spin, const Entry& e, float a,
+static void RingAt(const glm::vec3& at, float radius, float width, float tilt, float spin, const Entry& e, float a,
 	std::vector<FxInstance>& out)
 {
 	FxInstance r = {};
@@ -1588,9 +1439,9 @@ void RingAt(const V3& at, float radius, float width, float tilt, float spin, con
 	++s_instUsed;
 }
 
-void EmitRunes(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
+static void EmitRunes(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
 {
-	const float grow = Smooth(GrowOf(e, now, 0.6f));
+	const float grow = SmoothStep01(GrowOf(e, now, 0.6f));
 	const float w = std::clamp(0.004f * b.H, 0.012f, 0.15f);
 	if (Room(out, 9))
 	{
@@ -1605,13 +1456,13 @@ void EmitRunes(Entry& e, const Body& b, float a, float dt, float now, float dens
 		RuneAt(b.pelvis, std::max(b.spineR * 1.7f, 0.1f * b.H) * grow, w * 1.2f, e, a, 7, true, 0.6f, out);
 	}
 
-	const V3 joints[7] = { b.elbow[0], b.elbow[1], b.knee[0], b.knee[1], b.shoulder[0], b.shoulder[1], b.pelvis };
-	for (float n = Tick(e.acc[0], 14.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	const glm::vec3 joints[7] = { b.elbow[0], b.elbow[1], b.knee[0], b.knee[1], b.shoulder[0], b.shoulder[1], b.pelvis };
+	for (float n = TickCapped(e.acc[0], 14.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
-		const V3 at = joints[static_cast<int>(Rnd() * 7.0f) % 7];
+		const glm::vec3 at = joints[static_cast<int>(Rnd() * 7.0f) % 7];
 		Particle q;
 		SetPos(q, at + RandDir() * (0.02f * b.H));
-		SetVel(q, V3{ 0.0f, 0.0f, Range(0.05f, 0.25f) * b.s });
+		SetVel(q, glm::vec3{ 0.0f, 0.0f, Range(0.05f, 0.25f) * b.s });
 		q.drag = 1.0f;
 		q.size = Range(0.25f, 0.35f) * b.s;
 		q.sizeEnd = q.size * 1.4f;
@@ -1624,12 +1475,12 @@ void EmitRunes(Entry& e, const Body& b, float a, float dt, float now, float dens
 		q.flags = ParticleFlag_Additive;
 		Push(q);
 	}
-	for (float n = Tick(e.acc[1], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[1], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
-		const V3 at = joints[static_cast<int>(Rnd() * 7.0f) % 7];
+		const glm::vec3 at = joints[static_cast<int>(Rnd() * 7.0f) % 7];
 		Particle q;
 		SetPos(q, at + RandDir() * (0.05f * b.H));
-		SetVel(q, V3{ Range(-0.1f, 0.1f), Range(-0.1f, 0.1f), Range(0.4f, 0.9f) } * b.s);
+		SetVel(q, glm::vec3{ Range(-0.1f, 0.1f), Range(-0.1f, 0.1f), Range(0.4f, 0.9f) } * b.s);
 		q.drag = 0.8f;
 		q.size = Range(0.04f, 0.07f) * b.s;
 		q.sizeEnd = 0.0f;
@@ -1644,15 +1495,15 @@ void EmitRunes(Entry& e, const Body& b, float a, float dt, float now, float dens
 	}
 }
 
-void EmitToxic(Entry& e, const Body& b, float a, float dt, float now, float density)
+static void EmitToxic(Entry& e, const Body& b, float a, float dt, float now, float density)
 {
-	const V3 sites[3] = { b.tip[0], b.tip[1], b.chin };
+	const glm::vec3 sites[3] = { b.tip[0], b.tip[1], b.chin };
 	const float g = 32.0f * b.s;
 	for (int i = 0; i < 3; ++i)
 	{
-		for (float n = Tick(e.acc[i], 1.4f * std::max(density, 0.5f) * a, dt); n > 0.0f; n -= 1.0f)
+		for (float n = TickCapped(e.acc[i], 1.4f * std::max(density, 0.5f) * a, dt); n > 0.0f; n -= 1.0f)
 		{
-			const V3 at = sites[i] + V3{ Range(-0.01f, 0.01f), Range(-0.01f, 0.01f), -0.01f } * b.H;
+			const glm::vec3 at = sites[i] + glm::vec3{ Range(-0.01f, 0.01f), Range(-0.01f, 0.01f), -0.01f } * b.H;
 			const float form = 0.5f;
 			Particle d;
 			SetPos(d, at);
@@ -1669,7 +1520,7 @@ void EmitToxic(Entry& e, const Body& b, float a, float dt, float now, float dens
 			const float fall = (-v0 + std::sqrt(v0 * v0 + 2.0f * g * h)) / g;
 			Particle f;
 			SetPos(f, at);
-			SetVel(f, V3{ 0.0f, 0.0f, -v0 });
+			SetVel(f, glm::vec3{ 0.0f, 0.0f, -v0 });
 			f.gravity = g;
 			f.drag = 0.0f;
 			f.groundZ = b.floor;
@@ -1684,7 +1535,7 @@ void EmitToxic(Entry& e, const Body& b, float a, float dt, float now, float dens
 
 			const float landAt = now + form + fall;
 			Particle s;
-			SetPos(s, V3{ at.x, at.y, b.floor + 0.01f });
+			SetPos(s, glm::vec3{ at.x, at.y, b.floor + 0.01f });
 			s.groundZ = b.floor;
 			s.size = 0.04f * b.s;
 			s.sizeEnd = Range(0.3f, 0.45f) * b.s;
@@ -1700,8 +1551,8 @@ void EmitToxic(Entry& e, const Body& b, float a, float dt, float now, float dens
 			{
 				const float ang = Range(0.0f, kTwoPi);
 				Particle sp;
-				SetPos(sp, V3{ at.x, at.y, b.floor + 0.02f });
-				SetVel(sp, V3{ std::cos(ang) * 1.2f, std::sin(ang) * 1.2f, Range(1.2f, 2.2f) } * b.s);
+				SetPos(sp, glm::vec3{ at.x, at.y, b.floor + 0.02f });
+				SetVel(sp, glm::vec3{ std::cos(ang) * 1.2f, std::sin(ang) * 1.2f, Range(1.2f, 2.2f) } * b.s);
 				sp.gravity = 20.0f * b.s;
 				sp.groundZ = b.floor;
 				sp.size = 0.02f * b.s;
@@ -1714,11 +1565,11 @@ void EmitToxic(Entry& e, const Body& b, float a, float dt, float now, float dens
 			}
 		}
 	}
-	for (float n = Tick(e.acc[3], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[3], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		Particle m;
 		SetPos(m, Lerp(b.pelvis, b.head, Rnd()) + RandDir() * (b.spineR * 1.4f));
-		SetVel(m, V3{ Range(-0.15f, 0.15f), Range(-0.15f, 0.15f), Range(0.2f, 0.45f) } * b.s);
+		SetVel(m, glm::vec3{ Range(-0.15f, 0.15f), Range(-0.15f, 0.15f), Range(0.2f, 0.45f) } * b.s);
 		m.drag = 0.4f;
 		m.size = 0.3f * b.s;
 		m.sizeEnd = Range(1.0f, 1.3f) * b.s;
@@ -1733,7 +1584,7 @@ void EmitToxic(Entry& e, const Body& b, float a, float dt, float now, float dens
 	}
 }
 
-V3 CasterHand(PlayerClient* caster, std::vector<BoneChain>& scratch)
+static glm::vec3 CasterHand(PlayerClient* caster, std::vector<BoneChain>& scratch)
 {
 	if (SpawnBoneChains(caster, scratch) || SpawnCapsuleChains(caster, scratch))
 	{
@@ -1747,31 +1598,31 @@ V3 CasterHand(PlayerClient* caster, std::vector<BoneChain>& scratch)
 	return { caster->X, caster->Y, caster->Z + SpawnHeight(caster) * 0.1f };
 }
 
-void EmitSiphon(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<BoneChain>& scratch)
+static void EmitSiphon(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<BoneChain>& scratch)
 {
 	PlayerClient* caster = e.casterId > 0 && e.casterId != e.spawnId ? GetSpawnByID(static_cast<uint32_t>(e.casterId)) : nullptr;
-	const V3 src = b.chest + b.fwd * (b.spineR * 0.8f);
+	const glm::vec3 src = b.chest + b.fwd * (b.spineR * 0.8f);
 	bool linked = false;
-	V3 dst = src + kUp * (0.4f * b.H);
+	glm::vec3 dst = src + kUp * (0.4f * b.H);
 	if (caster)
 	{
 		dst = CasterHand(caster, scratch);
-		linked = Length(dst - src) < 250.0f;
+		linked = glm::length(dst - src) < 250.0f;
 		if (!linked)
 			dst = src + kUp * (0.4f * b.H);
 	}
-	const float span = Length(dst - src);
-	for (float n = Tick(e.acc[0], 40.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	const float span = glm::length(dst - src);
+	for (float n = TickCapped(e.acc[0], 40.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		Particle q;
-		const V3 from = src + RandDir() * (b.spineR * 0.5f);
+		const glm::vec3 from = src + RandDir() * (b.spineR * 0.5f);
 		SetPos(q, from);
 		q.life = linked ? std::clamp(span / (12.0f * b.s), 0.45f, 1.4f) * Range(0.85f, 1.15f) : Range(0.6f, 1.0f);
 		const float g = Range(-6.0f, 6.0f) * b.s;
 		q.gravity = g;
 		q.drag = 0.0f;
-		const V3 v = (dst - from) * (1.0f / q.life) + kUp * (0.5f * g * q.life);
-		SetVel(q, linked ? v : V3{ Range(-0.3f, 0.3f), Range(-0.3f, 0.3f), Range(0.6f, 1.2f) } * b.s);
+		const glm::vec3 v = (dst - from) * (1.0f / q.life) + kUp * (0.5f * g * q.life);
+		SetVel(q, linked ? v : glm::vec3{ Range(-0.3f, 0.3f), Range(-0.3f, 0.3f), Range(0.6f, 1.2f) } * b.s);
 		if (!linked)
 			q.gravity = -0.3f;
 		q.rot = Range(0.0f, kTwoPi);
@@ -1795,7 +1646,7 @@ void EmitSiphon(Entry& e, const Body& b, float a, float dt, float now, float den
 		}
 		Push(q);
 	}
-	for (float n = Tick(e.acc[1], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[1], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		Particle q;
 		SetPos(q, src + RandDir() * (b.spineR * 0.4f));
@@ -1812,7 +1663,7 @@ void EmitSiphon(Entry& e, const Body& b, float a, float dt, float now, float den
 		Push(q);
 	}
 	if (linked)
-		for (float n = Tick(e.acc[2], 7.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+		for (float n = TickCapped(e.acc[2], 7.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 		{
 			Particle q;
 			SetPos(q, dst + RandDir() * (0.02f * b.H));
@@ -1830,25 +1681,25 @@ void EmitSiphon(Entry& e, const Body& b, float a, float dt, float now, float den
 }
 
 
-void HammerRing(MeshVertex* out, const V3& c, const V3& axis, const V3& e1, float r, float v, bool cap, const V3& capN)
+static void HammerRing(MeshVertex* out, const glm::vec3& c, const glm::vec3& axis, const glm::vec3& e1, float r, float v, bool cap, const glm::vec3& capN)
 {
-	const V3 e2 = Cross(axis, e1);
+	const glm::vec3 e2 = glm::cross(axis, e1);
 	for (int k = 0; k < kHamRingVerts; ++k)
 	{
 		const float ang = kTwoPi * static_cast<float>(k) / static_cast<float>(kHamSides);
-		const V3 d = e1 * std::cos(ang) + e2 * std::sin(ang);
-		SetV(out[k], c + d * r, cap ? capN : d, static_cast<float>(k) / static_cast<float>(kHamSides), v);
+		const glm::vec3 d = e1 * std::cos(ang) + e2 * std::sin(ang);
+		SetMeshVertex(out[k], c + d * r, cap ? capN : d, static_cast<float>(k) / static_cast<float>(kHamSides), v);
 	}
 }
 
-void WriteHammer(std::vector<MeshVertex>& verts, const V3& pivot, const V3& d, const V3& a, float L)
+static void WriteHammer(std::vector<MeshVertex>& verts, const glm::vec3& pivot, const glm::vec3& d, const glm::vec3& a, float L)
 {
 	const float hz[kHaftRings] = { -0.1f, -0.09f, -0.03f, 0.0f, 0.5f, 0.9f, 0.97f, 1.0f };
 	const float hr[kHaftRings] = { 0.0f, 0.06f, 0.06f, 0.032f, 0.032f, 0.036f, 0.05f, 0.05f };
 	for (int i = 0; i < kHaftRings; ++i)
 		HammerRing(verts.data() + static_cast<size_t>(i) * kHamRingVerts, pivot + d * (hz[i] * L), d, a, hr[i] * L,
 			(hz[i] + 0.1f) / 1.1f, i == 0, d * -1.0f);
-	const V3 headC = pivot + d * L;
+	const glm::vec3 headC = pivot + d * L;
 	const float hx[kHeadRings] = { -0.3f, -0.3f, -0.27f, -0.12f, 0.12f, 0.27f, 0.3f, 0.3f };
 	const float hrr[kHeadRings] = { 0.0f, 0.15f, 0.17f, 0.155f, 0.155f, 0.17f, 0.15f, 0.0f };
 	for (int i = 0; i < kHeadRings; ++i)
@@ -1859,31 +1710,31 @@ void WriteHammer(std::vector<MeshVertex>& verts, const V3& pivot, const V3& d, c
 	}
 }
 
-V3 HeadTop(const Body& b)
+static glm::vec3 HeadTop(const Body& b)
 {
-	return b.spine ? ToV3(b.spine->pts.back()) : b.head + kUp * (0.08f * b.H);
+	return b.spine ? b.spine->pts.back() : b.head + kUp * (0.08f * b.H);
 }
 
-V3 SwingDir(const Body& b, const V3& at)
+static glm::vec3 SwingDir(const Body& b, const glm::vec3& at)
 {
-	V3 cam;
-	if (!CameraPos(cam))
+	glm::vec3 cam;
+	if (!CameraPosition(cam))
 		return b.fwd;
-	const V3 view = Flat(at - cam);
-	return Normalize(Cross(Normalize(view, b.fwd), kUp), b.fwd);
+	const glm::vec3 view = Flat(at - cam);
+	return Normalize(glm::cross(Normalize(view, b.fwd), kUp), b.fwd);
 }
 
-constexpr float kSmiteImpact = 0.5f;
+static constexpr float kSmiteImpact = 0.5f;
 
-bool BuildHammer(Entry& e, const Body& b, float now, std::vector<MeshVertex>& verts, MeshDraw& draw)
+static bool BuildHammer(Entry& e, const Body& b, float now, std::vector<MeshVertex>& verts, MeshDraw& draw)
 {
 	const float t = now - e.start;
 	if (t > 1.1f || t < 0.0f)
 		return false;
 	verts.resize(kHammerVerts);
 	const float L = std::clamp(0.5f * b.H, 1.5f, 30.0f);
-	const V3 top = HeadTop(b);
-	const V3 sw = SwingDir(b, top);
+	const glm::vec3 top = HeadTop(b);
+	const glm::vec3 sw = SwingDir(b, top);
 	const float cocked = -0.7f;
 	float th = cocked;
 	float dissolve = 0.0f;
@@ -1905,9 +1756,9 @@ bool BuildHammer(Entry& e, const Body& b, float now, std::vector<MeshVertex>& ve
 			rise = (t - 0.7f) * 0.3f * b.H;
 		}
 	}
-	const V3 d = kUp * std::cos(th) + sw * std::sin(th);
-	const V3 a = sw * std::cos(th) - kUp * std::sin(th);
-	const V3 pivot = top + kUp * (0.3f * L + rise) - sw * L;
+	const glm::vec3 d = kUp * std::cos(th) + sw * std::sin(th);
+	const glm::vec3 a = sw * std::cos(th) - kUp * std::sin(th);
+	const glm::vec3 pivot = top + kUp * (0.3f * L + rise) - sw * L;
 	WriteHammer(verts, pivot, d, a, L);
 
 	draw = MeshDraw{};
@@ -1925,14 +1776,14 @@ bool BuildHammer(Entry& e, const Body& b, float now, std::vector<MeshVertex>& ve
 	return true;
 }
 
-void RootBurst(const V3& at, const Body& b, float birth, float density)
+static void RootBurst(const glm::vec3& at, const Body& b, float birth, float density)
 {
 	for (int i = 0; i < static_cast<int>(10.0f * density) + 2; ++i)
 	{
 		const float ang = Range(0.0f, kTwoPi);
 		Particle p;
-		SetPos(p, at + V3{ std::cos(ang), std::sin(ang), 0.0f } * (0.03f * b.H) + kUp * 0.05f);
-		SetVel(p, V3{ std::cos(ang) * Range(0.8f, 2.5f), std::sin(ang) * Range(0.8f, 2.5f), Range(2.5f, 6.0f) } * b.s);
+		SetPos(p, at + glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (0.03f * b.H) + kUp * 0.05f);
+		SetVel(p, glm::vec3{ std::cos(ang) * Range(0.8f, 2.5f), std::sin(ang) * Range(0.8f, 2.5f), Range(2.5f, 6.0f) } * b.s);
 		p.gravity = 28.0f * b.s;
 		p.drag = 0.4f;
 		p.bounce = 0.3f;
@@ -1953,7 +1804,7 @@ void RootBurst(const V3& at, const Body& b, float birth, float density)
 	{
 		Particle p;
 		SetPos(p, at + RandDir() * (0.04f * b.H) + kUp * 0.1f);
-		SetVel(p, V3{ Range(-0.4f, 0.4f), Range(-0.4f, 0.4f), Range(0.4f, 1.0f) } * b.s);
+		SetVel(p, glm::vec3{ Range(-0.4f, 0.4f), Range(-0.4f, 0.4f), Range(0.4f, 1.0f) } * b.s);
 		p.gravity = -0.15f;
 		p.drag = 0.8f;
 		p.size = 0.3f * b.s;
@@ -1968,7 +1819,7 @@ void RootBurst(const V3& at, const Body& b, float birth, float density)
 	}
 }
 
-void Stroke(const V3& p0, const V3& p1, const float rgb[3], float alpha, float width, std::vector<FxInstance>& out)
+static void Stroke(const glm::vec3& p0, const glm::vec3& p1, const float rgb[3], float alpha, float width, std::vector<FxInstance>& out)
 {
 	FxInstance s = {};
 	s.form = FxForm_Segment;
@@ -1984,7 +1835,7 @@ void Stroke(const V3& p0, const V3& p1, const float rgb[3], float alpha, float w
 	++s_instUsed;
 }
 
-void GlyphAt(const V3& at, uint32_t glyph, float size, float width, const float c0[3], const float c1[3], float alpha,
+static void GlyphAt(const glm::vec3& at, uint32_t glyph, float size, float width, const float c0[3], const float c1[3], float alpha,
 	std::vector<FxInstance>& out)
 {
 	FxInstance g = {};
@@ -2008,12 +1859,12 @@ void GlyphAt(const V3& at, uint32_t glyph, float size, float width, const float 
 	++s_instUsed;
 }
 
-uint32_t VineSeed(int spawnId, uint32_t salt)
+static uint32_t VineSeed(int spawnId, uint32_t salt)
 {
 	return Hash(static_cast<uint32_t>(spawnId) * 2246822519u ^ salt);
 }
 
-void EmitBriar(Entry& e, const Body& b, float a, float dt, float now, float density)
+static void EmitBriar(Entry& e, const Body& b, float a, float dt, float now, float density)
 {
 	const float grow = Clamp01((now - e.start) / 1.6f);
 	VineDesc v;
@@ -2033,15 +1884,15 @@ void EmitBriar(Entry& e, const Body& b, float a, float dt, float now, float dens
 	v.seed = VineSeed(e.spawnId, 0x3B21A9C7u);
 	SubmitVine(v);
 
-	for (float n = Tick(e.acc[0], 7.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[0], 7.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
 	{
-		V3 p, t;
+		glm::vec3 p, t;
 		float r;
 		if (!RandomLimb(b, p, t, r))
 			break;
 		Particle q;
 		SetPos(q, p + RandDir() * (r * 1.3f));
-		SetVel(q, V3{ Range(-0.5f, 0.5f), Range(-0.5f, 0.5f), Range(-0.2f, 0.3f) } * b.s);
+		SetVel(q, glm::vec3{ Range(-0.5f, 0.5f), Range(-0.5f, 0.5f), Range(-0.2f, 0.3f) } * b.s);
 		q.gravity = 0.9f * b.s;
 		q.drag = 2.2f;
 		q.size = Range(0.04f, 0.07f) * b.s;
@@ -2060,15 +1911,15 @@ void EmitBriar(Entry& e, const Body& b, float a, float dt, float now, float dens
 		q.flags = ParticleFlag_Bounce;
 		Push(q);
 	}
-	for (float n = Tick(e.acc[1], 10.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[1], 10.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
 	{
-		V3 p, t;
+		glm::vec3 p, t;
 		float r;
 		if (!RandomLimb(b, p, t, r))
 			break;
 		Particle q;
 		SetPos(q, p + RandDir() * (r * 1.6f));
-		SetVel(q, V3{ Range(-0.15f, 0.15f), Range(-0.15f, 0.15f), Range(0.15f, 0.5f) } * b.s);
+		SetVel(q, glm::vec3{ Range(-0.15f, 0.15f), Range(-0.15f, 0.15f), Range(0.15f, 0.5f) } * b.s);
 		q.drag = 0.8f;
 		q.size = Range(0.015f, 0.03f) * b.s;
 		q.sizeEnd = q.size * 0.5f;
@@ -2081,7 +1932,7 @@ void EmitBriar(Entry& e, const Body& b, float a, float dt, float now, float dens
 	}
 }
 
-void EmitThorns(Entry& e, const Body& b, float a, float dt, float now, float density)
+static void EmitThorns(Entry& e, const Body& b, float a, float dt, float now, float density)
 {
 	const float grow = Clamp01((now - e.start) / 1.2f);
 	VineDesc v;
@@ -2101,15 +1952,15 @@ void EmitThorns(Entry& e, const Body& b, float a, float dt, float now, float den
 	v.seed = VineSeed(e.spawnId, 0x7A0F11E5u);
 	SubmitVine(v);
 
-	for (float n = Tick(e.acc[0], 28.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[0], 28.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
 	{
-		V3 p, t;
+		glm::vec3 p, t;
 		float r;
 		if (!RandomLimb(b, p, t, r))
 			break;
 		Particle q;
 		SetPos(q, p + RandDir() * (r * 1.25f));
-		SetVel(q, V3{ Range(-0.4f, 0.4f), Range(-0.4f, 0.4f), Range(1.2f, 3.0f) } * b.s);
+		SetVel(q, glm::vec3{ Range(-0.4f, 0.4f), Range(-0.4f, 0.4f), Range(1.2f, 3.0f) } * b.s);
 		q.gravity = -0.8f * b.s;
 		q.drag = 0.9f;
 		q.size = Range(0.025f, 0.055f) * b.s;
@@ -2121,15 +1972,15 @@ void EmitThorns(Entry& e, const Body& b, float a, float dt, float now, float den
 		q.flags = ParticleFlag_Additive | ParticleFlag_Streak;
 		Push(q);
 	}
-	for (float n = Tick(e.acc[1], 16.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[1], 16.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
 	{
-		V3 p, t;
+		glm::vec3 p, t;
 		float r;
 		if (!RandomLimb(b, p, t, r))
 			break;
 		Particle q;
 		SetPos(q, p + RandDir() * (r * 1.2f));
-		SetVel(q, V3{ Range(-0.2f, 0.2f), Range(-0.2f, 0.2f), Range(1.0f, 2.0f) } * b.s);
+		SetVel(q, glm::vec3{ Range(-0.2f, 0.2f), Range(-0.2f, 0.2f), Range(1.0f, 2.0f) } * b.s);
 		q.drag = 1.5f;
 		q.size = Range(0.09f, 0.15f) * b.s;
 		q.sizeEnd = q.size * 0.2f;
@@ -2142,15 +1993,15 @@ void EmitThorns(Entry& e, const Body& b, float a, float dt, float now, float den
 		q.flags = ParticleFlag_Additive;
 		Push(q);
 	}
-	for (float n = Tick(e.acc[2], 3.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[2], 3.0f * density * a * grow, dt); n > 0.0f; n -= 1.0f)
 	{
-		V3 p, t;
+		glm::vec3 p, t;
 		float r;
 		if (!RandomLimb(b, p, t, r))
 			break;
 		Particle q;
 		SetPos(q, p + kUp * (r * 1.5f));
-		SetVel(q, V3{ Range(-0.2f, 0.2f), Range(-0.2f, 0.2f), Range(0.6f, 1.2f) } * b.s);
+		SetVel(q, glm::vec3{ Range(-0.2f, 0.2f), Range(-0.2f, 0.2f), Range(0.6f, 1.2f) } * b.s);
 		q.gravity = -0.2f;
 		q.drag = 0.5f;
 		q.size = 0.15f * b.s;
@@ -2174,15 +2025,15 @@ void EmitThorns(Entry& e, const Body& b, float a, float dt, float now, float den
 		if (!sites[i])
 			continue;
 		const ChainPt cp = ChainAt(*sites[i], 0.55f);
-		V3 n, bn;
+		glm::vec3 n, bn;
 		Frame(cp.t, b.fwd, n, bn);
 		const float ang = Rand(e.seed, 41u, static_cast<uint32_t>(i)) * kTwoPi;
-		const V3 at = cp.p + (n * std::cos(ang) + bn * std::sin(ang)) * (cp.r * 1.25f) - kUp * (0.01f * b.H);
+		const glm::vec3 at = cp.p + (n * std::cos(ang) + bn * std::sin(ang)) * (cp.r * 1.25f) - kUp * (0.01f * b.H);
 		VolumeDesc d;
 		d.pos[0] = at.x; d.pos[1] = at.y; d.pos[2] = at.z;
 		d.radius = std::clamp(0.022f * b.H, 0.08f, 0.7f);
 		d.height = std::clamp(0.06f * b.H, 0.2f, 1.8f);
-		d.intensity = 0.75f * a * Smooth((grow - 0.4f) / 0.3f);
+		d.intensity = 0.75f * a * SmoothStep01((grow - 0.4f) / 0.3f);
 		std::copy(e.tone.hot, e.tone.hot + 3, d.rgbaHot);
 		d.rgbaHot[3] = 1.0f;
 		std::copy(e.tone.cool, e.tone.cool + 3, d.rgbaCool);
@@ -2194,7 +2045,7 @@ void EmitThorns(Entry& e, const Body& b, float a, float dt, float now, float den
 	}
 }
 
-void EmitRoots(Entry& e, const Body& b, float a, float dt, float now, float density)
+static void EmitRoots(Entry& e, const Body& b, float a, float dt, float now, float density)
 {
 	const float grow = Clamp01((now - e.start) / 1.8f);
 	VineDesc v;
@@ -2224,18 +2075,18 @@ void EmitRoots(Entry& e, const Body& b, float a, float dt, float now, float dens
 				const uint32_t key = static_cast<uint32_t>(k * 8 + j);
 				const float ang = Rand(e.seed, key, 3u) * kTwoPi;
 				const float dist = (0.1f + 0.12f * Rand(e.seed, key, 4u)) * b.H;
-				const V3 at = { b.foot[k].x + std::cos(ang) * dist, b.foot[k].y + std::sin(ang) * dist, b.floor };
+				const glm::vec3 at = { b.foot[k].x + std::cos(ang) * dist, b.foot[k].y + std::sin(ang) * dist, b.floor };
 				RootBurst(at, b, now + 0.15f * static_cast<float>(j) + 0.1f * static_cast<float>(k), density);
 			}
 	}
 	if (grow < 1.0f)
-		for (float n = Tick(e.acc[0], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+		for (float n = TickCapped(e.acc[0], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 		{
 			const int k = Rnd() < 0.5f ? 0 : 1;
 			const float ang = Range(0.0f, kTwoPi);
 			Particle p;
-			SetPos(p, V3{ b.foot[k].x, b.foot[k].y, b.floor + 0.05f } + V3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.05f, 0.2f) * b.H));
-			SetVel(p, V3{ Range(-0.3f, 0.3f), Range(-0.3f, 0.3f), Range(0.3f, 0.8f) } * b.s);
+			SetPos(p, glm::vec3{ b.foot[k].x, b.foot[k].y, b.floor + 0.05f } + glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.05f, 0.2f) * b.H));
+			SetVel(p, glm::vec3{ Range(-0.3f, 0.3f), Range(-0.3f, 0.3f), Range(0.3f, 0.8f) } * b.s);
 			p.drag = 0.8f;
 			p.size = 0.25f * b.s;
 			p.sizeEnd = 0.9f * b.s;
@@ -2249,10 +2100,10 @@ void EmitRoots(Entry& e, const Body& b, float a, float dt, float now, float dens
 		}
 }
 
-void EmitSmite(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
+static void EmitSmite(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
 {
 	const float t = now - e.start;
-	const V3 top = HeadTop(b);
+	const glm::vec3 top = HeadTop(b);
 	const float white[3] = { std::min(1.0f, 0.6f + 0.4f * e.tone.hot[0]), std::min(1.0f, 0.6f + 0.4f * e.tone.hot[1]),
 		std::min(1.0f, 0.6f + 0.4f * e.tone.hot[2]) };
 
@@ -2278,7 +2129,7 @@ void EmitSmite(Entry& e, const Body& b, float a, float dt, float now, float dens
 			const float ang = Range(0.0f, kTwoPi);
 			Particle q;
 			SetPos(q, top);
-			SetVel(q, V3{ std::cos(ang) * Range(3.0f, 9.0f), std::sin(ang) * Range(3.0f, 9.0f), Range(1.0f, 7.0f) } * b.s);
+			SetVel(q, glm::vec3{ std::cos(ang) * Range(3.0f, 9.0f), std::sin(ang) * Range(3.0f, 9.0f), Range(1.0f, 7.0f) } * b.s);
 			q.gravity = 14.0f * b.s;
 			q.drag = 1.2f;
 			q.groundZ = b.floor;
@@ -2318,18 +2169,18 @@ void EmitSmite(Entry& e, const Body& b, float a, float dt, float now, float dens
 		}
 	}
 
-	const float column = Smooth((t - 0.3f) / 0.2f) * (1.0f - Smooth((t - 0.6f) / 0.6f));
+	const float column = SmoothStep01((t - 0.3f) / 0.2f) * (1.0f - SmoothStep01((t - 0.6f) / 0.6f));
 	if (column > 0.01f)
 	{
-		const std::vector<V3> beam = { top, top + kUp * 40.0f };
+		const std::vector<glm::vec3> beam = { top, top + kUp * 40.0f };
 		BoltStrip(beam, e.tone.hot, e.tone.cool, column * a, std::clamp(0.04f * b.H, 0.06f, 1.2f),
 			std::clamp(0.4f * b.H, 0.5f, 10.0f), out);
-		for (float n = Tick(e.acc[0], 20.0f * density * column, dt); n > 0.0f; n -= 1.0f)
+		for (float n = TickCapped(e.acc[0], 20.0f * density * column, dt); n > 0.0f; n -= 1.0f)
 		{
 			const float ang = Range(0.0f, kTwoPi);
 			Particle q;
-			SetPos(q, top + V3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.0f, 0.15f) * b.H) + kUp * Range(0.5f, 12.0f));
-			SetVel(q, V3{ 0.0f, 0.0f, -Range(4.0f, 8.0f) * b.s });
+			SetPos(q, top + glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (Range(0.0f, 0.15f) * b.H) + kUp * Range(0.5f, 12.0f));
+			SetVel(q, glm::vec3{ 0.0f, 0.0f, -Range(4.0f, 8.0f) * b.s });
 			q.drag = 0.2f;
 			q.size = Range(0.04f, 0.08f) * b.s;
 			q.sizeEnd = 0.0f;
@@ -2351,15 +2202,15 @@ void EmitSmite(Entry& e, const Body& b, float a, float dt, float now, float dens
 		for (int i = 0; i < 3 && Room(out, 1); ++i)
 		{
 			const float ang = now * 2.6f + kTwoPi * static_cast<float>(i) / 3.0f;
-			const V3 at = top + kUp * (0.07f * b.H + 0.015f * b.H * std::sin(now * 3.0f + static_cast<float>(i)))
-				+ V3{ std::cos(ang), std::sin(ang), 0.0f } * (0.13f * b.H);
+			const glm::vec3 at = top + kUp * (0.07f * b.H + 0.015f * b.H * std::sin(now * 3.0f + static_cast<float>(i)))
+				+ glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (0.13f * b.H);
 			GlyphAt(at, Glyph_Star, size, width, yellow, amber, a * (0.7f + 0.3f * std::sin(now * 9.0f + static_cast<float>(i))), out);
 		}
-		for (float n = Tick(e.acc[1], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+		for (float n = TickCapped(e.acc[1], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 		{
 			const float ang = Range(0.0f, kTwoPi);
 			Particle q;
-			SetPos(q, top + kUp * (0.07f * b.H) + V3{ std::cos(ang), std::sin(ang), 0.0f } * (0.13f * b.H));
+			SetPos(q, top + kUp * (0.07f * b.H) + glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (0.13f * b.H));
 			q.size = Range(0.04f, 0.07f) * b.s;
 			q.sizeEnd = 0.0f;
 			q.rot = Range(0.0f, kTwoPi);
@@ -2374,13 +2225,13 @@ void EmitSmite(Entry& e, const Body& b, float a, float dt, float now, float dens
 	}
 }
 
-void EmitSleep(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
+static void EmitSleep(Entry& e, const Body& b, float a, float dt, float now, float density, std::vector<FxInstance>& out)
 {
-	const V3 top = HeadTop(b);
-	V3 cam;
-	const V3 view = CameraPos(cam) ? Normalize(top - cam, b.fwd) : b.fwd;
-	const V3 R = Normalize(Cross(view, kUp), AnyPerp(view));
-	const V3 U = Normalize(Cross(R, view), kUp);
+	const glm::vec3 top = HeadTop(b);
+	glm::vec3 cam;
+	const glm::vec3 view = CameraPosition(cam) ? Normalize(top - cam, b.fwd) : b.fwd;
+	const glm::vec3 R = Normalize(glm::cross(view, kUp), AnyPerpendicular(view));
+	const glm::vec3 U = Normalize(glm::cross(R, view), kUp);
 	const float core[3] = { 0.88f, 0.88f, 1.0f };
 	const float glow[3] = { 0.55f, 0.45f, 1.0f };
 	const float period = 0.9f;
@@ -2395,16 +2246,16 @@ void EmitSleep(Entry& e, const Body& b, float a, float dt, float now, float dens
 		const float k = age / life;
 		const float sz = (0.035f + 0.05f * k) * b.H;
 		const float sway = 0.06f * b.H * std::sin(age * 1.6f + static_cast<float>(i) * 1.3f) + (i % 2 == 0 ? 0.04f : -0.02f) * b.H;
-		const V3 c = top + kUp * (0.08f * b.H + k * 0.35f * b.H) + R * sway;
-		const float alpha = Smooth(age / 0.35f) * std::pow(1.0f - k, 1.5f) * a;
+		const glm::vec3 c = top + kUp * (0.08f * b.H + k * 0.35f * b.H) + R * sway;
+		const float alpha = SmoothStep01(age / 0.35f) * std::pow(1.0f - k, 1.5f) * a;
 		const float tilt = 0.25f * std::sin(static_cast<float>(i) * 2.1f + age);
-		const V3 Rr = R * std::cos(tilt) + U * std::sin(tilt);
-		const V3 Ur = U * std::cos(tilt) - R * std::sin(tilt);
-		const V3 TL = c - Rr * sz + Ur * sz;
-		const V3 TR = c + Rr * sz + Ur * sz;
-		const V3 BL = c - Rr * sz - Ur * sz;
-		const V3 BR = c + Rr * sz - Ur * sz;
-		const V3 strokes[3][2] = { { TL, TR }, { TR, BL }, { BL, BR } };
+		const glm::vec3 Rr = R * std::cos(tilt) + U * std::sin(tilt);
+		const glm::vec3 Ur = U * std::cos(tilt) - R * std::sin(tilt);
+		const glm::vec3 TL = c - Rr * sz + Ur * sz;
+		const glm::vec3 TR = c + Rr * sz + Ur * sz;
+		const glm::vec3 BL = c - Rr * sz - Ur * sz;
+		const glm::vec3 BR = c + Rr * sz - Ur * sz;
+		const glm::vec3 strokes[3][2] = { { TL, TR }, { TR, BL }, { BL, BR } };
 		for (const auto& st : strokes)
 		{
 			Stroke(st[0], st[1], glow, 0.35f * alpha, 0.3f * sz, out);
@@ -2419,19 +2270,19 @@ void EmitSleep(Entry& e, const Body& b, float a, float dt, float now, float dens
 	{
 		const float moonA[3] = { 1.0f, 0.95f, 0.7f };
 		const float moonB[3] = { 0.7f, 0.6f, 1.0f };
-		const V3 moon = top + kUp * (0.18f * b.H) + V3{ std::cos(ang), std::sin(ang), 0.0f } * (0.22f * b.H);
+		const glm::vec3 moon = top + kUp * (0.18f * b.H) + glm::vec3{ std::cos(ang), std::sin(ang), 0.0f } * (0.22f * b.H);
 		GlyphAt(moon, Glyph_Moon, std::clamp(0.055f * b.H, 0.12f, 2.0f), width, moonA, moonB, 0.85f * a, out);
 		const float starA[3] = { 1.0f, 1.0f, 0.9f };
 		for (int j = 0; j < 2; ++j)
 		{
 			const float sa = ang + kPi * (0.5f + static_cast<float>(j) * 0.8f);
-			const V3 at = top + kUp * (0.12f * b.H + 0.05f * b.H * static_cast<float>(j)) + V3{ std::cos(sa), std::sin(sa), 0.0f } * (0.26f * b.H);
+			const glm::vec3 at = top + kUp * (0.12f * b.H + 0.05f * b.H * static_cast<float>(j)) + glm::vec3{ std::cos(sa), std::sin(sa), 0.0f } * (0.26f * b.H);
 			GlyphAt(at, Glyph_Star, std::clamp(0.02f * b.H, 0.05f, 0.8f), width, starA, moonB,
 				0.8f * a * (0.5f + 0.5f * std::sin(now * 5.0f + static_cast<float>(j) * 2.0f)), out);
 		}
 	}
 
-	for (float n = Tick(e.acc[0], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[0], 6.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		Particle q;
 		SetPos(q, top + kUp * (0.1f * b.H) + RandDir() * (0.3f * b.H));
@@ -2446,11 +2297,11 @@ void EmitSleep(Entry& e, const Body& b, float a, float dt, float now, float dens
 		q.flags = ParticleFlag_Additive;
 		Push(q);
 	}
-	for (float n = Tick(e.acc[1], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TickCapped(e.acc[1], 4.0f * density * a, dt); n > 0.0f; n -= 1.0f)
 	{
 		Particle q;
 		SetPos(q, top + RandDir() * (0.15f * b.H));
-		SetVel(q, V3{ Range(-0.15f, 0.15f), Range(-0.15f, 0.15f), Range(0.05f, 0.25f) } * b.s);
+		SetVel(q, glm::vec3{ Range(-0.15f, 0.15f), Range(-0.15f, 0.15f), Range(0.05f, 0.25f) } * b.s);
 		q.drag = 0.5f;
 		q.size = 0.3f * b.s;
 		q.sizeEnd = 1.1f * b.s;
@@ -2464,52 +2315,52 @@ void EmitSleep(Entry& e, const Body& b, float a, float dt, float now, float dens
 	}
 }
 
-void WriteShard(MeshVertex* out, const V3& base, const V3& dir, float len, float br, float twist)
+static void WriteShard(MeshVertex* out, const glm::vec3& base, const glm::vec3& dir, float len, float br, float twist)
 {
-	const V3 e1 = AnyPerp(dir);
-	const V3 e2 = Cross(dir, e1);
-	const V3 mid = base + dir * (len * 0.68f);
-	const V3 tip = base + dir * len;
+	const glm::vec3 e1 = AnyPerpendicular(dir);
+	const glm::vec3 e2 = glm::cross(dir, e1);
+	const glm::vec3 mid = base + dir * (len * 0.68f);
+	const glm::vec3 tip = base + dir * len;
 	for (int q = 0; q < kShardSides; ++q)
 	{
 		const float a0 = twist + kTwoPi * static_cast<float>(q) / static_cast<float>(kShardSides);
 		const float a1 = twist + kTwoPi * static_cast<float>(q + 1) / static_cast<float>(kShardSides);
-		const V3 d0 = e1 * std::cos(a0) + e2 * std::sin(a0);
-		const V3 d1 = e1 * std::cos(a1) + e2 * std::sin(a1);
-		const V3 b0 = base + d0 * br;
-		const V3 b1 = base + d1 * br;
-		const V3 s0 = mid + d0 * (br * 0.82f);
-		const V3 s1 = mid + d1 * (br * 0.82f);
-		const V3 faceN = Normalize(Cross(b1 - b0, s0 - b0), d0);
-		const V3 tipN = Normalize(Cross(s1 - s0, tip - s0), d0);
+		const glm::vec3 d0 = e1 * std::cos(a0) + e2 * std::sin(a0);
+		const glm::vec3 d1 = e1 * std::cos(a1) + e2 * std::sin(a1);
+		const glm::vec3 b0 = base + d0 * br;
+		const glm::vec3 b1 = base + d1 * br;
+		const glm::vec3 s0 = mid + d0 * (br * 0.82f);
+		const glm::vec3 s1 = mid + d1 * (br * 0.82f);
+		const glm::vec3 faceN = Normalize(glm::cross(b1 - b0, s0 - b0), d0);
+		const glm::vec3 tipN = Normalize(glm::cross(s1 - s0, tip - s0), d0);
 		const float u0 = static_cast<float>(q) / static_cast<float>(kShardSides);
 		const float u1 = static_cast<float>(q + 1) / static_cast<float>(kShardSides);
 		MeshVertex* f = out + q * 7;
-		SetV(f[0], b0, faceN, u0, 0.0f);
-		SetV(f[1], b1, faceN, u1, 0.0f);
-		SetV(f[2], s0, faceN, u0, 0.68f);
-		SetV(f[3], s1, faceN, u1, 0.68f);
-		SetV(f[4], s0, tipN, u0, 0.68f);
-		SetV(f[5], s1, tipN, u1, 0.68f);
-		SetV(f[6], tip, tipN, 0.5f * (u0 + u1), 1.0f);
+		SetMeshVertex(f[0], b0, faceN, u0, 0.0f);
+		SetMeshVertex(f[1], b1, faceN, u1, 0.0f);
+		SetMeshVertex(f[2], s0, faceN, u0, 0.68f);
+		SetMeshVertex(f[3], s1, faceN, u1, 0.68f);
+		SetMeshVertex(f[4], s0, tipN, u0, 0.68f);
+		SetMeshVertex(f[5], s1, tipN, u1, 0.68f);
+		SetMeshVertex(f[6], tip, tipN, 0.5f * (u0 + u1), 1.0f);
 	}
 }
 
-bool BuildFrost(Entry& e, const Body& b, float now, std::vector<MeshVertex>& verts, MeshDraw& draw)
+static bool BuildFrost(Entry& e, const Body& b, float now, std::vector<MeshVertex>& verts, MeshDraw& draw)
 {
 	verts.resize(kFrostVerts);
 	const float level = FrostLevel(e, now);
-	const V3 collapse = b.pelvis;
+	const glm::vec3 collapse = b.pelvis;
 	int shard = 0;
-	auto put = [&](const V3& base, const V3& dir, float len, float br, float twist, float grow) {
+	auto put = [&](const glm::vec3& base, const glm::vec3& dir, float len, float br, float twist, float grow) {
 		MeshVertex* out = verts.data() + static_cast<size_t>(shard) * kShardVerts;
 		++shard;
 		if (grow <= 0.001f || !(len * grow > 1e-3f))
 		{
-			Collapse(out, kShardVerts, collapse);
+			CollapseVertices(out, kShardVerts, collapse);
 			return;
 		}
-		const float g = Smooth(grow);
+		const float g = SmoothStep01(grow);
 		WriteShard(out, base, dir, len * g, br * (0.4f + 0.6f * g), twist);
 	};
 	auto limb = [&](const BoneChain* c, int count, float f0, float f1, float scale) {
@@ -2523,12 +2374,12 @@ bool BuildFrost(Entry& e, const Body& b, float now, std::vector<MeshVertex>& ver
 			const uint32_t key = static_cast<uint32_t>(shard);
 			const float f = f0 + (f1 - f0) * (static_cast<float>(i) + Rand(e.seed, key, 1u)) / static_cast<float>(count);
 			const ChainPt cp = ChainAt(*c, f);
-			V3 n, bn;
+			glm::vec3 n, bn;
 			Frame(cp.t, b.fwd, n, bn);
 			const float th = Rand(e.seed, key, 2u) * kTwoPi;
-			const V3 rad = n * std::cos(th) + bn * std::sin(th);
-			const V3 dir = Normalize(rad * 0.85f + cp.t * ((Rand(e.seed, key, 3u) - 0.5f) * 0.9f) + kUp * 0.3f, rad);
-			const V3 base = cp.p + rad * (cp.r * 0.75f);
+			const glm::vec3 rad = n * std::cos(th) + bn * std::sin(th);
+			const glm::vec3 dir = Normalize(rad * 0.85f + cp.t * ((Rand(e.seed, key, 3u) - 0.5f) * 0.9f) + kUp * 0.3f, rad);
+			const glm::vec3 base = cp.p + rad * (cp.r * 0.75f);
 			const float len = std::clamp(cp.r * (1.1f + 1.4f * Rand(e.seed, key, 4u)) * scale, 0.012f * b.H, 0.12f * b.H);
 			const float h = (base.z - b.floor) / b.H;
 			put(base, dir, len, len * 0.2f, Rand(e.seed, key, 5u) * kTwoPi, Clamp01((level - h) / 0.12f));
@@ -2544,9 +2395,9 @@ bool BuildFrost(Entry& e, const Body& b, float now, std::vector<MeshVertex>& ver
 		const int k = i % 2;
 		const uint32_t key = static_cast<uint32_t>(shard);
 		const float ang = Rand(e.seed, key, 6u) * kTwoPi;
-		const V3 dirH = { std::cos(ang), std::sin(ang), 0.0f };
-		const V3 base = V3{ b.foot[k].x, b.foot[k].y, b.floor - 0.01f } + dirH * ((0.04f + 0.09f * Rand(e.seed, key, 7u)) * b.H);
-		const V3 dir = Normalize(dirH * 0.55f + kUp * (0.7f + 0.3f * Rand(e.seed, key, 8u)), kUp);
+		const glm::vec3 dirH = { std::cos(ang), std::sin(ang), 0.0f };
+		const glm::vec3 base = glm::vec3{ b.foot[k].x, b.foot[k].y, b.floor - 0.01f } + dirH * ((0.04f + 0.09f * Rand(e.seed, key, 7u)) * b.H);
+		const glm::vec3 dir = Normalize(dirH * 0.55f + kUp * (0.7f + 0.3f * Rand(e.seed, key, 8u)), kUp);
 		const float len = (0.05f + 0.07f * Rand(e.seed, key, 9u)) * b.H;
 		put(base, dir, len, len * 0.22f, ang, Clamp01(level / 0.1f - 0.5f * Rand(e.seed, key, 10u)));
 	}
@@ -2567,55 +2418,54 @@ bool BuildFrost(Entry& e, const Body& b, float now, std::vector<MeshVertex>& ver
 	return level > 0.0f;
 }
 
-void WriteSpike(MeshVertex* out, const V3& base, const V3& dir, const V3& bend, float len, float br)
+static void WriteSpike(MeshVertex* out, const glm::vec3& base, const glm::vec3& dir, const glm::vec3& bend, float len, float br)
 {
 	for (int i = 0; i < kSpikeRings; ++i)
 	{
 		const float s = static_cast<float>(i) / static_cast<float>(kSpikeRings - 1);
-		const V3 c = base + dir * (len * s) + bend * (len * 0.25f * s * s);
-		const V3 t = Normalize(dir + bend * (0.5f * s), dir);
-		V3 n, bn;
+		const glm::vec3 c = base + dir * (len * s) + bend * (len * 0.25f * s * s);
+		const glm::vec3 t = Normalize(dir + bend * (0.5f * s), dir);
+		glm::vec3 n, bn;
 		Frame(t, bend, n, bn);
 		const float rr = br * std::pow(std::max(1.0f - s, 0.0f), 0.85f);
 		for (int k = 0; k < kSpikeRingVerts; ++k)
 		{
 			const float ang = kTwoPi * static_cast<float>(k) / static_cast<float>(kSpikeSides);
-			const V3 d = n * std::cos(ang) + bn * std::sin(ang);
-			SetV(out[i * kSpikeRingVerts + k], c + d * rr, Normalize(d + t * 0.25f, d),
-				static_cast<float>(k) / static_cast<float>(kSpikeSides), s);
+			const glm::vec3 d = n * std::cos(ang) + bn * std::sin(ang);
+			SetMeshVertex(out[i * kSpikeRingVerts + k], c + d * rr, Normalize(d + t * 0.25f, d), static_cast<float>(k) / static_cast<float>(kSpikeSides), s);
 		}
 	}
 }
 
-void WriteRib(MeshVertex* out, const V3& C, const V3& fwd, const V3& side, float R, float rtube, float sgn, float sweep,
+static void WriteRib(MeshVertex* out, const glm::vec3& C, const glm::vec3& fwd, const glm::vec3& side, float R, float rtube, float sgn, float sweep,
 	float drop)
 {
 	for (int i = 0; i < kRibRings; ++i)
 	{
 		const float a = static_cast<float>(i) / static_cast<float>(kRibRings - 1);
 		const float th = kPi - sgn * a * sweep;
-		const V3 radial = fwd * std::cos(th) + side * std::sin(th);
-		const V3 center = C + radial * R - kUp * (drop * a);
-		const V3 dth = (fwd * (-std::sin(th)) + side * std::cos(th)) * (-sgn * sweep * R);
-		const V3 t = Normalize(dth - kUp * drop, radial);
-		const V3 n = Normalize(radial - t * Dot(radial, t), radial);
-		const V3 bn = Cross(t, n);
+		const glm::vec3 radial = fwd * std::cos(th) + side * std::sin(th);
+		const glm::vec3 center = C + radial * R - kUp * (drop * a);
+		const glm::vec3 dth = (fwd * (-std::sin(th)) + side * std::cos(th)) * (-sgn * sweep * R);
+		const glm::vec3 t = Normalize(dth - kUp * drop, radial);
+		const glm::vec3 n = Normalize(radial - t * glm::dot(radial, t), radial);
+		const glm::vec3 bn = glm::cross(t, n);
 		const float r = rtube * (1.0f - 0.55f * a);
 		for (int k = 0; k < kRibRingVerts; ++k)
 		{
 			const float ang = kTwoPi * static_cast<float>(k) / static_cast<float>(kRibSides);
-			const V3 d = n * std::cos(ang) + bn * std::sin(ang);
-			SetV(out[i * kRibRingVerts + k], center + d * r, d, static_cast<float>(k) / static_cast<float>(kRibSides), a);
+			const glm::vec3 d = n * std::cos(ang) + bn * std::sin(ang);
+			SetMeshVertex(out[i * kRibRingVerts + k], center + d * r, d, static_cast<float>(k) / static_cast<float>(kRibSides), a);
 		}
 	}
 }
 
-void BoneBurst(const Body& b, float now, float density)
+static void BoneBurst(const Body& b, float now, float density)
 {
 	for (int i = 0; i < static_cast<int>(24.0f * density); ++i)
 	{
 		Particle p;
-		const V3 at = Lerp(b.pelvis, b.neck, Rnd()) - b.fwd * (b.spineR * 0.9f);
+		const glm::vec3 at = Lerp(b.pelvis, b.neck, Rnd()) - b.fwd * (b.spineR * 0.9f);
 		SetPos(p, at);
 		SetVel(p, (RandDir() - b.fwd * 1.2f + kUp * 0.8f) * (Range(1.5f, 3.5f) * b.s));
 		p.gravity = 14.0f * b.s;
@@ -2651,21 +2501,21 @@ void BoneBurst(const Body& b, float now, float density)
 	}
 }
 
-bool BuildBone(Entry& e, const Body& b, float now, float density, std::vector<MeshVertex>& verts, MeshDraw& draw)
+static bool BuildBone(Entry& e, const Body& b, float now, float density, std::vector<MeshVertex>& verts, MeshDraw& draw)
 {
 	verts.resize(kBoneVerts);
 	const float age = now - e.start;
-	const V3 collapse = b.pelvis;
-	const V3 back = b.fwd * -1.0f;
-	const V3 side = Normalize(Cross(kUp, b.fwd), AnyPerp(b.fwd));
+	const glm::vec3 collapse = b.pelvis;
+	const glm::vec3 back = b.fwd * -1.0f;
+	const glm::vec3 side = Normalize(glm::cross(kUp, b.fwd), AnyPerpendicular(b.fwd));
 	int spike = 0;
-	auto put = [&](const V3& base, const V3& dir, const V3& bend, float len, float br, float delay) {
+	auto put = [&](const glm::vec3& base, const glm::vec3& dir, const glm::vec3& bend, float len, float br, float delay) {
 		MeshVertex* out = verts.data() + static_cast<size_t>(spike) * kSpikeVerts;
 		++spike;
-		const float grow = Smooth(Clamp01((age - delay) / 0.35f));
+		const float grow = SmoothStep01(Clamp01((age - delay) / 0.35f));
 		if (grow <= 0.001f || !(len > 1e-4f))
 		{
-			Collapse(out, kSpikeVerts, collapse);
+			CollapseVertices(out, kSpikeVerts, collapse);
 			return;
 		}
 		const float over = grow * (1.0f + 0.12f * std::sin(kPi * grow));
@@ -2689,14 +2539,14 @@ bool BuildBone(Entry& e, const Body& b, float now, float density, std::vector<Me
 		for (int j = 0; j < kShoulderSpikes; ++j)
 		{
 			const float off = static_cast<float>(j - 1);
-			const V3 base = b.shoulder[k] + kUp * (0.025f * b.H) + b.fwd * (off * 0.03f * b.H);
-			const V3 dir = Normalize(kUp * 0.85f + b.outward[k] * 0.55f + b.fwd * (off * 0.3f), kUp);
+			const glm::vec3 base = b.shoulder[k] + kUp * (0.025f * b.H) + b.fwd * (off * 0.03f * b.H);
+			const glm::vec3 dir = Normalize(kUp * 0.85f + b.outward[k] * 0.55f + b.fwd * (off * 0.3f), kUp);
 			const float len = 0.065f * b.H * (j == 1 ? 1.2f : 0.8f);
 			put(base, dir, b.outward[k], len, len * 0.18f, 0.25f + 0.05f * static_cast<float>(j));
 		}
 	for (int k = 0; k < 2; ++k)
 	{
-		const V3 dir = Normalize(Normalize(b.elbow[k] - b.hand[k], back) + back * 0.4f, back);
+		const glm::vec3 dir = Normalize(Normalize(b.elbow[k] - b.hand[k], back) + back * 0.4f, back);
 		const float len = 0.05f * b.H;
 		put(b.elbow[k], dir, back, len, len * 0.2f, 0.4f);
 	}
@@ -2705,10 +2555,10 @@ bool BuildBone(Entry& e, const Body& b, float now, float density, std::vector<Me
 	{
 		MeshVertex* out = verts.data() + kRibBase + static_cast<size_t>(r) * kRibVerts;
 		const int pair = r / 2;
-		const float grow = Smooth(Clamp01((age - 0.15f - 0.06f * static_cast<float>(pair)) / 0.4f));
+		const float grow = SmoothStep01(Clamp01((age - 0.15f - 0.06f * static_cast<float>(pair)) / 0.4f));
 		if (!b.spine || grow <= 0.001f)
 		{
-			Collapse(out, kRibVerts, collapse);
+			CollapseVertices(out, kRibVerts, collapse);
 			continue;
 		}
 		const ChainPt cp = ChainAt(*b.spine, 0.28f + 0.1f * static_cast<float>(pair));
@@ -2731,7 +2581,7 @@ bool BuildBone(Entry& e, const Body& b, float now, float density, std::vector<Me
 	draw.tint[2] = 0.85f;
 	draw.tint[3] = 1.0f;
 	std::copy(e.tone.cool, e.tone.cool + 3, draw.glow);
-	draw.glow[3] = 0.15f + 0.6f * (1.0f - Smooth(Clamp01(age / 0.8f)));
+	draw.glow[3] = 0.15f + 0.6f * (1.0f - SmoothStep01(Clamp01(age / 0.8f)));
 	draw.clipZ = b.floor - 0.02f;
 	draw.soilBand = 0.0f;
 	return true;
@@ -2744,30 +2594,30 @@ struct MeshJob
 	std::vector<MeshVertex> verts;
 };
 
-std::mutex           s_meshMutex;
-std::vector<MeshJob> s_build;
-std::vector<MeshJob> s_ready;
-std::vector<MeshJob> s_render;
-size_t               s_buildCount = 0;
-size_t               s_readyCount = 0;
-size_t               s_renderCount = 0;
-bool                 s_fresh = false;
+static std::mutex           s_meshMutex;
+static std::vector<MeshJob> s_build;
+static std::vector<MeshJob> s_ready;
+static std::vector<MeshJob> s_render;
+static size_t               s_buildCount = 0;
+static size_t               s_readyCount = 0;
+static size_t               s_renderCount = 0;
+static bool                 s_fresh = false;
 
-const MeshFX*           s_owner = nullptr;
-int                     s_asset[Mesh_Count] = { -1, -1, -1 };
-bool                    s_modelsReady = false;
-eqg::Model              s_models[Mesh_Count];
-std::vector<dds::Image> s_textures[Mesh_Count];
+static const MeshFX*           s_owner = nullptr;
+static int                     s_asset[Mesh_Count] = { -1, -1, -1 };
+static bool                    s_modelsReady = false;
+static eqg::Model              s_models[Mesh_Count];
+static std::vector<dds::Image> s_textures[Mesh_Count];
 
-float  s_lastPulse = -1.0f;
-float  s_lastScan = -100.0f;
-size_t s_statSpawns = 0;
-size_t s_statDraws = 0;
-size_t s_statInstances = 0;
-size_t s_statParticles = 0;
-int    s_statVolumes = 0;
+static float  s_lastPulse = -1.0f;
+static float  s_lastScan = -100.0f;
+static size_t s_statSpawns = 0;
+static size_t s_statDraws = 0;
+static size_t s_statInstances = 0;
+static size_t s_statParticles = 0;
+static int    s_statVolumes = 0;
 
-MeshJob& NextJob(int slot)
+static MeshJob& NextJob(int slot)
 {
 	if (s_build.size() <= s_buildCount)
 		s_build.resize(s_buildCount + 1);
@@ -2776,7 +2626,7 @@ MeshJob& NextJob(int slot)
 	return j;
 }
 
-void Publish()
+static void Publish()
 {
 	std::scoped_lock lock(s_meshMutex);
 	std::swap(s_build, s_ready);
@@ -2784,7 +2634,7 @@ void Publish()
 	s_fresh = true;
 }
 
-bool EnsureAssets(MeshFX& mesh)
+static bool EnsureAssets(MeshFX& mesh)
 {
 	if (s_owner != &mesh)
 	{
@@ -2814,7 +2664,7 @@ bool EnsureAssets(MeshFX& mesh)
 	return any;
 }
 
-void Unmaintain(int spawnId, uint32_t alive, float now)
+static void Unmaintain(int spawnId, uint32_t alive, float now)
 {
 	for (Entry& e : s_entries)
 		if (e.spawnId == spawnId && e.maintained && !(alive & Bit(e.kind)))
@@ -2824,7 +2674,7 @@ void Unmaintain(int spawnId, uint32_t alive, float now)
 		}
 }
 
-uint32_t MaintainSpell(int spawnId, int spellId, float now)
+static uint32_t MaintainSpell(int spawnId, int spellId, float now)
 {
 	const Rule& r = RuleFor(spellId);
 	uint32_t alive = 0;
@@ -2838,10 +2688,10 @@ uint32_t MaintainSpell(int spawnId, int spellId, float now)
 	return alive;
 }
 
-std::vector<std::pair<int, int>> s_seenPrev;
-std::vector<std::pair<int, int>> s_seenNow;
+static std::vector<std::pair<int, int>> s_seenPrev;
+static std::vector<std::pair<int, int>> s_seenNow;
 
-void NoteNewDebuff(int spawnId, int spellId, float now)
+static void NoteNewDebuff(int spawnId, int spellId, float now)
 {
 	const std::pair<int, int> key{ spawnId, spellId };
 	s_seenNow.push_back(key);
@@ -2856,7 +2706,7 @@ void NoteNewDebuff(int spawnId, int spellId, float now)
 	}
 }
 
-void MaintainDebuffs(PlayerClient* sp, const std::vector<CachedBuff>& buffs, float now)
+static void MaintainDebuffs(PlayerClient* sp, const std::vector<CachedBuff>& buffs, float now)
 {
 	const int sid = static_cast<int>(sp->SpawnID);
 	const bool npc = sp->Type == SPAWN_NPC;
@@ -2873,11 +2723,9 @@ void MaintainDebuffs(PlayerClient* sp, const std::vector<CachedBuff>& buffs, flo
 		Unmaintain(sid, alive, now);
 }
 
-} // namespace
-
 void BoneFxNoteLanded(int casterId, int targetId, int spellId)
 {
-	if (spellId <= 0 || targetId <= 0 || Density() <= 0.0f || !SpellFxEnabled())
+	if (spellId <= 0 || targetId <= 0 || EffectDensity() <= 0.0f || !SpellFxEnabled())
 		return;
 	const Rule& r = RuleFor(spellId);
 	if (r.kinds == 0)
@@ -2900,7 +2748,7 @@ void BoneFxNoteLanded(int casterId, int targetId, int spellId)
 
 void BoneFxNoteSelfBuffs()
 {
-	if (Density() <= 0.0f)
+	if (EffectDensity() <= 0.0f)
 		return;
 	const float now = FxClockNow();
 	PlayerClient* me = pLocalPlayer.get();
@@ -2963,7 +2811,7 @@ void PulseBoneFx(std::vector<FxInstance>& out)
 	s_volumesUsed = 0;
 	s_buildCount = 0;
 	s_spawn.clear();
-	const float density = Density();
+	const float density = EffectDensity();
 
 	if (density <= 0.0f || !SpellFxEnabled())
 	{
@@ -2984,8 +2832,8 @@ void PulseBoneFx(std::vector<FxInstance>& out)
 		return now > e.until || !GetSpawnByID(static_cast<uint32_t>(e.spawnId));
 	});
 
-	V3 cam = { 0.0f, 0.0f, 0.0f };
-	const bool haveCam = CameraPos(cam);
+	glm::vec3 cam = { 0.0f, 0.0f, 0.0f };
+	const bool haveCam = CameraPosition(cam);
 	struct Item
 	{
 		int           id;
@@ -3005,7 +2853,7 @@ void PulseBoneFx(std::vector<FxInstance>& out)
 			continue;
 		float d = 0.0f;
 		if (haveCam)
-			d = Length(V3{ sp->X, sp->Y, sp->Z } - cam);
+			d = glm::length(glm::vec3{ sp->X, sp->Y, sp->Z } - cam);
 		if (d > kCullDistance)
 			continue;
 		items.push_back({ e.spawnId, d, sp });
@@ -3028,7 +2876,7 @@ void PulseBoneFx(std::vector<FxInstance>& out)
 		{
 			if (e.spawnId != it.id)
 				continue;
-			const float a = FadeOf(e, now) * Smooth(GrowOf(e, now, 0.4f));
+			const float a = FadeOf(e, now) * SmoothStep01(GrowOf(e, now, 0.4f));
 			switch (e.kind)
 			{
 			case K_Fire:   EmitFire(e, body, a, dt, now, density); break;

@@ -16,9 +16,7 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-void Command(const char* fmt, ...)
+static void Command(const char* fmt, ...)
 {
 	char line[MAX_STRING];
 	va_list args;
@@ -28,7 +26,7 @@ void Command(const char* fmt, ...)
 	DoCommand(line);
 }
 
-bool BeginOurWindow(const CXWnd* native, const char* id, const ImVec2& size, bool& open,
+static bool BeginOurWindow(const CXWnd* native, const char* id, const ImVec2& size, bool& open,
 	ImGuiWindowFlags flags = 0)
 {
 	const CXRect r = native->GetScreenRect();
@@ -41,7 +39,7 @@ bool BeginOurWindow(const CXWnd* native, const char* id, const ImVec2& size, boo
 	return shown;
 }
 
-void ItemIcon(int iconId, float size)
+static void ItemIcon(int iconId, float size)
 {
 	const ImVec2 at = ImGui::GetCursorScreenPos();
 	Icon(ImGui::GetWindowDrawList(), ItemIconSheet(), iconId - 500, at, ImVec2(at.x + size, at.y + size));
@@ -63,14 +61,14 @@ struct AAEntry
 	bool        activatable;
 };
 
-std::vector<AAEntry> s_aas;
-uint64_t s_aasBuiltFor = 0;
-int      s_aasFrame = -2;
+static std::vector<AAEntry> s_aas;
+static uint64_t s_aasBuiltFor = 0;
+static int      s_aasFrame = -2;
 
-constexpr const char* kAATypes[] = { "General", "Archetype", "Class", "Special", "Focus", "Other" };
-constexpr int kOtherType = 6;
+static constexpr const char* kAATypes[] = { "General", "Archetype", "Class", "Special", "Focus", "Other" };
+static constexpr int kOtherType = 6;
 
-void BuildAAs()
+static void BuildAAs()
 {
 	s_aas.clear();
 	if (!pAltAdvManager || !pAltAdvManager->abilities || !pLocalPC || !pLocalPlayer || !pDBStr)
@@ -142,7 +140,7 @@ void BuildAAs()
 	std::sort(s_aas.begin(), s_aas.end(), [](const AAEntry& a, const AAEntry& b) { return std::strcmp(a.name, b.name) < 0; });
 }
 
-HotButton AAButton(const AAEntry& e)
+static HotButton AAButton(const AAEntry& e)
 {
 	HotButton b;
 	b.label = e.name;
@@ -158,7 +156,7 @@ HotButton AAButton(const AAEntry& e)
 	return b;
 }
 
-void AddToBarMenu(const HotButton& b)
+static void AddToBarMenu(const HotButton& b)
 {
 	ImGui::TextDisabled("add to hot bar");
 	bool any = false;
@@ -201,7 +199,7 @@ struct BagFlow
 	float  title = 22.0f;
 };
 
-ImVec2 BagSize(const BagFlow& f, int slots)
+static ImVec2 BagSize(const BagFlow& f, int slots)
 {
 	const int n = std::max(slots, 1);
 	const int cols = std::clamp(f.columns, 1, n);
@@ -210,7 +208,7 @@ ImVec2 BagSize(const BagFlow& f, int slots)
 		f.title + f.pad.y * 2.0f + rows * f.slot + (rows - 1) * f.spacing.y);
 }
 
-bool BagIsNew(const char* id)
+static bool BagIsNew(const char* id)
 {
 	static std::unordered_map<std::string, int> seen;
 	const int now = ImGui::GetFrameCount();
@@ -220,7 +218,7 @@ bool BagIsNew(const char* id)
 	return fresh;
 }
 
-void Bag(CContainerWnd* wnd, BagFlow& flow)
+static void Bag(CContainerWnd* wnd, BagFlow& flow)
 {
 	const ItemPtr& bag = wnd->Container;
 	const int top = wnd->Location.GetTopSlot();
@@ -308,8 +306,6 @@ void Bag(CContainerWnd* wnd, BagFlow& flow)
 	if (!open)
 		Command("/itemnotify %s rightmouseup", pack);
 }
-
-} // namespace
 
 void DrawAltAbilities(SkinnedWindow& w)
 {

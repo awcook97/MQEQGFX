@@ -21,11 +21,9 @@ const Palette& Colors()
 	return MutableColors();
 }
 
-namespace {
+static constexpr float kPi = 3.14159265f;
 
-constexpr float kPi = 3.14159265f;
-
-ImU32 Lighten(ImU32 c, float k)
+static ImU32 Lighten(ImU32 c, float k)
 {
 	ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
 	v.x += (1.0f - v.x) * k;
@@ -34,7 +32,7 @@ ImU32 Lighten(ImU32 c, float k)
 	return ImGui::ColorConvertFloat4ToU32(v);
 }
 
-ImU32 Darken(ImU32 c, float k)
+static ImU32 Darken(ImU32 c, float k)
 {
 	ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
 	v.x *= k;
@@ -43,14 +41,14 @@ ImU32 Darken(ImU32 c, float k)
 	return ImGui::ColorConvertFloat4ToU32(v);
 }
 
-ImU32 Opacity(ImU32 c, float a)
+static ImU32 Opacity(ImU32 c, float a)
 {
 	ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
 	v.w = std::clamp(a, 0.0f, 1.0f);
 	return ImGui::ColorConvertFloat4ToU32(v);
 }
 
-ImU32 Mix(ImU32 a, ImU32 b, float k)
+static ImU32 Mix(ImU32 a, ImU32 b, float k)
 {
 	const ImVec4 x = ImGui::ColorConvertU32ToFloat4(a);
 	const ImVec4 y = ImGui::ColorConvertU32ToFloat4(b);
@@ -58,7 +56,7 @@ ImU32 Mix(ImU32 a, ImU32 b, float k)
 		x.z + (y.z - x.z) * k, x.w + (y.w - x.w) * k));
 }
 
-constexpr ColorSeed kSeeds[] = {
+static constexpr ColorSeed kSeeds[] = {
 	{ "midnight", IM_COL32(18, 20, 26, 255), IM_COL32(70, 76, 92, 255), IM_COL32(95, 150, 230, 255),
 		IM_COL32(230, 230, 230, 255), IM_COL32(150, 150, 160, 255), IM_COL32(10, 10, 14, 255),
 		IM_COL32(40, 215, 40, 255), IM_COL32(242, 216, 40, 255), IM_COL32(216, 40, 40, 255),
@@ -96,8 +94,6 @@ constexpr ColorSeed kSeeds[] = {
 		IM_COL32(0, 255, 0, 255), IM_COL32(255, 230, 0, 255), IM_COL32(255, 40, 40, 255),
 		IM_COL32(60, 120, 255, 255), IM_COL32(255, 180, 0, 255), IM_COL32(255, 255, 0, 255) },
 };
-
-} // namespace
 
 int ColorThemeCount()
 {
@@ -302,13 +298,11 @@ void CooldownSweep(ImDrawList* dl, ImVec2 min, ImVec2 max, float remaining, ImU3
 	dl->PopClipRect();
 }
 
-namespace {
+static std::unique_ptr<CTextureAnimation> s_spellSheet;
+static std::unique_ptr<CTextureAnimation> s_itemSheet;
+static std::atomic<bool>                  s_sheetsStale{ false };
 
-std::unique_ptr<CTextureAnimation> s_spellSheet;
-std::unique_ptr<CTextureAnimation> s_itemSheet;
-std::atomic<bool>                  s_sheetsStale{ false };
-
-CTextureAnimation* Sheet(std::unique_ptr<CTextureAnimation>& sheet, const char* name)
+static CTextureAnimation* Sheet(std::unique_ptr<CTextureAnimation>& sheet, const char* name)
 {
 	if (s_sheetsStale.exchange(false))
 	{
@@ -320,8 +314,6 @@ CTextureAnimation* Sheet(std::unique_ptr<CTextureAnimation>& sheet, const char* 
 			sheet = std::make_unique<CTextureAnimation>(*src);
 	return sheet.get();
 }
-
-} // namespace
 
 CTextureAnimation* SpellIconSheet() { return Sheet(s_spellSheet, "A_SpellIcons"); }
 CTextureAnimation* ItemIconSheet()  { return Sheet(s_itemSheet, "A_DragItem"); }

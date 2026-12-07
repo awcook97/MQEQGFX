@@ -1,6 +1,8 @@
 #include "VolumeFX.h"
 #include "LineFX.h"
 #include "../PerfStats.h"
+#include "StateGuard.h"
+#include "FxMath.h"
 
 #include <mq/Plugin.h>
 
@@ -17,13 +19,9 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
-template <class T> void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
-constexpr int   kNoiseSize = 64;
-constexpr float kTimeWrap = 3600.0f;
-constexpr UINT  kMaxClassInstances = 256;
+static constexpr int   kNoiseSize = 64;
+static constexpr float kTimeWrap = 3600.0f;
+static constexpr UINT  kMaxClassInstances = 256;
 
 struct FrameCB
 {
@@ -55,7 +53,7 @@ struct VolumeCB
 static_assert(sizeof(VolumeCB) == 112 * kMaxVolumes, "VolumeCB must match the HLSL cbuffer");
 static_assert(kMaxVolumes == 32, "HLSL gVol array is sized 32");
 
-const char* kShader = R"HLSL(
+static const char* kShader = R"HLSL(
 cbuffer FrameCB : register(b0)
 {
     row_major float4x4 gViewProj;
@@ -402,7 +400,7 @@ float4 PSMain(VSOut i, out float oDepth : VOL_DEPTH) : SV_TARGET
 }
 )HLSL";
 
-bool Compile(const char* entry, const char* target, bool nearVariant, std::string& code, std::string& error)
+static bool Compile(const char* entry, const char* target, bool nearVariant, std::string& code, std::string& error)
 {
 	const D3D_SHADER_MACRO nearMacros[] = { { "VOL_NEAR", "1" }, { nullptr, nullptr } };
 	ID3DBlob* blob = nullptr;
@@ -422,17 +420,17 @@ bool Compile(const char* entry, const char* target, bool nearVariant, std::strin
 				ch = ' ';
 		error = std::string(entry) + (nearVariant ? " (near): " : ": ") + msg;
 	}
-	Rel(blob);
-	Rel(err);
+	SafeRelease(blob);
+	SafeRelease(err);
 	return ok;
 }
 
-float Fade(float t)
+static float Fade(float t)
 {
 	return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
 }
 
-uint32_t HashLattice(int x, int y, int z, uint32_t seed)
+static uint32_t HashLattice(int x, int y, int z, uint32_t seed)
 {
 	uint32_t h = static_cast<uint32_t>(x) * 0x8da6b343u;
 	h ^= static_cast<uint32_t>(y) * 0xd8163841u;
@@ -446,7 +444,7 @@ uint32_t HashLattice(int x, int y, int z, uint32_t seed)
 	return h;
 }
 
-float GradDot(uint32_t h, float x, float y, float z)
+static float GradDot(uint32_t h, float x, float y, float z)
 {
 	switch (h % 12u)
 	{
@@ -465,12 +463,7 @@ float GradDot(uint32_t h, float x, float y, float z)
 	}
 }
 
-float Lerp(float a, float b, float t)
-{
-	return a + (b - a) * t;
-}
-
-float TilingPerlin(float x, float y, float z, int period, uint32_t seed)
+static float TilingPerlin(float x, float y, float z, int period, uint32_t seed)
 {
 	const float fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
 	const int xi = static_cast<int>(fx), yi = static_cast<int>(fy), zi = static_cast<int>(fz);
@@ -499,7 +492,7 @@ float TilingPerlin(float x, float y, float z, int period, uint32_t seed)
 	return Lerp(nxy0, nxy1, w);
 }
 
-std::vector<uint8_t> BuildNoise()
+static std::vector<uint8_t> BuildNoise()
 {
 	constexpr int n = kNoiseSize;
 	constexpr size_t texels = static_cast<size_t>(n) * n * n;
@@ -575,7 +568,7 @@ struct SavedState
 	ID3D11RasterizerState*   raster = nullptr;
 };
 
-void Capture(ID3D11DeviceContext* c, SavedState& s)
+static void Capture(ID3D11DeviceContext* c, SavedState& s)
 {
 	c->IAGetInputLayout(&s.layout);
 	c->IAGetPrimitiveTopology(&s.topology);
@@ -598,7 +591,7 @@ void Capture(ID3D11DeviceContext* c, SavedState& s)
 	c->RSGetState(&s.raster);
 }
 
-void Restore(ID3D11DeviceContext* c, SavedState& s)
+static void Restore(ID3D11DeviceContext* c, SavedState& s)
 {
 	c->IASetInputLayout(s.layout);
 	c->IASetPrimitiveTopology(s.topology);
@@ -615,23 +608,23 @@ void Restore(ID3D11DeviceContext* c, SavedState& s)
 	c->OMSetDepthStencilState(s.dss, s.stencilRef);
 	c->RSSetState(s.raster);
 
-	Rel(s.layout);
-	Rel(s.vs); Rel(s.hs); Rel(s.ds); Rel(s.gs); Rel(s.ps);
-	for (UINT i = 0; i < s.vsInstCount; ++i) Rel(s.vsInst[i]);
-	for (UINT i = 0; i < s.hsInstCount; ++i) Rel(s.hsInst[i]);
-	for (UINT i = 0; i < s.dsInstCount; ++i) Rel(s.dsInst[i]);
-	for (UINT i = 0; i < s.gsInstCount; ++i) Rel(s.gsInst[i]);
-	for (UINT i = 0; i < s.psInstCount; ++i) Rel(s.psInst[i]);
-	Rel(s.vsCb[0]); Rel(s.vsCb[1]);
-	Rel(s.psCb[0]); Rel(s.psCb[1]);
-	Rel(s.psSrv);
-	Rel(s.psSampler);
-	Rel(s.blend);
-	Rel(s.dss);
-	Rel(s.raster);
+	SafeRelease(s.layout);
+	SafeRelease(s.vs); SafeRelease(s.hs); SafeRelease(s.ds); SafeRelease(s.gs); SafeRelease(s.ps);
+	for (UINT i = 0; i < s.vsInstCount; ++i) SafeRelease(s.vsInst[i]);
+	for (UINT i = 0; i < s.hsInstCount; ++i) SafeRelease(s.hsInst[i]);
+	for (UINT i = 0; i < s.dsInstCount; ++i) SafeRelease(s.dsInst[i]);
+	for (UINT i = 0; i < s.gsInstCount; ++i) SafeRelease(s.gsInst[i]);
+	for (UINT i = 0; i < s.psInstCount; ++i) SafeRelease(s.psInst[i]);
+	SafeRelease(s.vsCb[0]); SafeRelease(s.vsCb[1]);
+	SafeRelease(s.psCb[0]); SafeRelease(s.psCb[1]);
+	SafeRelease(s.psSrv);
+	SafeRelease(s.psSampler);
+	SafeRelease(s.blend);
+	SafeRelease(s.dss);
+	SafeRelease(s.raster);
 }
 
-bool SolveEye(const float m[16], float out[3])
+static bool SolveEye(const float m[16], float out[3])
 {
 	const float a00 = m[0], a01 = m[4], a02 = m[8];
 	const float a10 = m[1], a11 = m[5], a12 = m[9];
@@ -647,7 +640,7 @@ bool SolveEye(const float m[16], float out[3])
 	return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
 }
 
-float NearDepth(const float m[16])
+static float NearDepth(const float m[16])
 {
 	const float ww = m[3] * m[3] + m[7] * m[7] + m[11] * m[11];
 	if (!(ww > 1e-12f))
@@ -660,7 +653,7 @@ float NearDepth(const float m[16])
 	return std::isfinite(nearW) ? nearW : 0.1f;
 }
 
-void DefaultColors(uint32_t kind, float hot[4], float cool[4])
+static void DefaultColors(uint32_t kind, float hot[4], float cool[4])
 {
 	if (kind == Volume_Smoke)
 	{
@@ -692,8 +685,6 @@ struct Prepared
 	bool      nearCam;
 };
 
-} // namespace
-
 VolumeFX::~VolumeFX() { ReleaseAll(); }
 
 void VolumeFX::ReleaseAll()
@@ -705,11 +696,11 @@ void VolumeFX::ReleaseAll()
 
 void VolumeFX::ReleaseDeviceObjects()
 {
-	Rel(m_vs); Rel(m_psFar); Rel(m_psNear);
-	Rel(m_cbFrame); Rel(m_cbVolumes);
-	Rel(m_noiseSrv); Rel(m_noiseTex); Rel(m_sampler);
-	Rel(m_blend); Rel(m_dss); Rel(m_raster);
-	Rel(m_ctx);
+	SafeRelease(m_vs); SafeRelease(m_psFar); SafeRelease(m_psNear);
+	SafeRelease(m_cbFrame); SafeRelease(m_cbVolumes);
+	SafeRelease(m_noiseSrv); SafeRelease(m_noiseTex); SafeRelease(m_sampler);
+	SafeRelease(m_blend); SafeRelease(m_dss); SafeRelease(m_raster);
+	SafeRelease(m_ctx);
 	m_device = nullptr;
 	m_ready = false;
 }
@@ -738,9 +729,9 @@ bool VolumeFX::CreateShaders()
 		|| FAILED(m_device->CreatePixelShader(psFarCode.data(), psFarCode.size(), nullptr, &m_psFar))
 		|| FAILED(m_device->CreatePixelShader(psNearCode.data(), psNearCode.size(), nullptr, &m_psNear)))
 	{
-		Rel(m_vs);
-		Rel(m_psFar);
-		Rel(m_psNear);
+		SafeRelease(m_vs);
+		SafeRelease(m_psFar);
+		SafeRelease(m_psNear);
 		Fail("fire shader", "shader object creation failed");
 		return false;
 	}
@@ -1038,8 +1029,8 @@ void VolumeFX::Render(const VolumeDesc* v, size_t count, const float viewProj[16
 	ID3D11DepthStencilView* dsv = nullptr;
 	m_ctx->OMGetRenderTargets(1, &rtv, &dsv);
 	const bool haveTarget = rtv != nullptr;
-	Rel(rtv);
-	Rel(dsv);
+	SafeRelease(rtv);
+	SafeRelease(dsv);
 	if (!haveTarget)
 		return;
 

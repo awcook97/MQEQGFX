@@ -8,10 +8,8 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
 enum SubSide : int { Side_Below = 0, Side_Above, Side_Left, Side_Right, Side_Count };
-const char* const kSubSideLabels[] = { "below", "above", "left", "right" };
+static const char* const kSubSideLabels[] = { "below", "above", "left", "right" };
 
 struct SubBar
 {
@@ -143,8 +141,6 @@ private:
 	float m_totWidth = 0.7f;
 	int   m_totSide = Side_Below;
 };
-
-} // namespace
 
 UnitWindow* CreateTargetWindow()
 {

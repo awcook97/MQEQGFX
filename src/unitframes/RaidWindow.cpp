@@ -10,8 +10,6 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
 class RaidWindow : public UnitWindow
 {
 public:
@@ -176,8 +174,6 @@ private:
 	bool m_showOffline = false;
 	int  m_sort = Sort::None;
 };
-
-} // namespace
 
 UnitWindow* CreateRaidWindow()
 {

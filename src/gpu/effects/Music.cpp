@@ -3,6 +3,8 @@
 #include "Summons.h"
 #include "../Particles.h"
 #include "../../MQEQGFX.h"
+#include "../FxMath.h"
+#include "../Bones.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,15 +13,13 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
-constexpr float kTau = 6.2831853f;
-constexpr float kBeat = 60.0f / 110.0f;
-constexpr int   kSkillBrass = 12;
-constexpr int   kSkillSinging = 41;
-constexpr int   kSkillStrings = 49;
-constexpr int   kSkillWind = 54;
-constexpr int   kSkillPercussion = 70;
+static constexpr float kTau = 6.2831853f;
+static constexpr float kBeat = 60.0f / 110.0f;
+static constexpr int   kSkillBrass = 12;
+static constexpr int   kSkillSinging = 41;
+static constexpr int   kSkillStrings = 49;
+static constexpr int   kSkillWind = 54;
+static constexpr int   kSkillPercussion = 70;
 
 enum Instrument : int { Inst_Voice = 0, Inst_Strings, Inst_Wind, Inst_Brass, Inst_Drums };
 
@@ -47,25 +47,12 @@ struct Landing
 	float when = -10.0f;
 };
 
-std::unordered_map<int, Performance> s_shows;
-std::unordered_map<int64_t, Landing> s_landed;
-std::vector<Particle>                s_spawn;
-uint32_t                             s_rng = 0x6D2B79F5u;
+static std::unordered_map<int, Performance> s_shows;
+static std::unordered_map<int64_t, Landing> s_landed;
+static std::vector<Particle>                s_spawn;
+static XorShiftRng s_rng{ 0x6D2B79F5u };
 
-float Rand()
-{
-	s_rng ^= s_rng << 13;
-	s_rng ^= s_rng >> 17;
-	s_rng ^= s_rng << 5;
-	return static_cast<float>(s_rng & 0xFFFFFF) / static_cast<float>(0x1000000);
-}
-
-float Range(float lo, float hi)
-{
-	return lo + (hi - lo) * Rand();
-}
-
-float Density()
+static float Density()
 {
 	switch (FxQuality())
 	{
@@ -76,7 +63,7 @@ float Density()
 	}
 }
 
-Mood MakeMood(float r0, float g0, float b0, float r1, float g1, float b1)
+static Mood MakeMood(float r0, float g0, float b0, float r1, float g1, float b1)
 {
 	Mood m;
 	m.hot[0] = r0; m.hot[1] = g0; m.hot[2] = b0;
@@ -84,13 +71,13 @@ Mood MakeMood(float r0, float g0, float b0, float r1, float g1, float b1)
 	return m;
 }
 
-bool CastByBard(const EQ_Spell* sp)
+static bool CastByBard(const EQ_Spell* sp)
 {
 	const int lvl = sp->ClassLevel[Bard];
 	return lvl > 0 && lvl < 254;
 }
 
-bool BardOnly(const EQ_Spell* sp)
+static bool BardOnly(const EQ_Spell* sp)
 {
 	if (!CastByBard(sp))
 		return false;
@@ -100,7 +87,7 @@ bool BardOnly(const EQ_Spell* sp)
 	return true;
 }
 
-int InstrumentFor(const EQ_Spell* sp)
+static int InstrumentFor(const EQ_Spell* sp)
 {
 	switch (sp->Skill)
 	{
@@ -112,7 +99,7 @@ int InstrumentFor(const EQ_Spell* sp)
 	}
 }
 
-Mood MoodFor(EQ_Spell* sp)
+static Mood MoodFor(EQ_Spell* sp)
 {
 	int64_t hp = 0, haste = 0, mana = 0, move = 0;
 	bool mez = false, resist = false;
@@ -155,12 +142,7 @@ Mood MoodFor(EQ_Spell* sp)
 	return MakeMood(1.00f, 0.95f, 0.70f, 0.95f, 0.70f, 0.20f);
 }
 
-float BodyHeight(PlayerClient* sp)
-{
-	return sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
-}
-
-float GroundOf(PlayerClient* sp)
+static float GroundOf(PlayerClient* sp)
 {
 	const float h = BodyHeight(sp);
 	if (CDisplay* display = pDisplay.get())
@@ -173,14 +155,14 @@ float GroundOf(PlayerClient* sp)
 	return (gap >= -1.0f && gap <= h) ? sp->FloorHeight : sp->Z - h * 0.5f;
 }
 
-void Forward(PlayerClient* sp, float& fx, float& fy)
+static void Forward(PlayerClient* sp, float& fx, float& fy)
 {
 	const float h = sp->Heading * (kTau / 512.0f);
 	fx = std::sin(h);
 	fy = std::cos(h);
 }
 
-void Tint(Particle& p, const Mood& m, float a0, float a1)
+static void Tint(Particle& p, const Mood& m, float a0, float a1)
 {
 	std::copy(m.hot, m.hot + 3, p.rgba);
 	p.rgba[3] = a0;
@@ -188,9 +170,9 @@ void Tint(Particle& p, const Mood& m, float a0, float a1)
 	p.rgbaEnd[3] = a1;
 }
 
-uint32_t NoteKind()
+static uint32_t NoteKind()
 {
-	const float r = Rand();
+	const float r = s_rng.Next();
 	if (r < 0.10f)
 		return Particle_Clef;
 	if (r < 0.45f)
@@ -198,7 +180,7 @@ uint32_t NoteKind()
 	return Particle_Note;
 }
 
-void Note(const float pos[3], const float vel[3], float size, float life, const Mood& m, float now, float delay = 0.0f)
+static void Note(const float pos[3], const float vel[3], float size, float life, const Mood& m, float now, float delay = 0.0f)
 {
 	Particle p;
 	std::copy(pos, pos + 3, p.pos);
@@ -207,8 +189,8 @@ void Note(const float pos[3], const float vel[3], float size, float life, const 
 	p.drag = 0.55f;
 	p.size = size;
 	p.sizeEnd = size * 0.75f;
-	p.rot = Range(-0.35f, 0.35f);
-	p.rotVel = Range(-0.6f, 0.6f);
+	p.rot = s_rng.Range(-0.35f, 0.35f);
+	p.rotVel = s_rng.Range(-0.6f, 0.6f);
 	p.life = life;
 	p.birth = now + delay;
 	Tint(p, m, 1.0f, 0.0f);
@@ -217,7 +199,7 @@ void Note(const float pos[3], const float vel[3], float size, float life, const 
 	s_spawn.push_back(p);
 }
 
-void Ring(const float pos[3], float size0, float size1, float life, const Mood& m, float alpha, bool flat, float now,
+static void Ring(const float pos[3], float size0, float size1, float life, const Mood& m, float alpha, bool flat, float now,
 	const float vel[3] = nullptr)
 {
 	Particle p;
@@ -234,7 +216,7 @@ void Ring(const float pos[3], float size0, float size1, float life, const Mood& 
 	s_spawn.push_back(p);
 }
 
-void Staff(const Performance& show, PlayerClient* sp, float ground, float s, float now, float alpha,
+static void Staff(const Performance& show, PlayerClient* sp, float ground, float s, float now, float alpha,
 	std::vector<FxInstance>& out)
 {
 	constexpr int kLines = 5;
@@ -277,7 +259,7 @@ void Staff(const Performance& show, PlayerClient* sp, float ground, float s, flo
 	}
 }
 
-void Perform(Performance& show, PlayerClient* sp, float now, float dt, float density, std::vector<FxInstance>& out)
+static void Perform(Performance& show, PlayerClient* sp, float now, float dt, float density, std::vector<FxInstance>& out)
 {
 	const float H = BodyHeight(sp);
 	const float s = H / 6.0f;
@@ -297,25 +279,25 @@ void Perform(Performance& show, PlayerClient* sp, float now, float dt, float den
 	{
 		show.notes -= 1.0f;
 		float pos[3], vel[3];
-		const float size = Range(0.32f, 0.55f) * s;
+		const float size = s_rng.Range(0.32f, 0.55f) * s;
 		switch (show.instrument)
 		{
 		case Inst_Strings:
 		{
-			const float a = Range(0.0f, kTau);
+			const float a = s_rng.Range(0.0f, kTau);
 			const float r = H * 0.28f;
-			pos[0] = sp->X + std::cos(a) * r; pos[1] = sp->Y + std::sin(a) * r; pos[2] = ground + Range(0.2f, 0.7f) * H;
-			vel[0] = -std::sin(a) * 1.6f * s; vel[1] = std::cos(a) * 1.6f * s; vel[2] = Range(0.8f, 1.4f) * s;
-			Note(pos, vel, size, Range(1.6f, 2.4f), show.mood, now);
+			pos[0] = sp->X + std::cos(a) * r; pos[1] = sp->Y + std::sin(a) * r; pos[2] = ground + s_rng.Range(0.2f, 0.7f) * H;
+			vel[0] = -std::sin(a) * 1.6f * s; vel[1] = std::cos(a) * 1.6f * s; vel[2] = s_rng.Range(0.8f, 1.4f) * s;
+			Note(pos, vel, size, s_rng.Range(1.6f, 2.4f), show.mood, now);
 			break;
 		}
 		case Inst_Wind:
 		{
-			const float a = now * 3.0f + Range(0.0f, kTau);
-			const float r = H * Range(0.2f, 0.5f);
-			pos[0] = sp->X + std::cos(a) * r; pos[1] = sp->Y + std::sin(a) * r; pos[2] = ground + Range(0.1f, 0.5f) * H;
-			vel[0] = -std::sin(a) * 2.8f * s; vel[1] = std::cos(a) * 2.8f * s; vel[2] = Range(1.6f, 2.6f) * s;
-			Note(pos, vel, size, Range(1.4f, 2.0f), show.mood, now);
+			const float a = now * 3.0f + s_rng.Range(0.0f, kTau);
+			const float r = H * s_rng.Range(0.2f, 0.5f);
+			pos[0] = sp->X + std::cos(a) * r; pos[1] = sp->Y + std::sin(a) * r; pos[2] = ground + s_rng.Range(0.1f, 0.5f) * H;
+			vel[0] = -std::sin(a) * 2.8f * s; vel[1] = std::cos(a) * 2.8f * s; vel[2] = s_rng.Range(1.6f, 2.6f) * s;
+			Note(pos, vel, size, s_rng.Range(1.4f, 2.0f), show.mood, now);
 			break;
 		}
 		case Inst_Brass:
@@ -325,11 +307,11 @@ void Perform(Performance& show, PlayerClient* sp, float now, float dt, float den
 		default:
 		{
 			pos[0] = sp->X + fx * 0.25f * s; pos[1] = sp->Y + fy * 0.25f * s; pos[2] = head;
-			const float side = Range(-0.7f, 0.7f);
-			vel[0] = (fx + fy * side) * Range(0.8f, 1.5f) * s;
-			vel[1] = (fy - fx * side) * Range(0.8f, 1.5f) * s;
-			vel[2] = Range(0.6f, 1.2f) * s;
-			Note(pos, vel, size, Range(1.8f, 2.6f), show.mood, now);
+			const float side = s_rng.Range(-0.7f, 0.7f);
+			vel[0] = (fx + fy * side) * s_rng.Range(0.8f, 1.5f) * s;
+			vel[1] = (fy - fx * side) * s_rng.Range(0.8f, 1.5f) * s;
+			vel[2] = s_rng.Range(0.6f, 1.2f) * s;
+			Note(pos, vel, size, s_rng.Range(1.8f, 2.6f), show.mood, now);
 			break;
 		}
 		}
@@ -361,10 +343,10 @@ void Perform(Performance& show, PlayerClient* sp, float now, float dt, float den
 		const int n = static_cast<int>((down ? 8 : 4) * density);
 		for (int i = 0; i < n; ++i)
 		{
-			const float spread = Range(-0.45f, 0.45f);
-			const float vel[3] = { (fx + fy * spread) * Range(4.0f, 6.5f) * s, (fy - fx * spread) * Range(4.0f, 6.5f) * s,
-				Range(0.5f, 1.8f) * s };
-			Note(at, vel, Range(0.38f, 0.62f) * s, Range(1.0f, 1.5f), show.mood, now, Range(0.0f, 0.08f));
+			const float spread = s_rng.Range(-0.45f, 0.45f);
+			const float vel[3] = { (fx + fy * spread) * s_rng.Range(4.0f, 6.5f) * s, (fy - fx * spread) * s_rng.Range(4.0f, 6.5f) * s,
+				s_rng.Range(0.5f, 1.8f) * s };
+			Note(at, vel, s_rng.Range(0.38f, 0.62f) * s, s_rng.Range(1.0f, 1.5f), show.mood, now, s_rng.Range(0.0f, 0.08f));
 		}
 		break;
 	}
@@ -374,8 +356,8 @@ void Perform(Performance& show, PlayerClient* sp, float now, float dt, float den
 		const int n = static_cast<int>((down ? 10 : 5) * density);
 		for (int i = 0; i < n; ++i)
 		{
-			const float a = Range(0.0f, kTau);
-			const float vel[3] = { std::cos(a) * Range(2.5f, 4.5f) * s, std::sin(a) * Range(2.5f, 4.5f) * s, Range(3.5f, 6.0f) * s };
+			const float a = s_rng.Range(0.0f, kTau);
+			const float vel[3] = { std::cos(a) * s_rng.Range(2.5f, 4.5f) * s, std::sin(a) * s_rng.Range(2.5f, 4.5f) * s, s_rng.Range(3.5f, 6.0f) * s };
 			Particle p;
 			p.pos[0] = sp->X + std::cos(a) * 0.5f * s; p.pos[1] = sp->Y + std::sin(a) * 0.5f * s; p.pos[2] = ground + 0.3f;
 			std::copy(vel, vel + 3, p.vel);
@@ -383,11 +365,11 @@ void Perform(Performance& show, PlayerClient* sp, float now, float dt, float den
 			p.bounce = 0.45f;
 			p.groundZ = ground + 0.1f;
 			p.drag = 0.4f;
-			p.size = Range(0.36f, 0.58f) * s;
+			p.size = s_rng.Range(0.36f, 0.58f) * s;
 			p.sizeEnd = p.size * 0.8f;
-			p.rot = Range(-0.3f, 0.3f);
-			p.rotVel = Range(-2.0f, 2.0f);
-			p.life = Range(1.1f, 1.6f);
+			p.rot = s_rng.Range(-0.3f, 0.3f);
+			p.rotVel = s_rng.Range(-2.0f, 2.0f);
+			p.life = s_rng.Range(1.1f, 1.6f);
 			p.birth = now;
 			Tint(p, show.mood, 1.0f, 0.0f);
 			p.kind = NoteKind();
@@ -397,15 +379,15 @@ void Perform(Performance& show, PlayerClient* sp, float now, float dt, float den
 		if (down)
 			for (int i = 0; i < static_cast<int>(8 * density); ++i)
 			{
-				const float a = Range(0.0f, kTau);
+				const float a = s_rng.Range(0.0f, kTau);
 				Particle d;
 				d.pos[0] = sp->X + std::cos(a) * 1.2f * s; d.pos[1] = sp->Y + std::sin(a) * 1.2f * s; d.pos[2] = ground + 0.15f;
 				d.vel[0] = std::cos(a) * 3.0f * s; d.vel[1] = std::sin(a) * 3.0f * s; d.vel[2] = 0.4f;
 				d.drag = 2.5f;
 				d.size = 0.5f * s;
 				d.sizeEnd = 1.6f * s;
-				d.rot = Range(0.0f, kTau);
-				d.life = Range(0.8f, 1.2f);
+				d.rot = s_rng.Range(0.0f, kTau);
+				d.life = s_rng.Range(0.8f, 1.2f);
 				d.birth = now;
 				d.rgba[0] = 0.5f; d.rgba[1] = 0.44f; d.rgba[2] = 0.36f; d.rgba[3] = 0.35f;
 				std::copy(d.rgba, d.rgba + 3, d.rgbaEnd);
@@ -431,8 +413,6 @@ void Perform(Performance& show, PlayerClient* sp, float now, float dt, float den
 		break;
 	}
 }
-
-} // namespace
 
 bool IsBardSong(int spellId)
 {
@@ -460,7 +440,7 @@ void MusicNoteCast(int spellId, int casterId, uint32_t castMs)
 	{
 		show = Performance{};
 		show.start = now;
-		show.sway = Range(0.0f, kTau);
+		show.sway = s_rng.Range(0.0f, kTau);
 	}
 	show.spellId = spellId;
 	show.instrument = InstrumentFor(sp);
@@ -500,9 +480,9 @@ void MusicNoteLanded(int casterId, int targetId, int spellId)
 	const int n = static_cast<int>(6 * Density());
 	for (int i = 0; i < n; ++i)
 	{
-		const float a = Range(0.0f, kTau);
-		const float vel[3] = { std::cos(a) * Range(1.0f, 2.2f) * s, std::sin(a) * Range(1.0f, 2.2f) * s, Range(1.2f, 2.4f) * s };
-		Note(at, vel, Range(0.28f, 0.45f) * s, Range(1.0f, 1.6f), mood, now, Range(0.0f, 0.15f));
+		const float a = s_rng.Range(0.0f, kTau);
+		const float vel[3] = { std::cos(a) * s_rng.Range(1.0f, 2.2f) * s, std::sin(a) * s_rng.Range(1.0f, 2.2f) * s, s_rng.Range(1.2f, 2.4f) * s };
+		Note(at, vel, s_rng.Range(0.28f, 0.45f) * s, s_rng.Range(1.0f, 1.6f), mood, now, s_rng.Range(0.0f, 0.15f));
 	}
 }
 

@@ -9,10 +9,10 @@
 #include <mutex>
 #include <vector>
 
-namespace {
+namespace eqgfx {
 
-constexpr uint32_t kTintIdentity    = 0xFFFFFFFF;
-constexpr uint32_t kAmbientIdentity = 0xFF000000;
+static constexpr uint32_t kTintIdentity    = 0xFFFFFFFF;
+static constexpr uint32_t kAmbientIdentity = 0xFF000000;
 
 struct HighlightEntry
 {
@@ -24,10 +24,10 @@ struct HighlightEntry
 	const void* owner = nullptr;
 };
 
-std::mutex                        s_hlMutex;
-std::map<int, HighlightEntry>     s_highlights;
+static std::mutex                        s_hlMutex;
+static std::map<int, HighlightEntry>     s_highlights;
 
-void ApplyToActor(CActorInterface* actor, uint32_t color, uint32_t mode)
+static void ApplyToActor(CActorInterface* actor, uint32_t color, uint32_t mode)
 {
 	if (mode & Highlight_Tint)
 	{
@@ -41,7 +41,7 @@ void ApplyToActor(CActorInterface* actor, uint32_t color, uint32_t mode)
 	}
 }
 
-void RestoreActor(CActorInterface* actor, uint32_t appliedMode)
+static void RestoreActor(CActorInterface* actor, uint32_t appliedMode)
 {
 	if (appliedMode & Highlight_Tint)
 	{
@@ -55,13 +55,11 @@ void RestoreActor(CActorInterface* actor, uint32_t appliedMode)
 	}
 }
 
-CActorInterface* ActorForSpawn(int spawnId)
+static CActorInterface* ActorForSpawn(int spawnId)
 {
 	PlayerClient* spawn = GetSpawnByID(spawnId);
 	return spawn ? spawn->GetActor() : nullptr;
 }
-
-} // namespace
 
 void SetSpawnHighlight(int spawnId, uint32_t color, uint32_t mode, const void* owner)
 {
@@ -193,3 +191,5 @@ void ForgetHighlights()
 	std::scoped_lock lock(s_hlMutex);
 	s_highlights.clear();
 }
+
+} // namespace eqgfx

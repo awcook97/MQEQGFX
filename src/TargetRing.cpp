@@ -1,6 +1,7 @@
 #include "MQEQGFX.h"
 #include "SettingsFile.h"
 #include "gpu/FxCatalog.h"
+#include "gpu/Bones.h"
 
 #include <imgui.h>
 
@@ -11,11 +12,11 @@
 #include <unordered_map>
 #include <vector>
 
+namespace eqgfx {
+
 using eqgfx::gpu::FxInstance;
 
-namespace {
-
-constexpr const char* kSection = "TargetRing";
+static constexpr const char* kSection = "TargetRing";
 
 enum Style
 {
@@ -23,14 +24,14 @@ enum Style
 	Style_Triangle, Style_Diamond, Style_Hexagon, Style_Triple, Style_Pentagon, Style_Octagon,
 	Style_Star, Style_Crosshair, Style_Brackets, Style_Count
 };
-constexpr const char* kStyles[] = {
+static constexpr const char* kStyles[] = {
 	"ring", "double ring", "comet chase", "orbiting sparks", "rune circle", "pulsing waves",
 	"triangle", "diamond", "hexagon", "triple ring", "pentagon", "octagon",
 	"star", "crosshair", "corner brackets",
 };
 
 enum ColorMode { Color_Con, Color_Class, Color_Custom, Color_Health, Color_Count };
-constexpr const char* kColorModes[] = { "con color", "class color", "custom", "target health" };
+static constexpr const char* kColorModes[] = { "con color", "class color", "custom", "target health" };
 
 struct Settings
 {
@@ -58,31 +59,26 @@ struct Settings
 	bool operator==(const Settings&) const = default;
 };
 
-std::mutex s_mutex;
-Settings   s_cfg;
+static std::mutex s_mutex;
+static Settings   s_cfg;
 
-Settings Cfg()
+static Settings Cfg()
 {
 	std::scoped_lock lock(s_mutex);
 	return s_cfg;
 }
 
-constexpr float kLift = 0.06f;
-constexpr float kTau = 6.2831853f;
-constexpr float kNoFloor = -32000.0f;
+static constexpr float kLift = 0.06f;
+static constexpr float kTau = 6.2831853f;
+static constexpr float kNoFloor = -32000.0f;
 
-float BodyHeight(const PlayerClient* sp)
-{
-	return sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
-}
-
-float LegacyFeetZ(const PlayerClient* sp)
+static float LegacyFeetZ(const PlayerClient* sp)
 {
 	const float gap = sp->Z - sp->FloorHeight;
-	return (gap >= -1.0f && gap <= BodyHeight(sp)) ? sp->FloorHeight : sp->Z;
+	return (gap >= -1.0f && gap <= gpu::BodyHeight(sp)) ? sp->FloorHeight : sp->Z;
 }
 
-float FloorBelow(float x, float y, float fromZ)
+static float FloorBelow(float x, float y, float fromZ)
 {
 	if (!pDisplay)
 		return kNoFloor;
@@ -97,9 +93,9 @@ struct GroundCache
 	std::unordered_map<int64_t, float> cells;
 };
 
-GroundCache s_ground;
+static GroundCache s_ground;
 
-float TargetGround(const PlayerClient* sp)
+static float TargetGround(const PlayerClient* sp)
 {
 	const bool moved = s_ground.spawn != static_cast<int>(sp->SpawnID)
 		|| std::fabs(sp->X - s_ground.x) > 0.25f || std::fabs(sp->Y - s_ground.y) > 0.25f
@@ -116,14 +112,14 @@ float TargetGround(const PlayerClient* sp)
 	s_ground.y = sp->Y;
 	s_ground.z = sp->Z;
 
-	const float h = BodyHeight(sp);
+	const float h = gpu::BodyHeight(sp);
 	const float floor = FloorBelow(sp->X, sp->Y, sp->Z + 0.5f);
 	s_ground.ground = (floor > kNoFloor && floor <= sp->Z + 0.5f && sp->Z - floor <= std::max(h, 6.0f) * 2.0f)
 		? floor : LegacyFeetZ(sp);
 	return s_ground.ground;
 }
 
-float GroundAt(float x, float y, float ground, float radius)
+static float GroundAt(float x, float y, float ground, float radius)
 {
 	const int64_t qx = static_cast<int64_t>(std::floor(x * 2.0f));
 	const int64_t qy = static_cast<int64_t>(std::floor(y * 2.0f));
@@ -138,7 +134,7 @@ float GroundAt(float x, float y, float ground, float radius)
 	return z;
 }
 
-void ColorOf(const Settings& c, const PlayerClient* sp, float out[4])
+static void ColorOf(const Settings& c, const PlayerClient* sp, float out[4])
 {
 	if (c.attackRed && pEverQuestInfo && pEverQuestInfo->bAutoAttack)
 	{
@@ -178,13 +174,13 @@ void ColorOf(const Settings& c, const PlayerClient* sp, float out[4])
 	std::copy(c.custom, c.custom + 4, out);
 }
 
-float RadiusOf(const Settings& c, const PlayerClient* sp)
+static float RadiusOf(const Settings& c, const PlayerClient* sp)
 {
-	const float base = c.scaleToBody ? std::max(2.5f, BodyHeight(sp) * 0.6f) : c.fixedRadius;
+	const float base = c.scaleToBody ? std::max(2.5f, gpu::BodyHeight(sp) * 0.6f) : c.fixedRadius;
 	return base * c.size;
 }
 
-FxInstance Base(const Settings& c, const PlayerClient* sp, float ground, const float rgba[4], float alpha)
+static FxInstance Base(const Settings& c, const PlayerClient* sp, float ground, const float rgba[4], float alpha)
 {
 	FxInstance fx = {};
 	fx.pos[0] = sp->X; fx.pos[1] = sp->Y; fx.pos[2] = ground + kLift + c.height;
@@ -209,7 +205,7 @@ struct Path
 	bool comet = false;
 };
 
-float CometGain(float t, float head)
+static float CometGain(float t, float head)
 {
 	float d = t - head;
 	d -= std::floor(d);
@@ -218,7 +214,7 @@ float CometGain(float t, float head)
 	return 0.18f + 0.82f * u * u * u;
 }
 
-Path Circle(float radius, int samples, float rot, bool comet)
+static Path Circle(float radius, int samples, float rot, bool comet)
 {
 	Path path;
 	path.comet = comet;
@@ -230,7 +226,7 @@ Path Circle(float radius, int samples, float rot, bool comet)
 	return path;
 }
 
-Path Outline(const std::vector<Pt>& corners, int samples, bool closed)
+static Path Outline(const std::vector<Pt>& corners, int samples, bool closed)
 {
 	Path path;
 	path.closed = closed;
@@ -251,7 +247,7 @@ Path Outline(const std::vector<Pt>& corners, int samples, bool closed)
 	return path;
 }
 
-std::vector<Pt> Regular(int sides, float radius, float rot, int step = 1)
+static std::vector<Pt> Regular(int sides, float radius, float rot, int step = 1)
 {
 	std::vector<Pt> pts;
 	for (int i = 0; i < sides; ++i)
@@ -262,7 +258,7 @@ std::vector<Pt> Regular(int sides, float radius, float rot, int step = 1)
 	return pts;
 }
 
-Path Arc(float radius, float from, float to, int samples)
+static Path Arc(float radius, float from, float to, int samples)
 {
 	Path path;
 	path.closed = false;
@@ -275,12 +271,12 @@ Path Arc(float radius, float from, float to, int samples)
 	return path;
 }
 
-Path Line(Pt a, Pt b, int samples)
+static Path Line(Pt a, Pt b, int samples)
 {
 	return Outline({ a, b }, samples, false);
 }
 
-void Emit(std::vector<FxInstance>& out, const FxInstance& base, const Path& path, const Settings& c,
+static void Emit(std::vector<FxInstance>& out, const FxInstance& base, const Path& path, const Settings& c,
 	float ground, float radius, float head)
 {
 	const size_t n = path.pts.size();
@@ -314,7 +310,7 @@ void Emit(std::vector<FxInstance>& out, const FxInstance& base, const Path& path
 	}
 }
 
-bool NeedsPaths(const Settings& c)
+static bool NeedsPaths(const Settings& c)
 {
 	switch (c.style)
 	{
@@ -334,7 +330,7 @@ bool NeedsPaths(const Settings& c)
 	}
 }
 
-void BuildPaths(const Settings& c, float radius, float tm, std::vector<Path>& paths)
+static void BuildPaths(const Settings& c, float radius, float tm, std::vector<Path>& paths)
 {
 	const int samples = c.smoothness;
 	const float rot = tm * c.spin;
@@ -392,7 +388,7 @@ void BuildPaths(const Settings& c, float radius, float tm, std::vector<Path>& pa
 	}
 }
 
-void BuildArrow(std::vector<FxInstance>& out, const FxInstance& base, const Settings& c, const PlayerClient* sp,
+static void BuildArrow(std::vector<FxInstance>& out, const FxInstance& base, const Settings& c, const PlayerClient* sp,
 	float ground, float radius)
 {
 	const float yaw = kTau * 0.25f - sp->Heading * (kTau / 512.0f);
@@ -405,8 +401,6 @@ void BuildArrow(std::vector<FxInstance>& out, const FxInstance& base, const Sett
 		8, false);
 	Emit(out, base, head, c, ground, radius, 0.0f);
 }
-
-} // namespace
 
 void BuildTargetRing(std::vector<FxInstance>& out)
 {
@@ -624,3 +618,5 @@ void FlushTargetRingSettings()
 	sec.PutBool("Arrow", c.arrow);
 	eqgfx::settings::Global().SetSection(kSection, std::move(sec));
 }
+
+} // namespace eqgfx

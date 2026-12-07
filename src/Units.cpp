@@ -14,38 +14,38 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace {
+namespace eqgfx {
 
-std::mutex                            s_unitMutex;
-std::unordered_map<int, UnitCast>     s_casts;
+static std::mutex                            s_unitMutex;
+static std::unordered_map<int, UnitCast>     s_casts;
 
-std::atomic<int>  s_secondary{ 0 };
-std::atomic<int>  s_hover{ 0 };
+static std::atomic<int>  s_secondary{ 0 };
+static std::atomic<int>  s_hover{ 0 };
 
-std::atomic<bool> s_worldHover{ true };
-std::atomic<bool> s_focusMarker{ true };
+static std::atomic<bool> s_worldHover{ true };
+static std::atomic<bool> s_focusMarker{ true };
 #ifdef TargetNotifyPacket_x
-std::atomic<bool> s_buffProbe{ false };
+static std::atomic<bool> s_buffProbe{ false };
 #endif
-std::atomic<bool> s_hoverFallback{ true };
+static std::atomic<bool> s_hoverFallback{ true };
 
-constexpr uint32_t kCastMaxMs = 60000;
+static constexpr uint32_t kCastMaxMs = 60000;
 
-constexpr float kWorldHoverRadius = 42.0f;
+static constexpr float kWorldHoverRadius = 42.0f;
 
-uint32_t NowMs();
+static uint32_t NowMs();
 
 #ifdef TargetNotifyPacket_x
 
-constexpr uint16_t kOpTargetNotify = 0x1994;
+static constexpr uint16_t kOpTargetNotify = 0x1994;
 
-constexpr uint32_t kProbeIntervalMs = 750;
+static constexpr uint32_t kProbeIntervalMs = 750;
 
-constexpr uint32_t kProbeSpawnCooldownMs = 15000;
+static constexpr uint32_t kProbeSpawnCooldownMs = 15000;
 
-std::unordered_set<int>           s_probeWant;
-std::unordered_map<int, uint32_t> s_probeLast;
-uint32_t                          s_probeLastAny = 0;
+static std::unordered_set<int>           s_probeWant;
+static std::unordered_map<int, uint32_t> s_probeLast;
+static uint32_t                          s_probeLastAny = 0;
 
 using fnHton       = uint16_t (*)(void*, uint16_t);
 using fnSendPacket = uint8_t  (*)(uintptr_t, int, const void*, unsigned int);
@@ -59,7 +59,7 @@ struct TargetNotifyPacket
 #pragma pack(pop)
 static_assert(sizeof(TargetNotifyPacket) == 6, "target notify is 6 bytes on the wire");
 
-bool SendTargetNotify(int spawnId)
+static bool SendTargetNotify(int spawnId)
 {
 	if (!__gWorld || !CPacketScrambler__hton)
 		return false;
@@ -84,7 +84,7 @@ bool SendTargetNotify(int spawnId)
 	return reinterpret_cast<fnSendPacket>(sendAddr)(world, 4, &pkt, sizeof(pkt)) != 0;
 }
 
-void WantBuffs(int spawnId)
+static void WantBuffs(int spawnId)
 {
 	if (spawnId <= 0 || !s_buffProbe.load(std::memory_order_relaxed))
 		return;
@@ -94,7 +94,7 @@ void WantBuffs(int spawnId)
 		s_probeWant.insert(spawnId);
 }
 
-void ServiceBuffProbe()
+static void ServiceBuffProbe()
 {
 	if (!s_buffProbe.load(std::memory_order_relaxed))
 		return;
@@ -136,17 +136,17 @@ void ServiceBuffProbe()
 
 #else
 
-void WantBuffs(int) {}
-void ServiceBuffProbe() {}
+static void WantBuffs(int) {}
+static void ServiceBuffProbe() {}
 
 #endif
 
-uint32_t NowMs()
+static uint32_t NowMs()
 {
 	return static_cast<uint32_t>(EQGetTime());
 }
 
-int PickSpawnUnderMouse(const ImVec2& mouse)
+static int PickSpawnUnderMouse(const ImVec2& mouse)
 {
 	CDisplay* display = pDisplay.get();
 	PlayerClient* me = pLocalPlayer.get();
@@ -184,8 +184,6 @@ int PickSpawnUnderMouse(const ImVec2& mouse)
 
 	return best;
 }
-
-} // namespace
 
 int  GetSecondaryTarget() { return s_secondary.load(std::memory_order_relaxed); }
 int  GetHoverUnit()       { return s_hover.load(std::memory_order_relaxed); }
@@ -723,3 +721,5 @@ bool UnitsCommand(const char* szCmd, const char* szLine)
 
 	return false;
 }
+
+} // namespace eqgfx

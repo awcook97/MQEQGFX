@@ -14,6 +14,8 @@ local eqgfx = require('plugin.MQEQGFX')  -- the plugin module directly
 
 Each Lua script gets its own copy of the module table. If the plugin is unloaded, scripts that required it are stopped.
 
+For completion and type checking in LuaLS, add the plugin's `definitions` folder (`definitions/MQEQGFX.lua`) to your workspace library.
+
 ### A complete script
 
 ```lua

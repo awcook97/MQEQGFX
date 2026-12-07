@@ -4,6 +4,21 @@
 
 namespace eqgfx::gpu {
 
+/**
+ * @brief Releases a COM object and clears the pointer.
+ *
+ * @param object The pointer to release; nothing happens when it is null
+ */
+template <class T>
+void SafeRelease(T*& object)
+{
+	if (object)
+	{
+		object->Release();
+		object = nullptr;
+	}
+}
+
 class StateGuard
 {
 public:
@@ -77,31 +92,29 @@ public:
 		m_ctx->VSSetSamplers(0, kSamplerSlots, m_vsSampler);
 		m_ctx->PSSetSamplers(0, kSamplerSlots, m_psSampler);
 
-		Rel(m_layout);
-		for (ID3D11Buffer*& b : m_vb) Rel(b);
-		Rel(m_ib);
-		Rel(m_vs); Rel(m_hs); Rel(m_ds); Rel(m_gs); Rel(m_ps);
-		for (ID3D11Buffer*& b : m_vsCb) Rel(b);
-		for (ID3D11Buffer*& b : m_psCb) Rel(b);
-		for (ID3D11Buffer*& b : m_gsCb) Rel(b);
-		for (ID3D11ShaderResourceView*& s : m_vsSrv) Rel(s);
-		for (ID3D11ShaderResourceView*& s : m_psSrv) Rel(s);
-		for (ID3D11SamplerState*& s : m_vsSampler) Rel(s);
-		for (ID3D11SamplerState*& s : m_psSampler) Rel(s);
-		Rel(m_raster);
-		for (ID3D11RenderTargetView*& r : m_rtv) Rel(r);
-		Rel(m_dsv);
-		Rel(m_blend);
-		Rel(m_dss);
-		Rel(m_ctx);
+		SafeRelease(m_layout);
+		for (ID3D11Buffer*& b : m_vb) SafeRelease(b);
+		SafeRelease(m_ib);
+		SafeRelease(m_vs); SafeRelease(m_hs); SafeRelease(m_ds); SafeRelease(m_gs); SafeRelease(m_ps);
+		for (ID3D11Buffer*& b : m_vsCb) SafeRelease(b);
+		for (ID3D11Buffer*& b : m_psCb) SafeRelease(b);
+		for (ID3D11Buffer*& b : m_gsCb) SafeRelease(b);
+		for (ID3D11ShaderResourceView*& s : m_vsSrv) SafeRelease(s);
+		for (ID3D11ShaderResourceView*& s : m_psSrv) SafeRelease(s);
+		for (ID3D11SamplerState*& s : m_vsSampler) SafeRelease(s);
+		for (ID3D11SamplerState*& s : m_psSampler) SafeRelease(s);
+		SafeRelease(m_raster);
+		for (ID3D11RenderTargetView*& r : m_rtv) SafeRelease(r);
+		SafeRelease(m_dsv);
+		SafeRelease(m_blend);
+		SafeRelease(m_dss);
+		SafeRelease(m_ctx);
 	}
 
 	StateGuard(const StateGuard&) = delete;
 	StateGuard& operator=(const StateGuard&) = delete;
 
 private:
-	template <class T> static void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
-
 	static constexpr UINT kVbSlots = D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT;
 	static constexpr UINT kCbSlots = D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
 	static constexpr UINT kSrvSlots = 16;

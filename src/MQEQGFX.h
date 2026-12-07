@@ -18,6 +18,8 @@
 #include <tuple>
 #include <vector>
 
+namespace eqgfx {
+
 struct CastEvent
 {
 	int spellId;
@@ -392,3 +394,5 @@ bool CastAtSpawn(int spawnId, int gem);
 int  ResolveCastUnit();
 
 void AtTargetCommand(PlayerClient* pChar, const char* szLine);
+
+} // namespace eqgfx

@@ -3,9 +3,9 @@
 
 #include <algorithm>
 
-namespace {
+namespace eqgfx {
 
-constexpr const char* kSection = "Gfx";
+static constexpr const char* kSection = "Gfx";
 
 struct Snapshot
 {
@@ -26,12 +26,12 @@ struct Snapshot
 	bool operator==(const Snapshot&) const = default;
 };
 
-Snapshot s_saved = {};
-bool     s_loaded = false;
-bool     s_dirty = false;
-uint32_t s_changedAt = 0;
+static Snapshot s_saved = {};
+static bool     s_loaded = false;
+static bool     s_dirty = false;
+static uint32_t s_changedAt = 0;
 
-Snapshot Capture()
+static Snapshot Capture()
 {
 	const GfxOptions g = GetGfxOptions();
 	const UnitOptions u = GetUnitOptions();
@@ -43,7 +43,7 @@ Snapshot Capture()
 		u.worldHover, u.focusMarker, u.hoverFallback, u.buffProbe, g.renderInBackground };
 }
 
-void Write(const Snapshot& s)
+static void Write(const Snapshot& s)
 {
 	eqgfx::settings::Section sec;
 	sec.PutBool("ClassFx", s.classFx);
@@ -72,8 +72,6 @@ void Write(const Snapshot& s)
 	sec.PutBool("RenderInBackground", s.renderInBackground);
 	eqgfx::settings::Global().SetSection(kSection, std::move(sec));
 }
-
-} // namespace
 
 void LoadGfxSettings()
 {
@@ -157,3 +155,5 @@ void FlushGfxSettings()
 		Write(now);
 	s_dirty = false;
 }
+
+} // namespace eqgfx

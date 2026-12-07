@@ -1,4 +1,5 @@
 #include "DemonBody.h"
+#include "../FxMath.h"
 
 #include <algorithm>
 #include <chrono>
@@ -8,113 +9,12 @@
 
 namespace eqgfx::gpu {
 
-namespace {
+static constexpr float kPi = 3.14159265f;
+static constexpr float kTatterTop = 0.10f;
+static constexpr float kTatterBottom = -0.42f;
+static constexpr float kSkinRepeat = 3.0f;
 
-constexpr float kPi = 3.14159265f;
-constexpr float kTatterTop = 0.10f;
-constexpr float kTatterBottom = -0.42f;
-constexpr float kSkinRepeat = 3.0f;
-
-struct V3
-{
-	float x = 0.0f;
-	float y = 0.0f;
-	float z = 0.0f;
-};
-
-inline V3 Mk(float x, float y, float z)
-{
-	return V3{ x, y, z };
-}
-
-inline V3 operator+(V3 a, V3 b)
-{
-	return V3{ a.x + b.x, a.y + b.y, a.z + b.z };
-}
-
-inline V3 operator-(V3 a, V3 b)
-{
-	return V3{ a.x - b.x, a.y - b.y, a.z - b.z };
-}
-
-inline V3 operator*(V3 a, float s)
-{
-	return V3{ a.x * s, a.y * s, a.z * s };
-}
-
-inline float Dot(V3 a, V3 b)
-{
-	return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-inline V3 Cross(V3 a, V3 b)
-{
-	return V3{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
-}
-
-inline float Len(V3 a)
-{
-	return std::sqrt(Dot(a, a));
-}
-
-inline V3 Norm(V3 a)
-{
-	const float l = Len(a);
-	return l > 1.0e-8f ? a * (1.0f / l) : Mk(0.0f, 0.0f, 1.0f);
-}
-
-inline V3 Lerp(V3 a, V3 b, float t)
-{
-	return a + (b - a) * t;
-}
-
-inline V3 Arr(const float* p)
-{
-	return V3{ p[0], p[1], p[2] };
-}
-
-inline void Store(V3 v, float* p)
-{
-	p[0] = v.x;
-	p[1] = v.y;
-	p[2] = v.z;
-}
-
-inline V3 Min3(V3 a, V3 b)
-{
-	return V3{ std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z) };
-}
-
-inline V3 Max3(V3 a, V3 b)
-{
-	return V3{ std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z) };
-}
-
-inline float Smooth(float e0, float e1, float x)
-{
-	const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
-	return t * t * (3.0f - 2.0f * t);
-}
-
-struct Rng
-{
-	uint32_t s = 1u;
-
-	float Next()
-	{
-		s ^= s << 13;
-		s ^= s >> 17;
-		s ^= s << 5;
-		return static_cast<float>(s & 0xFFFFFF) / 16777216.0f;
-	}
-
-	float Range(float lo, float hi)
-	{
-		return lo + (hi - lo) * Next();
-	}
-};
-
-constexpr DemonLook kLooks[kDemonLooks] = {
+static constexpr DemonLook kLooks[kDemonLooks] = {
 	{ "inner demon",
 	  { 0.10f, 0.08f, 0.08f }, { 0.30f, 0.24f, 0.22f }, { 1.00f, 0.32f, 0.05f }, { 1.00f, 0.85f, 0.45f },
 	  { 0.16f, 0.12f, 0.10f }, { 0.04f, 0.03f, 0.03f }, { 0.20f, 0.17f, 0.15f }, { 0.04f, 0.03f, 0.03f },
@@ -185,12 +85,12 @@ constexpr DemonLook kLooks[kDemonLooks] = {
 	  { 0.12f, 0.08f, 0.08f }, 0, 8, 1, 2, true, DemonStyle_Embers, 0x2A6E2A6Eu },
 };
 
-void SetBone(DemonBoneDef* bones, int id, int parent, V3 head, V3 tail, float radius)
+static void SetBone(DemonBoneDef* bones, int id, int parent, glm::vec3 head, glm::vec3 tail, float radius)
 {
 	DemonBoneDef& b = bones[id];
 	b.parent = parent;
-	Store(head, b.head);
-	Store(tail, b.tail);
+	CopyToArray(head, b.head);
+	CopyToArray(tail, b.tail);
 	b.radius = radius;
 	b.curlAxis[0] = 1.0f;
 	b.curlAxis[1] = 0.0f;
@@ -202,19 +102,19 @@ enum PrimKind : int { Prim_Cone = 0, Prim_Ellipsoid };
 struct Prim
 {
 	int   kind = Prim_Cone;
-	V3    a;
-	V3    b;
+	glm::vec3    a;
+	glm::vec3    b;
 	float ra = 0.0f;
 	float rb = 0.0f;
-	V3    ax[3] = { V3{ 1.0f, 0.0f, 0.0f }, V3{ 0.0f, 1.0f, 0.0f }, V3{ 0.0f, 0.0f, 1.0f } };
-	V3    rad;
+	glm::vec3    ax[3] = { glm::vec3{ 1.0f, 0.0f, 0.0f }, glm::vec3{ 0.0f, 1.0f, 0.0f }, glm::vec3{ 0.0f, 0.0f, 1.0f } };
+	glm::vec3    rad;
 	float k = 0.04f;
 	int   bone = 0;
 	int   mat = DemonMat_Skin;
 	bool  rigid = false;
 	float t0 = 0.0f;
 	float t1 = 1.0f;
-	V3    bc;
+	glm::vec3    bc;
 	float br = 0.0f;
 };
 
@@ -224,7 +124,7 @@ struct Field
 	std::vector<Prim> carves;
 };
 
-float Hash3(int x, int y, int z)
+static float Hash3(int x, int y, int z)
 {
 	uint32_t h = static_cast<uint32_t>(x) * 0x8DA6B343u ^ static_cast<uint32_t>(y) * 0xD8163841u
 		^ static_cast<uint32_t>(z) * 0xCB1AB31Fu;
@@ -234,7 +134,7 @@ float Hash3(int x, int y, int z)
 	return static_cast<float>(h & 0xFFFFFF) / 16777216.0f;
 }
 
-float Noise3(V3 p)
+static float Noise3(glm::vec3 p)
 {
 	const float fx = std::floor(p.x), fy = std::floor(p.y), fz = std::floor(p.z);
 	const int ix = static_cast<int>(fx), iy = static_cast<int>(fy), iz = static_cast<int>(fz);
@@ -250,38 +150,38 @@ float Noise3(V3 p)
 	return lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz);
 }
 
-inline float SMin(float a, float b, float k)
+static inline float SMin(float a, float b, float k)
 {
 	const float h = std::max(k - std::fabs(a - b), 0.0f) / k;
 	return std::min(a, b) - h * h * k * 0.25f;
 }
 
-inline float SMax(float a, float b, float k)
+static inline float SMax(float a, float b, float k)
 {
 	return -SMin(-a, -b, k);
 }
 
-float ConeDist(const Prim& p, V3 q, float& h)
+static float ConeDist(const Prim& p, glm::vec3 q, float& h)
 {
-	const V3 ba = p.b - p.a;
-	const V3 pa = q - p.a;
-	const float l2 = std::max(Dot(ba, ba), 1.0e-12f);
-	h = std::clamp(Dot(pa, ba) / l2, 0.0f, 1.0f);
-	return Len(pa - ba * h) - (p.ra + (p.rb - p.ra) * h);
+	const glm::vec3 ba = p.b - p.a;
+	const glm::vec3 pa = q - p.a;
+	const float l2 = std::max(glm::dot(ba, ba), 1.0e-12f);
+	h = std::clamp(glm::dot(pa, ba) / l2, 0.0f, 1.0f);
+	return glm::length(pa - ba * h) - (p.ra + (p.rb - p.ra) * h);
 }
 
-float EllDist(const Prim& p, V3 q)
+static float EllDist(const Prim& p, glm::vec3 q)
 {
-	const V3 d = q - p.a;
-	const V3 l = Mk(Dot(d, p.ax[0]), Dot(d, p.ax[1]), Dot(d, p.ax[2]));
-	const float k0 = Len(Mk(l.x / p.rad.x, l.y / p.rad.y, l.z / p.rad.z));
-	const float k1 = Len(Mk(l.x / (p.rad.x * p.rad.x), l.y / (p.rad.y * p.rad.y), l.z / (p.rad.z * p.rad.z)));
+	const glm::vec3 d = q - p.a;
+	const glm::vec3 l = glm::vec3(glm::dot(d, p.ax[0]), glm::dot(d, p.ax[1]), glm::dot(d, p.ax[2]));
+	const float k0 = glm::length(glm::vec3(l.x / p.rad.x, l.y / p.rad.y, l.z / p.rad.z));
+	const float k1 = glm::length(glm::vec3(l.x / (p.rad.x * p.rad.x), l.y / (p.rad.y * p.rad.y), l.z / (p.rad.z * p.rad.z)));
 	if (k1 < 1.0e-8f)
 		return -std::min(p.rad.x, std::min(p.rad.y, p.rad.z));
 	return k0 * (k0 - 1.0f) / k1;
 }
 
-float Eval(const Field& f, V3 q, int* owner = nullptr, float* param = nullptr)
+static float Eval(const Field& f, glm::vec3 q, int* owner = nullptr, float* param = nullptr)
 {
 	float d = 1.0e9f;
 	float best = 1.0e9f;
@@ -291,7 +191,7 @@ float Eval(const Field& f, V3 q, int* owner = nullptr, float* param = nullptr)
 	for (size_t i = 0; i < f.prims.size(); ++i)
 	{
 		const Prim& p = f.prims[i];
-		const float lb = Len(q - p.bc) - p.br;
+		const float lb = glm::length(q - p.bc) - p.br;
 		if (lb > d + p.k && (!track || lb > best))
 			continue;
 		float h = 0.0f;
@@ -312,8 +212,8 @@ float Eval(const Field& f, V3 q, int* owner = nullptr, float* param = nullptr)
 	}
 	if (q.z < kTatterTop + 0.04f)
 	{
-		const float amt = Smooth(kTatterTop + 0.04f, kTatterBottom + 0.1f, q.z);
-		d += amt * 0.035f * (Noise3(Mk(q.x * 16.0f, q.y * 16.0f, q.z * 5.0f)) - 0.35f);
+		const float amt = glm::smoothstep(kTatterTop + 0.04f, kTatterBottom + 0.1f, q.z);
+		d += amt * 0.035f * (Noise3(glm::vec3(q.x * 16.0f, q.y * 16.0f, q.z * 5.0f)) - 0.35f);
 	}
 	if (owner)
 		*owner = bestPrim;
@@ -322,15 +222,15 @@ float Eval(const Field& f, V3 q, int* owner = nullptr, float* param = nullptr)
 	return d;
 }
 
-V3 Gradient(const Field& f, V3 q, float e)
+static glm::vec3 Gradient(const Field& f, glm::vec3 q, float e)
 {
-	const float dx = Eval(f, q + Mk(e, 0.0f, 0.0f)) - Eval(f, q - Mk(e, 0.0f, 0.0f));
-	const float dy = Eval(f, q + Mk(0.0f, e, 0.0f)) - Eval(f, q - Mk(0.0f, e, 0.0f));
-	const float dz = Eval(f, q + Mk(0.0f, 0.0f, e)) - Eval(f, q - Mk(0.0f, 0.0f, e));
-	return Mk(dx, dy, dz) * (0.5f / e);
+	const float dx = Eval(f, q + glm::vec3(e, 0.0f, 0.0f)) - Eval(f, q - glm::vec3(e, 0.0f, 0.0f));
+	const float dy = Eval(f, q + glm::vec3(0.0f, e, 0.0f)) - Eval(f, q - glm::vec3(0.0f, e, 0.0f));
+	const float dz = Eval(f, q + glm::vec3(0.0f, 0.0f, e)) - Eval(f, q - glm::vec3(0.0f, 0.0f, e));
+	return glm::vec3(dx, dy, dz) * (0.5f / e);
 }
 
-void AddCone(Field& f, V3 a, V3 b, float ra, float rb, float k, int bone, int mat = DemonMat_Skin, bool rigid = false,
+static void AddCone(Field& f, glm::vec3 a, glm::vec3 b, float ra, float rb, float k, int bone, int mat = DemonMat_Skin, bool rigid = false,
 	float t0 = 0.0f, float t1 = 1.0f)
 {
 	Prim p;
@@ -346,12 +246,12 @@ void AddCone(Field& f, V3 a, V3 b, float ra, float rb, float k, int bone, int ma
 	p.t0 = t0;
 	p.t1 = t1;
 	p.bc = (a + b) * 0.5f;
-	p.br = Len(b - a) * 0.5f + std::max(ra, rb);
+	p.br = glm::length(b - a) * 0.5f + std::max(ra, rb);
 	f.prims.push_back(p);
 }
 
-void AddEll(Field& f, V3 c, V3 r, float k, int bone, V3 ax = Mk(1.0f, 0.0f, 0.0f), V3 ay = Mk(0.0f, 1.0f, 0.0f),
-	V3 az = Mk(0.0f, 0.0f, 1.0f))
+static void AddEll(Field& f, glm::vec3 c, glm::vec3 r, float k, int bone, glm::vec3 ax = glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3 ay = glm::vec3(0.0f, 1.0f, 0.0f),
+	glm::vec3 az = glm::vec3(0.0f, 0.0f, 1.0f))
 {
 	Prim p;
 	p.kind = Prim_Ellipsoid;
@@ -368,15 +268,15 @@ void AddEll(Field& f, V3 c, V3 r, float k, int bone, V3 ax = Mk(1.0f, 0.0f, 0.0f
 	f.prims.push_back(p);
 }
 
-void AddEllMat(Field& f, V3 c, V3 r, float k, int bone, int mat, V3 ax = Mk(1.0f, 0.0f, 0.0f),
-	V3 ay = Mk(0.0f, 1.0f, 0.0f), V3 az = Mk(0.0f, 0.0f, 1.0f))
+static void AddEllMat(Field& f, glm::vec3 c, glm::vec3 r, float k, int bone, int mat, glm::vec3 ax = glm::vec3(1.0f, 0.0f, 0.0f),
+	glm::vec3 ay = glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3 az = glm::vec3(0.0f, 0.0f, 1.0f))
 {
 	AddEll(f, c, r, k, bone, ax, ay, az);
 	f.prims.back().mat = mat;
 	f.prims.back().rigid = true;
 }
 
-void AddCarve(Field& f, V3 a, V3 b, float r, float k)
+static void AddCarve(Field& f, glm::vec3 a, glm::vec3 b, float r, float k)
 {
 	Prim p;
 	p.kind = Prim_Cone;
@@ -386,11 +286,11 @@ void AddCarve(Field& f, V3 a, V3 b, float r, float k)
 	p.rb = r;
 	p.k = std::max(k, 0.004f);
 	p.bc = (a + b) * 0.5f;
-	p.br = Len(b - a) * 0.5f + r;
+	p.br = glm::length(b - a) * 0.5f + r;
 	f.carves.push_back(p);
 }
 
-void AddCarveEll(Field& f, V3 c, V3 r, float k)
+static void AddCarveEll(Field& f, glm::vec3 c, glm::vec3 r, float k)
 {
 	Prim p;
 	p.kind = Prim_Ellipsoid;
@@ -403,51 +303,50 @@ void AddCarveEll(Field& f, V3 c, V3 r, float k)
 	f.carves.push_back(p);
 }
 
-V3 Bezier(const V3 P[4], float s)
+static glm::vec3 Bezier(const glm::vec3 P[4], float s)
 {
 	const float u = 1.0f - s;
 	return P[0] * (u * u * u) + P[1] * (3.0f * u * u * s) + P[2] * (3.0f * u * s * s) + P[3] * (s * s * s);
 }
 
-void AddSweep(Field& f, const V3 P[4], float r0, float r1, int n, float k, int bone, int mat)
+static void AddSweep(Field& f, const glm::vec3 P[4], float r0, float r1, int n, float k, int bone, int mat)
 {
 	auto rad = [r0, r1](float s) { return r1 + (r0 - r1) * std::pow(1.0f - s, 1.3f); };
-	V3 prev = Bezier(P, 0.0f);
+	glm::vec3 prev = Bezier(P, 0.0f);
 	for (int i = 0; i < n; ++i)
 	{
 		const float s0 = static_cast<float>(i) / static_cast<float>(n);
 		const float s1 = static_cast<float>(i + 1) / static_cast<float>(n);
-		const V3 next = Bezier(P, s1);
+		const glm::vec3 next = Bezier(P, s1);
 		AddCone(f, prev, next, rad(s0), rad(s1), i == 0 ? k : 0.01f, bone, mat, true, s0, s1);
 		prev = next;
 	}
 }
 
-float FindBack(const Field& f, float z)
+static float FindBack(const Field& f, float z)
 {
 	for (float y = 0.0f; y > -0.5f; y -= 0.004f)
-		if (Eval(f, Mk(0.0f, y, z)) > 0.0f)
+		if (Eval(f, glm::vec3(0.0f, y, z)) > 0.0f)
 			return y;
 	return -0.2f;
 }
 
-void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody& out)
+static void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody& out)
 {
-	Rng rng;
-	rng.s = lk.seed | 1u;
-	const V3 up = Mk(0.0f, 0.0f, 1.0f);
+	XorShiftRng rng;
+	rng.state = lk.seed | 1u;
+	const glm::vec3 up = glm::vec3(0.0f, 0.0f, 1.0f);
 
-	AddEll(f, Mk(0.0f, 0.0f, 0.58f), Mk(0.25f, 0.19f, 0.24f), 0.08f, DemonBone_Chest);
-	AddEll(f, Mk(0.0f, -0.03f, 0.30f), Mk(0.17f, 0.13f, 0.18f), 0.08f, DemonBone_Spine);
-	AddEll(f, Mk(0.0f, 0.04f, 0.70f), Mk(0.22f, 0.15f, 0.12f), 0.06f, DemonBone_Chest);
-	AddEll(f, Mk(0.0f, -0.08f, 0.73f), Mk(0.20f, 0.14f, 0.14f), 0.07f, DemonBone_Chest);
-	AddEll(f, Mk(0.0f, -0.02f, 0.10f), Mk(0.17f, 0.14f, 0.20f), 0.06f, DemonBone_Root);
+	AddEll(f, glm::vec3(0.0f, 0.0f, 0.58f), glm::vec3(0.25f, 0.19f, 0.24f), 0.08f, DemonBone_Chest);
+	AddEll(f, glm::vec3(0.0f, -0.03f, 0.30f), glm::vec3(0.17f, 0.13f, 0.18f), 0.08f, DemonBone_Spine);
+	AddEll(f, glm::vec3(0.0f, 0.04f, 0.70f), glm::vec3(0.22f, 0.15f, 0.12f), 0.06f, DemonBone_Chest);
+	AddEll(f, glm::vec3(0.0f, -0.08f, 0.73f), glm::vec3(0.20f, 0.14f, 0.14f), 0.07f, DemonBone_Chest);
+	AddEll(f, glm::vec3(0.0f, -0.02f, 0.10f), glm::vec3(0.17f, 0.14f, 0.20f), 0.06f, DemonBone_Root);
 	for (int i = 0; i < 7; ++i)
 	{
 		const float u = static_cast<float>(i) / 6.0f * 2.0f - 1.0f;
-		const V3 a = Mk(u * 0.12f, rng.Range(-0.08f, 0.05f), 0.04f);
-		const V3 b = Mk(u * 0.06f + rng.Range(-0.03f, 0.03f), 0.10f + rng.Range(-0.04f, 0.04f),
-			kTatterBottom + rng.Range(0.0f, 0.06f));
+		const glm::vec3 a = glm::vec3(u * 0.12f, rng.Range(-0.08f, 0.05f), 0.04f);
+		const glm::vec3 b = glm::vec3(u * 0.06f + rng.Range(-0.03f, 0.03f), 0.10f + rng.Range(-0.04f, 0.04f), kTatterBottom + rng.Range(0.0f, 0.06f));
 		AddCone(f, a, b, 0.06f, 0.016f, 0.05f, DemonBone_Root);
 	}
 
@@ -457,7 +356,7 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 		for (int side = 0; side < 2; ++side)
 		{
 			const float sg = side == 0 ? -1.0f : 1.0f;
-			V3 prev;
+			glm::vec3 prev;
 			for (int s = 0; s <= 4; ++s)
 			{
 				const float u = static_cast<float>(s) / 4.0f;
@@ -465,7 +364,7 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 				const float z = z0 - 0.07f * u;
 				const float e = (z - 0.58f) / 0.24f;
 				const float cs = std::sqrt(std::max(0.05f, 1.0f - e * e));
-				const V3 pnt = Mk(sg * 0.25f * cs * std::cos(phi), 0.19f * cs * std::sin(phi), z);
+				const glm::vec3 pnt = glm::vec3(sg * 0.25f * cs * std::cos(phi), 0.19f * cs * std::sin(phi), z);
 				if (s > 0)
 					AddCone(f, prev, pnt, 0.018f, 0.015f, 0.025f, DemonBone_Chest);
 				prev = pnt;
@@ -479,18 +378,18 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 		const float u = spikes > 1 ? static_cast<float>(i) / static_cast<float>(spikes - 1) : 0.5f;
 		const float z = 0.28f + 0.58f * u;
 		const float yb = FindBack(f, z);
-		const V3 base = Mk(0.0f, yb + 0.02f, z);
-		const V3 dir = Norm(Mk(rng.Range(-0.08f, 0.08f), -1.0f, 0.45f + 0.5f * u));
+		const glm::vec3 base = glm::vec3(0.0f, yb + 0.02f, z);
+		const glm::vec3 dir = Normalize(glm::vec3(rng.Range(-0.08f, 0.08f), -1.0f, 0.45f + 0.5f * u), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 		const float len = 0.06f + 0.08f * std::sin(kPi * (0.2f + 0.7f * u)) + rng.Range(0.0f, 0.025f);
 		AddCone(f, base, base + dir * len, 0.032f, 0.009f, 0.02f, z < 0.5f ? DemonBone_Spine : DemonBone_Chest,
 			DemonMat_Horn, true);
 	}
 
-	AddCone(f, Mk(0.0f, -0.01f, 0.72f), Mk(0.0f, 0.15f, 0.90f), 0.12f, 0.075f, 0.06f, DemonBone_Neck);
-	AddEll(f, Mk(0.0f, 0.20f, 0.99f), Mk(0.085f, 0.10f, 0.085f), 0.04f, DemonBone_Head);
-	AddEll(f, Mk(0.0f, 0.29f, 0.95f), Mk(0.06f, 0.07f, 0.045f), 0.04f, DemonBone_Head);
-	AddCone(f, Mk(-0.075f, 0.27f, 1.005f), Mk(0.075f, 0.27f, 1.005f), 0.026f, 0.026f, 0.02f, DemonBone_Head);
-	AddEll(f, Mk(0.0f, 0.325f, 0.862f), Mk(0.035f, 0.03f, 0.024f), 0.012f, DemonBone_Jaw);
+	AddCone(f, glm::vec3(0.0f, -0.01f, 0.72f), glm::vec3(0.0f, 0.15f, 0.90f), 0.12f, 0.075f, 0.06f, DemonBone_Neck);
+	AddEll(f, glm::vec3(0.0f, 0.20f, 0.99f), glm::vec3(0.085f, 0.10f, 0.085f), 0.04f, DemonBone_Head);
+	AddEll(f, glm::vec3(0.0f, 0.29f, 0.95f), glm::vec3(0.06f, 0.07f, 0.045f), 0.04f, DemonBone_Head);
+	AddCone(f, glm::vec3(-0.075f, 0.27f, 1.005f), glm::vec3(0.075f, 0.27f, 1.005f), 0.026f, 0.026f, 0.02f, DemonBone_Head);
+	AddEll(f, glm::vec3(0.0f, 0.325f, 0.862f), glm::vec3(0.035f, 0.03f, 0.024f), 0.012f, DemonBone_Jaw);
 
 	static const float kHorns[4][4][3] = {
 		{ { 0.06f, 0.19f, 1.03f }, { 0.21f, 0.15f, 1.07f }, { 0.36f, 0.10f, 1.20f }, { 0.31f, 0.22f, 1.36f } },
@@ -508,35 +407,35 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 		const int fore = DemonArmBone(side, DemonArm_Fore);
 		const int hand = DemonArmBone(side, DemonArm_Hand);
 
-		AddEll(f, Mk(sg * 0.16f, -0.04f, 0.80f), Mk(0.14f, 0.11f, 0.085f), 0.07f, clav);
-		AddEll(f, Mk(sg * 0.30f, 0.0f, 0.78f), Mk(0.11f, 0.11f, 0.10f), 0.05f, clav);
+		AddEll(f, glm::vec3(sg * 0.16f, -0.04f, 0.80f), glm::vec3(0.14f, 0.11f, 0.085f), 0.07f, clav);
+		AddEll(f, glm::vec3(sg * 0.30f, 0.0f, 0.78f), glm::vec3(0.11f, 0.11f, 0.10f), 0.05f, clav);
 		if (lk.divine)
 		{
-			AddEllMat(f, Mk(sg * 0.31f, -0.02f, 0.86f), Mk(0.16f, 0.15f, 0.095f), 0.03f, clav, DemonMat_Horn);
-			AddEllMat(f, Mk(sg * 0.36f, -0.01f, 0.80f), Mk(0.12f, 0.13f, 0.08f), 0.02f, clav, DemonMat_Horn);
+			AddEllMat(f, glm::vec3(sg * 0.31f, -0.02f, 0.86f), glm::vec3(0.16f, 0.15f, 0.095f), 0.03f, clav, DemonMat_Horn);
+			AddEllMat(f, glm::vec3(sg * 0.36f, -0.01f, 0.80f), glm::vec3(0.12f, 0.13f, 0.08f), 0.02f, clav, DemonMat_Horn);
 		}
 		for (int i = 0; i < (lk.divine ? 0 : std::clamp(lk.shoulderSpikes, 0, 3)); ++i)
 		{
 			const float fi = static_cast<float>(i);
-			const V3 base = Mk(sg * (0.27f + 0.05f * fi), -0.03f - 0.03f * fi, 0.85f - 0.02f * fi);
-			const V3 dir = Norm(Mk(sg * 0.55f, -0.35f, 1.0f));
+			const glm::vec3 base = glm::vec3(sg * (0.27f + 0.05f * fi), -0.03f - 0.03f * fi, 0.85f - 0.02f * fi);
+			const glm::vec3 dir = Normalize(glm::vec3(sg * 0.55f, -0.35f, 1.0f), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 			AddCone(f, base, base + dir * (0.13f - 0.025f * fi), 0.034f, 0.009f, 0.02f, clav, DemonMat_Horn, true);
 		}
 
-		AddCone(f, Mk(sg * 0.06f, 0.0f, 0.74f), Mk(sg * 0.035f, 0.16f, 0.92f), 0.026f, 0.02f, 0.03f, DemonBone_Neck);
-		AddCone(f, Mk(sg * 0.075f, 0.23f, 0.96f), Mk(sg * 0.06f, 0.30f, 0.95f), 0.02f, 0.018f, 0.02f, DemonBone_Head);
-		AddCone(f, Mk(sg * 0.065f, 0.19f, 0.925f), Mk(sg * 0.022f, 0.33f, 0.862f), 0.028f, 0.022f, 0.012f,
+		AddCone(f, glm::vec3(sg * 0.06f, 0.0f, 0.74f), glm::vec3(sg * 0.035f, 0.16f, 0.92f), 0.026f, 0.02f, 0.03f, DemonBone_Neck);
+		AddCone(f, glm::vec3(sg * 0.075f, 0.23f, 0.96f), glm::vec3(sg * 0.06f, 0.30f, 0.95f), 0.02f, 0.018f, 0.02f, DemonBone_Head);
+		AddCone(f, glm::vec3(sg * 0.065f, 0.19f, 0.925f), glm::vec3(sg * 0.022f, 0.33f, 0.862f), 0.028f, 0.022f, 0.012f,
 			DemonBone_Jaw);
 		if (!lk.divine)
 		{
-			AddCone(f, Mk(sg * 0.03f, 0.335f, 0.915f), Mk(sg * 0.03f, 0.345f, 0.862f), 0.013f, 0.006f, 0.008f,
+			AddCone(f, glm::vec3(sg * 0.03f, 0.335f, 0.915f), glm::vec3(sg * 0.03f, 0.345f, 0.862f), 0.013f, 0.006f, 0.008f,
 				DemonBone_Head, DemonMat_Claw, true);
-			AddCone(f, Mk(sg * 0.048f, 0.315f, 0.872f), Mk(sg * 0.05f, 0.322f, 0.918f), 0.011f, 0.005f, 0.008f,
+			AddCone(f, glm::vec3(sg * 0.048f, 0.315f, 0.872f), glm::vec3(sg * 0.05f, 0.322f, 0.918f), 0.011f, 0.005f, 0.008f,
 				DemonBone_Jaw, DemonMat_Claw, true);
 
-			V3 P[4];
+			glm::vec3 P[4];
 			for (int i = 0; i < 4; ++i)
-				P[i] = Mk(sg * kHorns[style][i][0], kHorns[style][i][1], kHorns[style][i][2]);
+				P[i] = glm::vec3(sg * kHorns[style][i][0], kHorns[style][i][1], kHorns[style][i][2]);
 			for (int i = 1; i < 4; ++i)
 				P[i] = P[0] + (P[i] - P[0]) * 1.25f;
 			AddSweep(f, P, 0.052f, 0.010f, 12, 0.035f, DemonBone_Head, DemonMat_Horn);
@@ -544,24 +443,24 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 		for (int i = 0; i < (lk.divine ? 0 : std::clamp(lk.browHorns, 0, 2)); ++i)
 		{
 			const float fi = static_cast<float>(i);
-			const V3 base = Mk(sg * (0.05f + 0.035f * fi), 0.255f - 0.02f * fi, 1.02f - 0.01f * fi);
-			AddCone(f, base, base + Norm(Mk(sg * 0.4f, 0.45f, 0.8f)) * (0.08f - 0.015f * fi), 0.02f, 0.007f, 0.015f,
+			const glm::vec3 base = glm::vec3(sg * (0.05f + 0.035f * fi), 0.255f - 0.02f * fi, 1.02f - 0.01f * fi);
+			AddCone(f, base, base + Normalize(glm::vec3(sg * 0.4f, 0.45f, 0.8f), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f) * (0.08f - 0.015f * fi), 0.02f, 0.007f, 0.015f,
 				DemonBone_Head, DemonMat_Horn, true);
 		}
 
-		const V3 sh = Arr(bn[upper].head);
-		const V3 el = Arr(bn[upper].tail);
-		const V3 wr = Arr(bn[fore].tail);
-		const V3 kn = Arr(bn[hand].tail);
+		const glm::vec3 sh = glm::make_vec3(bn[upper].head);
+		const glm::vec3 el = glm::make_vec3(bn[upper].tail);
+		const glm::vec3 wr = glm::make_vec3(bn[fore].tail);
+		const glm::vec3 kn = glm::make_vec3(bn[hand].tail);
 		AddCone(f, sh, el, 0.085f, 0.062f, 0.05f, upper);
-		AddCone(f, sh + (el - sh) * 0.25f + Mk(0.0f, 0.03f, 0.01f), sh + (el - sh) * 0.7f + Mk(0.0f, 0.035f, 0.0f),
+		AddCone(f, sh + (el - sh) * 0.25f + glm::vec3(0.0f, 0.03f, 0.01f), sh + (el - sh) * 0.7f + glm::vec3(0.0f, 0.035f, 0.0f),
 			0.07f, 0.058f, 0.05f, upper);
 		AddCone(f, el, wr, 0.066f, 0.048f, 0.04f, fore);
-		const V3 fd = Norm(wr - el);
-		V3 o1 = Norm(Cross(fd, up));
-		if (Dot(o1, Mk(sg, 0.0f, 0.0f)) < 0.0f)
+		const glm::vec3 fd = Normalize(wr - el, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		glm::vec3 o1 = Normalize(glm::cross(fd, up), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		if (glm::dot(o1, glm::vec3(sg, 0.0f, 0.0f)) < 0.0f)
 			o1 = o1 * -1.0f;
-		const V3 o2 = Norm(Cross(fd, o1));
+		const glm::vec3 o2 = Normalize(glm::cross(fd, o1), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 		for (int t = -1; t <= 1; t += 2)
 		{
 			const float ft = static_cast<float>(t);
@@ -571,34 +470,34 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 		if (lk.divine)
 		{
 			AddCone(f, el + fd * 0.06f, wr - fd * 0.01f, 0.078f, 0.06f, 0.015f, fore, DemonMat_Horn, true);
-			AddEllMat(f, el, Mk(0.07f, 0.07f, 0.07f), 0.015f, fore, DemonMat_Horn);
+			AddEllMat(f, el, glm::vec3(0.07f, 0.07f, 0.07f), 0.015f, fore, DemonMat_Horn);
 		}
 		else
 		{
 			for (int i = 0; i < 3; ++i)
 			{
-				const V3 base = el + fd * (0.08f + 0.085f * static_cast<float>(i)) + o1 * 0.045f;
-				AddCone(f, base, base + Norm(o1 - fd * 0.6f) * 0.06f, 0.022f, 0.008f, 0.015f, fore, DemonMat_Horn, true);
+				const glm::vec3 base = el + fd * (0.08f + 0.085f * static_cast<float>(i)) + o1 * 0.045f;
+				AddCone(f, base, base + Normalize(o1 - fd * 0.6f, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f) * 0.06f, 0.022f, 0.008f, 0.015f, fore, DemonMat_Horn, true);
 			}
-			const V3 back = Norm((Norm(sh - el) + Norm(wr - el)) * -1.0f);
-			AddCone(f, el, el + back * 0.12f + Norm(sh - el) * 0.03f, 0.036f, 0.009f, 0.02f, fore, DemonMat_Horn, true);
+			const glm::vec3 back = Normalize((Normalize(sh - el, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f) + Normalize(wr - el, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f)) * -1.0f, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+			AddCone(f, el, el + back * 0.12f + Normalize(sh - el, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f) * 0.03f, 0.036f, 0.009f, 0.02f, fore, DemonMat_Horn, true);
 		}
 
-		const V3 hd = Norm(kn - wr);
-		const V3 lat = Norm(Cross(hd, up));
-		const V3 palm = Norm(Cross(hd, lat));
-		AddEll(f, (wr + kn) * 0.5f, Mk(0.095f, 0.075f, 0.04f), 0.04f, hand, hd, lat, palm);
+		const glm::vec3 hd = Normalize(kn - wr, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		const glm::vec3 lat = Normalize(glm::cross(hd, up), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		const glm::vec3 palm = Normalize(glm::cross(hd, lat), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		AddEll(f, (wr + kn) * 0.5f, glm::vec3(0.095f, 0.075f, 0.04f), 0.04f, hand, hd, lat, palm);
 		if (lk.divine && side == 1)
 		{
-			const V3 grip = (wr + kn) * 0.5f + palm * 0.045f;
-			const V3 haftDir = Norm(lat * -1.0f + hd * 0.15f);
-			const V3 haftLo = grip - haftDir * 0.20f;
-			const V3 haftHi = grip + haftDir * 0.62f;
+			const glm::vec3 grip = (wr + kn) * 0.5f + palm * 0.045f;
+			const glm::vec3 haftDir = Normalize(lat * -1.0f + hd * 0.15f, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+			const glm::vec3 haftLo = grip - haftDir * 0.20f;
+			const glm::vec3 haftHi = grip + haftDir * 0.62f;
 			AddCone(f, haftLo, haftHi, 0.024f, 0.022f, 0.004f, hand, DemonMat_Claw, true);
-			AddEllMat(f, haftLo, Mk(0.035f, 0.035f, 0.035f), 0.004f, hand, DemonMat_Horn);
-			const V3 headAxis = Norm(Cross(haftDir, palm));
-			AddEllMat(f, haftHi, Mk(0.16f, 0.085f, 0.095f), 0.006f, hand, DemonMat_Horn, headAxis, haftDir,
-				Norm(Cross(headAxis, haftDir)));
+			AddEllMat(f, haftLo, glm::vec3(0.035f, 0.035f, 0.035f), 0.004f, hand, DemonMat_Horn);
+			const glm::vec3 headAxis = Normalize(glm::cross(haftDir, palm), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+			AddEllMat(f, haftHi, glm::vec3(0.16f, 0.085f, 0.095f), 0.006f, hand, DemonMat_Horn, headAxis, haftDir,
+				Normalize(glm::cross(headAxis, haftDir), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f));
 			AddCone(f, haftHi + headAxis * 0.14f, haftHi + headAxis * 0.22f, 0.07f, 0.075f, 0.004f, hand, DemonMat_Horn, true);
 			AddCone(f, haftHi - headAxis * 0.14f, haftHi - headAxis * 0.22f, 0.07f, 0.075f, 0.004f, hand, DemonMat_Horn, true);
 			AddCone(f, haftHi + haftDir * 0.08f, haftHi + haftDir * 0.2f, 0.03f, 0.006f, 0.004f, hand, DemonMat_Horn, true);
@@ -607,11 +506,11 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 		{
 			const int b0 = DemonClawBone(side, c, 0);
 			const int b1 = DemonClawBone(side, c, 1);
-			AddCone(f, Arr(bn[b0].head), Arr(bn[b0].tail), 0.027f, 0.022f, 0.025f, b0);
-			AddCone(f, Arr(bn[b1].head), Arr(bn[b1].tail), 0.022f, 0.008f, 0.012f, b1, DemonMat_Claw, true);
+			AddCone(f, glm::make_vec3(bn[b0].head), glm::make_vec3(bn[b0].tail), 0.027f, 0.022f, 0.025f, b0);
+			AddCone(f, glm::make_vec3(bn[b1].head), glm::make_vec3(bn[b1].tail), 0.022f, 0.008f, 0.012f, b1, DemonMat_Claw, true);
 		}
 
-		AddCarveEll(f, Mk(sg * 0.045f, 0.305f, 0.982f), Mk(0.026f, 0.026f, 0.026f), 0.015f);
+		AddCarveEll(f, glm::vec3(sg * 0.045f, 0.305f, 0.982f), glm::vec3(0.026f, 0.026f, 0.026f), 0.015f);
 		out.eye[side][0] = sg * 0.045f;
 		out.eye[side][1] = 0.295f;
 		out.eye[side][2] = 0.982f;
@@ -619,54 +518,54 @@ void BuildField(const DemonLook& lk, const DemonBoneDef* bn, Field& f, DemonBody
 
 	if (lk.divine)
 	{
-		AddEllMat(f, Mk(0.0f, 0.035f, 0.61f), Mk(0.275f, 0.215f, 0.25f), 0.015f, DemonBone_Chest, DemonMat_Horn);
-		const V3 crown = Mk(0.0f, 0.20f, 1.055f);
-		V3 prevBase;
+		AddEllMat(f, glm::vec3(0.0f, 0.035f, 0.61f), glm::vec3(0.275f, 0.215f, 0.25f), 0.015f, DemonBone_Chest, DemonMat_Horn);
+		const glm::vec3 crown = glm::vec3(0.0f, 0.20f, 1.055f);
+		glm::vec3 prevBase;
 		for (int i = 0; i <= 9; ++i)
 		{
 			const float a = static_cast<float>(i) / 9.0f * (2.0f * kPi);
-			const V3 base = crown + Mk(std::cos(a) * 0.092f, std::sin(a) * 0.105f, 0.0f);
+			const glm::vec3 base = crown + glm::vec3(std::cos(a) * 0.092f, std::sin(a) * 0.105f, 0.0f);
 			if (i > 0)
 				AddCone(f, prevBase, base, 0.016f, 0.016f, 0.004f, DemonBone_Head, DemonMat_Horn, true);
 			if (i < 9)
 			{
 				const float tall = (i % 2 == 0) ? 0.085f : 0.05f;
-				AddCone(f, base, base + Mk(std::cos(a) * 0.012f, std::sin(a) * 0.012f, tall), 0.017f, 0.004f, 0.004f,
+				AddCone(f, base, base + glm::vec3(std::cos(a) * 0.012f, std::sin(a) * 0.012f, tall), 0.017f, 0.004f, 0.004f,
 					DemonBone_Head, DemonMat_Horn, true);
 			}
 			prevBase = base;
 		}
 	}
-	AddCarve(f, Mk(0.0f, 0.19f, 0.50f), Mk(0.0f, 0.20f, 0.66f), 0.028f, 0.02f);
-	AddCarveEll(f, Mk(0.0f, 0.31f, 0.895f), Mk(0.05f, 0.06f, 0.008f), 0.006f);
-	Store(Mk(0.0f, 0.17f, 0.58f), out.chestCrack);
-	Store(Mk(0.0f, 0.32f, 0.893f), out.mouth);
+	AddCarve(f, glm::vec3(0.0f, 0.19f, 0.50f), glm::vec3(0.0f, 0.20f, 0.66f), 0.028f, 0.02f);
+	AddCarveEll(f, glm::vec3(0.0f, 0.31f, 0.895f), glm::vec3(0.05f, 0.06f, 0.008f), 0.006f);
+	CopyToArray(glm::vec3(0.0f, 0.17f, 0.58f), out.chestCrack);
+	CopyToArray(glm::vec3(0.0f, 0.32f, 0.893f), out.mouth);
 }
 
 struct NetMesh
 {
-	std::vector<V3>       pos;
-	std::vector<V3>       nrm;
+	std::vector<glm::vec3>       pos;
+	std::vector<glm::vec3>       nrm;
 	std::vector<int>      prim;
 	std::vector<float>    param;
 	std::vector<uint32_t> tris;
 };
 
-bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, NetMesh& m)
+static bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, NetMesh& m)
 {
 	if (f.prims.empty() || !(cell > 0.0f))
 		return false;
-	V3 lo = Mk(1.0e9f, 1.0e9f, 1.0e9f);
-	V3 hi = Mk(-1.0e9f, -1.0e9f, -1.0e9f);
+	glm::vec3 lo = glm::vec3(1.0e9f, 1.0e9f, 1.0e9f);
+	glm::vec3 hi = glm::vec3(-1.0e9f, -1.0e9f, -1.0e9f);
 	for (const Prim& p : f.prims)
 	{
-		const V3 r = Mk(p.br, p.br, p.br);
-		lo = Min3(lo, p.bc - r);
-		hi = Max3(hi, p.bc + r);
+		const glm::vec3 r = glm::vec3(p.br, p.br, p.br);
+		lo = glm::min(lo, p.bc - r);
+		hi = glm::max(hi, p.bc + r);
 	}
 	const float margin = cell * 3.0f + 0.05f;
-	lo = lo - Mk(margin, margin, margin);
-	hi = hi + Mk(margin, margin, margin);
+	lo = lo - glm::vec3(margin, margin, margin);
+	hi = hi + glm::vec3(margin, margin, margin);
 	const int nx = static_cast<int>(std::ceil((hi.x - lo.x) / cell)) + 1;
 	const int ny = static_cast<int>(std::ceil((hi.y - lo.y) / cell)) + 1;
 	const int nz = static_cast<int>(std::ceil((hi.z - lo.z) / cell)) + 1;
@@ -694,9 +593,7 @@ bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, Net
 		for (int j = 0; j < by; ++j)
 			for (int i = 0; i < bx; ++i)
 			{
-				const V3 c = Mk(lo.x + (static_cast<float>(i * kBlock) + kBlock * 0.5f) * cell,
-					lo.y + (static_cast<float>(j * kBlock) + kBlock * 0.5f) * cell,
-					lo.z + (static_cast<float>(k * kBlock) + kBlock * 0.5f) * cell);
+				const glm::vec3 c = glm::vec3(lo.x + (static_cast<float>(i * kBlock) + kBlock * 0.5f) * cell, lo.y + (static_cast<float>(j * kBlock) + kBlock * 0.5f) * cell, lo.z + (static_cast<float>(k * kBlock) + kBlock * 0.5f) * cell);
 				blockVal[(static_cast<size_t>(k) * by + j) * bx + i] = Eval(f, c);
 			}
 	}
@@ -711,8 +608,7 @@ bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, Net
 			{
 				const float bv = blockVal[(static_cast<size_t>(k / kBlock) * by + j / kBlock) * bx + i / kBlock];
 				val[at(i, j, k)] = std::fabs(bv) > keep ? bv
-					: Eval(f, Mk(lo.x + static_cast<float>(i) * cell, lo.y + static_cast<float>(j) * cell,
-						lo.z + static_cast<float>(k) * cell));
+					: Eval(f, glm::vec3(lo.x + static_cast<float>(i) * cell, lo.y + static_cast<float>(j) * cell, lo.z + static_cast<float>(k) * cell));
 			}
 	}
 
@@ -741,7 +637,7 @@ bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, Net
 				}
 				if (mask == 0 || mask == 255)
 					continue;
-				V3 sum;
+				glm::vec3 sum;
 				int n = 0;
 				for (int a = 0; a < 8; ++a)
 					for (int bit = 1; bit < 8; bit <<= 1)
@@ -752,19 +648,16 @@ bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, Net
 						if (((mask >> a) & 1) == ((mask >> b) & 1))
 							continue;
 						const float t = v[a] / (v[a] - v[b]);
-						const V3 pa = Mk(static_cast<float>(a & 1), static_cast<float>((a >> 1) & 1),
-							static_cast<float>((a >> 2) & 1));
-						const V3 pb = Mk(static_cast<float>(b & 1), static_cast<float>((b >> 1) & 1),
-							static_cast<float>((b >> 2) & 1));
+						const glm::vec3 pa = glm::vec3(static_cast<float>(a & 1), static_cast<float>((a >> 1) & 1), static_cast<float>((a >> 2) & 1));
+						const glm::vec3 pb = glm::vec3(static_cast<float>(b & 1), static_cast<float>((b >> 1) & 1), static_cast<float>((b >> 2) & 1));
 						sum = sum + Lerp(pa, pb, t);
 						++n;
 					}
 				if (n == 0)
 					continue;
-				const V3 s = sum * (1.0f / static_cast<float>(n));
+				const glm::vec3 s = sum * (1.0f / static_cast<float>(n));
 				cellVert[cid(i, j, k)] = static_cast<int>(m.pos.size());
-				m.pos.push_back(Mk(lo.x + (static_cast<float>(i) + s.x) * cell, lo.y + (static_cast<float>(j) + s.y) * cell,
-					lo.z + (static_cast<float>(k) + s.z) * cell));
+				m.pos.push_back(glm::vec3(lo.x + (static_cast<float>(i) + s.x) * cell, lo.y + (static_cast<float>(j) + s.y) * cell, lo.z + (static_cast<float>(k) + s.z) * cell));
 			}
 	}
 
@@ -776,23 +669,23 @@ bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, Net
 	{
 		if ((v & 1023) == 0 && cancel.load(std::memory_order_relaxed))
 			return false;
-		const V3 p0 = m.pos[v];
-		V3 p = p0;
+		const glm::vec3 p0 = m.pos[v];
+		glm::vec3 p = p0;
 		for (int it = 0; it < 2; ++it)
 		{
 			const float d = Eval(f, p);
-			const V3 g = Gradient(f, p, cell * 0.25f);
-			const float g2 = Dot(g, g);
+			const glm::vec3 g = Gradient(f, p, cell * 0.25f);
+			const float g2 = glm::dot(g, g);
 			if (g2 < 1.0e-8f)
 				break;
 			p = p - g * (d / g2);
 		}
-		const V3 off = p - p0;
-		const float ol = Len(off);
+		const glm::vec3 off = p - p0;
+		const float ol = glm::length(off);
 		if (ol > cell * 0.75f)
 			p = p0 + off * (cell * 0.75f / ol);
 		m.pos[v] = p;
-		m.nrm[v] = Norm(Gradient(f, p, cell * 0.35f));
+		m.nrm[v] = Normalize(Gradient(f, p, cell * 0.35f), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 		Eval(f, p, &m.prim[v], &m.param[v]);
 	}
 
@@ -801,7 +694,7 @@ bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, Net
 			return;
 		const uint32_t ua = static_cast<uint32_t>(a), ub = static_cast<uint32_t>(b);
 		const uint32_t uc = static_cast<uint32_t>(c), ud = static_cast<uint32_t>(d);
-		if (Len(m.pos[ua] - m.pos[uc]) <= Len(m.pos[ub] - m.pos[ud]))
+		if (glm::length(m.pos[ua] - m.pos[uc]) <= glm::length(m.pos[ub] - m.pos[ud]))
 			m.tris.insert(m.tris.end(), { ua, ub, uc, ua, uc, ud });
 		else
 			m.tris.insert(m.tris.end(), { ua, ub, ud, ub, uc, ud });
@@ -824,15 +717,15 @@ bool SurfaceNet(const Field& f, float cell, const std::atomic<bool>& cancel, Net
 	return true;
 }
 
-float SegDist(V3 p, V3 a, V3 b)
+static float SegDist(glm::vec3 p, glm::vec3 a, glm::vec3 b)
 {
-	const V3 ba = b - a;
-	const float l2 = std::max(Dot(ba, ba), 1.0e-12f);
-	const float h = std::clamp(Dot(p - a, ba) / l2, 0.0f, 1.0f);
-	return Len(p - a - ba * h);
+	const glm::vec3 ba = b - a;
+	const float l2 = std::max(glm::dot(ba, ba), 1.0e-12f);
+	const float h = std::clamp(glm::dot(p - a, ba) / l2, 0.0f, 1.0f);
+	return glm::length(p - a - ba * h);
 }
 
-void Weigh(const Field& f, const DemonBoneDef* bn, V3 p, int prim, uint8_t* idx, float* w)
+static void Weigh(const Field& f, const DemonBoneDef* bn, glm::vec3 p, int prim, uint8_t* idx, float* w)
 {
 	int owner = DemonBone_Chest;
 	bool rigid = false;
@@ -862,7 +755,7 @@ void Weigh(const Field& f, const DemonBoneDef* bn, V3 p, int prim, uint8_t* idx,
 	for (int i = 0; i < n; ++i)
 	{
 		const DemonBoneDef& b = bn[cand[i]];
-		const float d = std::max(SegDist(p, Arr(b.head), Arr(b.tail)) - b.radius, 0.0f) + 0.03f;
+		const float d = std::max(SegDist(p, glm::make_vec3(b.head), glm::make_vec3(b.tail)) - b.radius, 0.0f) + 0.03f;
 		const float d2 = d * d;
 		score[i] = (cand[i] == owner ? 2.5f : 1.0f) / (d2 * d2);
 		order[i] = i;
@@ -887,7 +780,7 @@ void Weigh(const Field& f, const DemonBoneDef* bn, V3 p, int prim, uint8_t* idx,
 			w[i] /= kept;
 }
 
-void Finalize(const Field& f, const NetMesh& net, DemonBody& out)
+static void Finalize(const Field& f, const NetMesh& net, DemonBody& out)
 {
 	static const char* const kNames[DemonMat_Count] = { "demon_skin", "demon_horn", "demon_claw", "demon_tatter" };
 	const size_t triCount = net.tris.size() / 3;
@@ -902,17 +795,17 @@ void Finalize(const Field& f, const NetMesh& net, DemonBody& out)
 	for (size_t t = 0; t < triCount; ++t)
 	{
 		const uint32_t tri[3] = { net.tris[t * 3], net.tris[t * 3 + 1], net.tris[t * 3 + 2] };
-		const V3 a = net.pos[tri[0]];
-		const V3 b = net.pos[tri[1]];
-		const V3 c = net.pos[tri[2]];
-		const V3 cen = (a + b + c) * (1.0f / 3.0f);
+		const glm::vec3 a = net.pos[tri[0]];
+		const glm::vec3 b = net.pos[tri[1]];
+		const glm::vec3 c = net.pos[tri[2]];
+		const glm::vec3 cen = (a + b + c) * (1.0f / 3.0f);
 		int prim = -1;
 		float param = 0.0f;
 		Eval(f, cen, &prim, &param);
 		int mat = prim >= 0 ? std::clamp(f.prims[static_cast<size_t>(prim)].mat, 0, DemonMat_Count - 1) : DemonMat_Skin;
 		if (mat == DemonMat_Skin && cen.z < kTatterTop)
 			mat = DemonMat_Tatter;
-		const V3 fn = Cross(b - a, c - a);
+		const glm::vec3 fn = glm::cross(b - a, c - a);
 		const float ax = std::fabs(fn.x), ay = std::fabs(fn.y), az = std::fabs(fn.z);
 		int axis = 0;
 		if (mat == DemonMat_Skin)
@@ -931,8 +824,8 @@ void Finalize(const Field& f, const NetMesh& net, DemonBody& out)
 			{
 				idx = static_cast<uint32_t>(verts.size());
 				remap.emplace(key, idx);
-				const V3 p = net.pos[tri[k]];
-				const V3 n = net.nrm[tri[k]];
+				const glm::vec3 p = net.pos[tri[k]];
+				const glm::vec3 n = net.nrm[tri[k]];
 				eqg::Vertex v{};
 				v.px = p.x;
 				v.py = p.y;
@@ -988,8 +881,8 @@ void Finalize(const Field& f, const NetMesh& net, DemonBody& out)
 	out.triangles = static_cast<int>(out.model.indices.size() / 3);
 	out.model.boneCount = kDemonBones;
 
-	V3 lo = Mk(1.0e9f, 1.0e9f, 1.0e9f);
-	V3 hi = Mk(-1.0e9f, -1.0e9f, -1.0e9f);
+	glm::vec3 lo = glm::vec3(1.0e9f, 1.0e9f, 1.0e9f);
+	glm::vec3 hi = glm::vec3(-1.0e9f, -1.0e9f, -1.0e9f);
 	const size_t nv = verts.size();
 	out.boneIdx.assign(nv * 4, 0);
 	out.boneW.assign(nv * 4, 0.0f);
@@ -997,9 +890,9 @@ void Finalize(const Field& f, const NetMesh& net, DemonBody& out)
 	std::vector<int> baseDone(net.pos.size(), -1);
 	for (size_t v = 0; v < nv; ++v)
 	{
-		const V3 p = Mk(verts[v].px, verts[v].py, verts[v].pz);
-		lo = Min3(lo, p);
-		hi = Max3(hi, p);
+		const glm::vec3 p = glm::vec3(verts[v].px, verts[v].py, verts[v].pz);
+		lo = glm::min(lo, p);
+		hi = glm::max(hi, p);
 		const uint32_t src = source[v];
 		if (baseDone[src] >= 0)
 		{
@@ -1015,11 +908,11 @@ void Finalize(const Field& f, const NetMesh& net, DemonBody& out)
 		if (vmat[v] == DemonMat_Skin && p.z > 0.2f && (v % 5) == 0)
 			out.emitVerts.push_back(static_cast<uint32_t>(v));
 	}
-	Store(lo, out.model.minB);
-	Store(hi, out.model.maxB);
+	CopyToArray(lo, out.model.minB);
+	CopyToArray(hi, out.model.maxB);
 }
 
-uint32_t HashI(int x, int y, uint32_t seed)
+static uint32_t HashI(int x, int y, uint32_t seed)
 {
 	uint32_t h = static_cast<uint32_t>(x) * 0x8DA6B343u ^ static_cast<uint32_t>(y) * 0xD8163841u ^ seed * 0xCB1AB31Fu;
 	h ^= h >> 15;
@@ -1030,18 +923,18 @@ uint32_t HashI(int x, int y, uint32_t seed)
 	return h;
 }
 
-float Hash01(int x, int y, uint32_t seed)
+static float Hash01(int x, int y, uint32_t seed)
 {
 	return static_cast<float>(HashI(x, y, seed) & 0xFFFFFF) / 16777216.0f;
 }
 
-int Wrap(int a, int n)
+static int Wrap(int a, int n)
 {
 	a %= n;
 	return a < 0 ? a + n : a;
 }
 
-float TileNoise(float x, float y, int px, int py, uint32_t seed)
+static float TileNoise(float x, float y, int px, int py, uint32_t seed)
 {
 	const float fx = std::floor(x), fy = std::floor(y);
 	const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
@@ -1057,7 +950,7 @@ float TileNoise(float x, float y, int px, int py, uint32_t seed)
 	return top + (bot - top) * ty;
 }
 
-float TileFbm(float u, float v, int bx, int by, int octaves, uint32_t seed)
+static float TileFbm(float u, float v, int bx, int by, int octaves, uint32_t seed)
 {
 	float sum = 0.0f, amp = 0.5f, norm = 0.0f;
 	int px = bx, py = by;
@@ -1080,7 +973,7 @@ struct VCell
 	uint32_t id = 0;
 };
 
-VCell TileVoronoi(float u, float v, int n, uint32_t seed)
+static VCell TileVoronoi(float u, float v, int n, uint32_t seed)
 {
 	const float x = u * static_cast<float>(n), y = v * static_cast<float>(n);
 	const int cx = static_cast<int>(std::floor(x)), cy = static_cast<int>(std::floor(y));
@@ -1105,12 +998,12 @@ VCell TileVoronoi(float u, float v, int n, uint32_t seed)
 	return r;
 }
 
-float Wrap01(float a)
+static float Wrap01(float a)
 {
 	return a - std::floor(a);
 }
 
-dds::Image NewImage(uint32_t w, uint32_t h)
+static dds::Image NewImage(uint32_t w, uint32_t h)
 {
 	dds::Image img;
 	img.width = w;
@@ -1121,7 +1014,7 @@ dds::Image NewImage(uint32_t w, uint32_t h)
 	return img;
 }
 
-void Put(dds::Image& img, uint32_t x, uint32_t y, V3 c, uint8_t a)
+static void Put(dds::Image& img, uint32_t x, uint32_t y, glm::vec3 c, uint8_t a)
 {
 	uint8_t* p = img.pixels.data() + static_cast<size_t>(y) * img.rowPitch + static_cast<size_t>(x) * 4;
 	p[0] = static_cast<uint8_t>(std::clamp(c.x, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -1130,11 +1023,11 @@ void Put(dds::Image& img, uint32_t x, uint32_t y, V3 c, uint8_t a)
 	p[3] = a;
 }
 
-dds::Image MakeSkin(const DemonLook& lk)
+static dds::Image MakeSkin(const DemonLook& lk)
 {
 	constexpr uint32_t n = 512;
 	dds::Image img = NewImage(n, n);
-	const V3 skin = Arr(lk.skin), hi = Arr(lk.skinHi), vein = Arr(lk.vein), hot = Arr(lk.veinHot);
+	const glm::vec3 skin = glm::make_vec3(lk.skin), hi = glm::make_vec3(lk.skinHi), vein = glm::make_vec3(lk.vein), hot = glm::make_vec3(lk.veinHot);
 	const uint32_t seed = lk.seed;
 	for (uint32_t y = 0; y < n; ++y)
 		for (uint32_t x = 0; x < n; ++x)
@@ -1147,14 +1040,14 @@ dds::Image MakeSkin(const DemonLook& lk)
 			const VCell small = TileVoronoi(u, v, 24, seed + 31u);
 			const float e = big.f2 - big.f1;
 			const float w = 0.05f + 0.07f * TileFbm(u, v, 12, 12, 2, seed + 11u);
-			const float core = 1.0f - Smooth(0.0f, w * 0.4f, e);
-			const float veinAmt = 1.0f - Smooth(w * 0.35f, w, e);
-			const float halo = 1.0f - Smooth(w, w * 4.0f, e);
-			const float bevel = Smooth(w, w * 1.8f, e) * (1.0f - Smooth(w * 1.8f, w * 4.0f, e));
-			const float scale = Smooth(0.0f, 0.15f, small.f2 - small.f1);
+			const float core = 1.0f - glm::smoothstep(0.0f, w * 0.4f, e);
+			const float veinAmt = 1.0f - glm::smoothstep(w * 0.35f, w, e);
+			const float halo = 1.0f - glm::smoothstep(w, w * 4.0f, e);
+			const float bevel = glm::smoothstep(w, w * 1.8f, e) * (1.0f - glm::smoothstep(w * 1.8f, w * 4.0f, e));
+			const float scale = glm::smoothstep(0.0f, 0.15f, small.f2 - small.f1);
 			const float grain = TileFbm(u, v, 24, 24, 3, seed + 17u);
 			const float plate = 0.75f + 0.5f * static_cast<float>(big.id & 0xFF) / 255.0f;
-			V3 col = skin * (plate * (0.6f + 0.8f * grain) * (0.55f + 0.45f * scale)) + hi * (bevel * 0.4f);
+			glm::vec3 col = skin * (plate * (0.6f + 0.8f * grain) * (0.55f + 0.45f * scale)) + hi * (bevel * 0.4f);
 			col = col + vein * (halo * (1.0f - veinAmt) * 0.22f);
 			const float fleck = (Hash01(static_cast<int>(x), static_cast<int>(y), seed + 99u) > 0.996f && halo > 0.3f)
 				? 1.0f : 0.0f;
@@ -1165,11 +1058,11 @@ dds::Image MakeSkin(const DemonLook& lk)
 	return img;
 }
 
-dds::Image MakeHorn(const DemonLook& lk, V3 baseCol, V3 tipCol, int rings, uint32_t w, uint32_t h, uint32_t seed,
+static dds::Image MakeHorn(const DemonLook& lk, glm::vec3 baseCol, glm::vec3 tipCol, int rings, uint32_t w, uint32_t h, uint32_t seed,
 	bool skinBase)
 {
 	dds::Image img = NewImage(w, h);
-	const V3 vein = Arr(lk.vein), skin = Arr(lk.skin);
+	const glm::vec3 vein = glm::make_vec3(lk.vein), skin = glm::make_vec3(lk.skin);
 	for (uint32_t y = 0; y < h; ++y)
 		for (uint32_t x = 0; x < w; ++x)
 		{
@@ -1178,22 +1071,22 @@ dds::Image MakeHorn(const DemonLook& lk, V3 baseCol, V3 tipCol, int rings, uint3
 			const float streak = TileFbm(u, v, 8, 4, 3, seed + 41u);
 			float ridge = 0.5f + 0.5f * std::sin(v * kPi * 2.0f * static_cast<float>(rings) + streak * 4.0f);
 			ridge = ridge * ridge * ridge;
-			const float tip = Smooth(0.35f, 1.0f, v);
-			V3 col = Lerp(baseCol, tipCol, tip) * ((0.7f + 0.5f * streak) * (1.0f - 0.4f * ridge));
+			const float tip = glm::smoothstep(0.35f, 1.0f, v);
+			glm::vec3 col = Lerp(baseCol, tipCol, tip) * ((0.7f + 0.5f * streak) * (1.0f - 0.4f * ridge));
 			if (skinBase)
-				col = Lerp(skin, col, Smooth(0.0f, 0.15f, v));
-			const float seep = (1.0f - Smooth(0.0f, 0.2f, v)) * Smooth(0.55f, 0.75f, streak);
+				col = Lerp(skin, col, glm::smoothstep(0.0f, 0.15f, v));
+			const float seep = (1.0f - glm::smoothstep(0.0f, 0.2f, v)) * glm::smoothstep(0.55f, 0.75f, streak);
 			col = Lerp(col, vein, seep * 0.85f);
 			Put(img, x, y, col, 255);
 		}
 	return img;
 }
 
-dds::Image MakeTatter(const DemonLook& lk)
+static dds::Image MakeTatter(const DemonLook& lk)
 {
 	constexpr uint32_t n = 128;
 	dds::Image img = NewImage(n, n);
-	const V3 skin = Arr(lk.skin), smoke = Arr(lk.smoke), vein = Arr(lk.vein);
+	const glm::vec3 skin = glm::make_vec3(lk.skin), smoke = glm::make_vec3(lk.smoke), vein = glm::make_vec3(lk.vein);
 	const uint32_t seed = lk.seed;
 	for (uint32_t y = 0; y < n; ++y)
 		for (uint32_t x = 0; x < n; ++x)
@@ -1201,18 +1094,16 @@ dds::Image MakeTatter(const DemonLook& lk)
 			const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(n);
 			const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(n);
 			const float strands = TileFbm(u, v, 16, 2, 3, seed + 77u);
-			const float th = Smooth(0.03f, 0.92f, v);
+			const float th = glm::smoothstep(0.03f, 0.92f, v);
 			const bool solid = v < 0.04f || (v < 0.9f && strands > 0.22f + 0.62f * th);
 			const float g = TileFbm(u, v, 8, 8, 3, seed + 79u);
-			V3 col = Lerp(skin, smoke, th) * (0.6f + 0.7f * g);
-			const float ember = Smooth(0.72f, 0.85f, TileFbm(u, v, 16, 16, 2, seed + 83u)) * (1.0f - th);
+			glm::vec3 col = Lerp(skin, smoke, th) * (0.6f + 0.7f * g);
+			const float ember = glm::smoothstep(0.72f, 0.85f, TileFbm(u, v, 16, 16, 2, seed + 83u)) * (1.0f - th);
 			col = Lerp(col, vein, ember * 0.7f);
 			Put(img, x, y, col, solid ? 255 : 0);
 		}
 	return img;
 }
-
-} // namespace
 
 const DemonLook& DemonLookFor(int lookIndex)
 {
@@ -1221,14 +1112,14 @@ const DemonLook& DemonLookFor(int lookIndex)
 
 void BuildDemonSkeleton(DemonBoneDef bones[kDemonBones])
 {
-	SetBone(bones, DemonBone_Root, -1, Mk(0.0f, -0.02f, 0.0f), Mk(0.0f, -0.03f, 0.26f), 0.15f);
-	SetBone(bones, DemonBone_Spine, DemonBone_Root, Mk(0.0f, -0.03f, 0.26f), Mk(0.0f, -0.02f, 0.50f), 0.16f);
-	SetBone(bones, DemonBone_Chest, DemonBone_Spine, Mk(0.0f, -0.02f, 0.50f), Mk(0.0f, 0.03f, 0.76f), 0.20f);
-	SetBone(bones, DemonBone_Neck, DemonBone_Chest, Mk(0.0f, 0.03f, 0.76f), Mk(0.0f, 0.15f, 0.90f), 0.09f);
-	SetBone(bones, DemonBone_Head, DemonBone_Neck, Mk(0.0f, 0.15f, 0.90f), Mk(0.0f, 0.26f, 1.00f), 0.08f);
-	SetBone(bones, DemonBone_Jaw, DemonBone_Head, Mk(0.0f, 0.17f, 0.92f), Mk(0.0f, 0.31f, 0.865f), 0.03f);
+	SetBone(bones, DemonBone_Root, -1, glm::vec3(0.0f, -0.02f, 0.0f), glm::vec3(0.0f, -0.03f, 0.26f), 0.15f);
+	SetBone(bones, DemonBone_Spine, DemonBone_Root, glm::vec3(0.0f, -0.03f, 0.26f), glm::vec3(0.0f, -0.02f, 0.50f), 0.16f);
+	SetBone(bones, DemonBone_Chest, DemonBone_Spine, glm::vec3(0.0f, -0.02f, 0.50f), glm::vec3(0.0f, 0.03f, 0.76f), 0.20f);
+	SetBone(bones, DemonBone_Neck, DemonBone_Chest, glm::vec3(0.0f, 0.03f, 0.76f), glm::vec3(0.0f, 0.15f, 0.90f), 0.09f);
+	SetBone(bones, DemonBone_Head, DemonBone_Neck, glm::vec3(0.0f, 0.15f, 0.90f), glm::vec3(0.0f, 0.26f, 1.00f), 0.08f);
+	SetBone(bones, DemonBone_Jaw, DemonBone_Head, glm::vec3(0.0f, 0.17f, 0.92f), glm::vec3(0.0f, 0.31f, 0.865f), 0.03f);
 	bones[DemonBone_Jaw].curlAxis[0] = -1.0f;
-	const V3 up = Mk(0.0f, 0.0f, 1.0f);
+	const glm::vec3 up = glm::vec3(0.0f, 0.0f, 1.0f);
 	for (int side = 0; side < 2; ++side)
 	{
 		const float sg = side == 0 ? -1.0f : 1.0f;
@@ -1236,49 +1127,49 @@ void BuildDemonSkeleton(DemonBoneDef bones[kDemonBones])
 		const int upper = DemonArmBone(side, DemonArm_Upper);
 		const int fore = DemonArmBone(side, DemonArm_Fore);
 		const int hand = DemonArmBone(side, DemonArm_Hand);
-		const V3 base = Mk(sg * 0.05f, 0.0f, 0.74f);
-		const V3 shoulder = Mk(sg * 0.29f, -0.01f, 0.80f);
-		const V3 elbow = Mk(sg * 0.50f, 0.10f, 0.50f);
-		const V3 wrist = Mk(sg * 0.62f, 0.36f, 0.32f);
-		const V3 knuckle = Mk(sg * 0.67f, 0.50f, 0.25f);
+		const glm::vec3 base = glm::vec3(sg * 0.05f, 0.0f, 0.74f);
+		const glm::vec3 shoulder = glm::vec3(sg * 0.29f, -0.01f, 0.80f);
+		const glm::vec3 elbow = glm::vec3(sg * 0.50f, 0.10f, 0.50f);
+		const glm::vec3 wrist = glm::vec3(sg * 0.62f, 0.36f, 0.32f);
+		const glm::vec3 knuckle = glm::vec3(sg * 0.67f, 0.50f, 0.25f);
 		SetBone(bones, clav, DemonBone_Chest, base, shoulder, 0.08f);
 		SetBone(bones, upper, clav, shoulder, elbow, 0.075f);
 		SetBone(bones, fore, upper, elbow, wrist, 0.058f);
 		SetBone(bones, hand, fore, wrist, knuckle, 0.045f);
-		const V3 hd = Norm(knuckle - wrist);
-		const V3 lat = Norm(Cross(hd, up));
-		const V3 palm = Norm(Cross(hd, lat));
-		Store(Norm(Cross(hd, palm)), bones[hand].curlAxis);
-		const V3 inner = Dot(lat, Mk(sg, 0.0f, 0.0f)) < 0.0f ? lat : lat * -1.0f;
-		const V3 outer = inner * -1.0f;
+		const glm::vec3 hd = Normalize(knuckle - wrist, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		const glm::vec3 lat = Normalize(glm::cross(hd, up), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		const glm::vec3 palm = Normalize(glm::cross(hd, lat), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
+		CopyToArray(Normalize(glm::cross(hd, palm), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f), bones[hand].curlAxis);
+		const glm::vec3 inner = glm::dot(lat, glm::vec3(sg, 0.0f, 0.0f)) < 0.0f ? lat : lat * -1.0f;
+		const glm::vec3 outer = inner * -1.0f;
 		for (int c = 0; c < 4; ++c)
 		{
-			V3 root, dir0, dir1;
+			glm::vec3 root, dir0, dir1;
 			float len0, len1;
 			if (c == 0)
 			{
 				root = wrist + hd * 0.07f + inner * 0.055f + palm * 0.015f;
-				dir0 = Norm(hd * 0.55f + inner * 0.75f + palm * 0.35f);
+				dir0 = Normalize(hd * 0.55f + inner * 0.75f + palm * 0.35f, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 				len0 = 0.07f;
-				dir1 = Norm(dir0 + palm * 0.5f);
+				dir1 = Normalize(dir0 + palm * 0.5f, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 				len1 = 0.10f;
 			}
 			else
 			{
 				const float o = static_cast<float>(c - 2);
 				root = knuckle + outer * (o * 0.045f) + palm * 0.012f;
-				dir0 = Norm(hd + outer * (o * 0.22f) + palm * 0.2f);
+				dir0 = Normalize(hd + outer * (o * 0.22f) + palm * 0.2f, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 				len0 = 0.085f;
-				dir1 = Norm(dir0 + palm * 0.55f);
+				dir1 = Normalize(dir0 + palm * 0.55f, glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f);
 				len1 = 0.13f;
 			}
 			const int b0 = DemonClawBone(side, c, 0);
 			const int b1 = DemonClawBone(side, c, 1);
-			const V3 joint = root + dir0 * len0;
+			const glm::vec3 joint = root + dir0 * len0;
 			SetBone(bones, b0, hand, root, joint, 0.022f);
 			SetBone(bones, b1, b0, joint, joint + dir1 * len1, 0.015f);
-			Store(Norm(Cross(dir0, palm)), bones[b0].curlAxis);
-			Store(Norm(Cross(dir1, palm)), bones[b1].curlAxis);
+			CopyToArray(Normalize(glm::cross(dir0, palm), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f), bones[b0].curlAxis);
+			CopyToArray(Normalize(glm::cross(dir1, palm), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1.0e-8f), bones[b1].curlAxis);
 		}
 	}
 }
@@ -1326,8 +1217,8 @@ bool BuildDemonBody(int lookIndex, DemonBody& out, const std::atomic<bool>& canc
 	}
 	out.textures.clear();
 	out.textures.push_back(MakeSkin(lk));
-	out.textures.push_back(MakeHorn(lk, Arr(lk.horn), Arr(lk.hornTip), 16, 64, 256, lk.seed + 3u, false));
-	out.textures.push_back(MakeHorn(lk, Arr(lk.claw), Arr(lk.clawTip), 6, 32, 128, lk.seed + 9u, true));
+	out.textures.push_back(MakeHorn(lk, glm::make_vec3(lk.horn), glm::make_vec3(lk.hornTip), 16, 64, 256, lk.seed + 3u, false));
+	out.textures.push_back(MakeHorn(lk, glm::make_vec3(lk.claw), glm::make_vec3(lk.clawTip), 6, 32, 128, lk.seed + 9u, true));
 	out.textures.push_back(MakeTatter(lk));
 	out.buildMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
 	return true;

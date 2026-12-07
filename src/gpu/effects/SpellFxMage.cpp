@@ -6,17 +6,15 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kMagma    { { 1.00f, 0.72f, 0.20f, 1.00f }, { 0.55f, 0.08f, 0.00f, 0.90f } };
+static constexpr Pair kSand     { { 0.95f, 0.82f, 0.55f, 0.95f }, { 0.60f, 0.45f, 0.20f, 0.85f } };
+static constexpr Pair kIceflame { { 0.70f, 0.95f, 1.00f, 0.95f }, { 1.00f, 0.40f, 0.10f, 0.85f } };
+static constexpr Pair kGarg     { { 0.62f, 0.60f, 0.56f, 0.95f }, { 0.30f, 0.28f, 0.26f, 0.90f } };
+static constexpr Pair kRunic    { { 0.60f, 0.85f, 1.00f, 0.95f }, { 0.35f, 0.20f, 0.95f, 0.85f } };
+static constexpr Pair kMonster  { { 0.80f, 0.45f, 1.00f, 0.95f }, { 0.20f, 0.05f, 0.30f, 0.85f } };
+static constexpr Pair kBlades   { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.60f, 0.70f, 0.85f, 0.90f } };
 
-constexpr Pair kMagma    { { 1.00f, 0.72f, 0.20f, 1.00f }, { 0.55f, 0.08f, 0.00f, 0.90f } };
-constexpr Pair kSand     { { 0.95f, 0.82f, 0.55f, 0.95f }, { 0.60f, 0.45f, 0.20f, 0.85f } };
-constexpr Pair kIceflame { { 0.70f, 0.95f, 1.00f, 0.95f }, { 1.00f, 0.40f, 0.10f, 0.85f } };
-constexpr Pair kGarg     { { 0.62f, 0.60f, 0.56f, 0.95f }, { 0.30f, 0.28f, 0.26f, 0.90f } };
-constexpr Pair kRunic    { { 0.60f, 0.85f, 1.00f, 0.95f }, { 0.35f, 0.20f, 0.95f, 0.85f } };
-constexpr Pair kMonster  { { 0.80f, 0.45f, 1.00f, 0.95f }, { 0.20f, 0.05f, 0.30f, 0.85f } };
-constexpr Pair kBlades   { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.60f, 0.70f, 0.85f, 0.90f } };
-
-constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
+static constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
 
 LOOK(kMagPetAir, "air elemental",
 	F(RE, FxForm_Vortex, 2.2f, 10.0f, 128, 6, 1.6f, 3.0f, 5.0f, FIX, kAir, 4.0f, 0.08f),
@@ -419,6 +417,7 @@ LOOK(kAaVelocity, "velocity",
 	G(IM, Glyph_Lightning, 0.6f, 7.4f, 4, 1, GA_PopBob, 0, FIX, kShock, 2.0f),
 	F(IM, FxForm_Ring, 1.2f, 0.4f, 48, 0, 3.0f, 1.0f, 1.2f, FIX, kMagic, 2.0f, 0.05f, COMET));
 
+namespace {
 enum Line : int
 {
 	PetAir, PetWater, PetFire, PetEarth, PetMonster, PetEpic, Servant, RemoteServant, SummonServant,
@@ -432,8 +431,9 @@ enum Line : int
 	Talon, Whisper, Pyromancy, DimensionalShift, Instability, ArcaneDestruction, DrapeShadows,
 	HostShell, SecondWindWard, ModulationShard, Velocity,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Air elemental (pet)",              &kMagPetAir },
 	{ "Water elemental (pet)",            &kMagPetWater },
 	{ "Fire elemental (pet)",             &kMagPetFire },
@@ -521,7 +521,7 @@ const LineLook kLines[] = {
 	{ "AA: Velocity",                 &kAaVelocity },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Malo },        { 1, Coat },        { 2, SummonItem },  { 3, Shield },      { 4, Bolt },
 	{ 5, SummonItem },  { 6, RainMolten },  { 7, Guardian },    { 8, ShockSteel },  { 9, Skin },
 	{ 10, PetStance },  { 11, Burnout },    { 12, Sands },      { 13, Renewal },    { 15, CircleCoat },
@@ -536,7 +536,7 @@ const GroupLine kNumbered[] = {
 	{ 55, ChaoticFire },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Malo },       { 20, Coat },       { 50, Bolt },       { 60, SummonItem }, { 70, RainMolten },
 	{ 80, Guardian },   { 90, ShockSteel }, { 100, Skin },      { 110, PetStance }, { 120, Burnout },
 	{ 130, Sands },     { 140, Renewal },   { 160, CircleCoat }, { 170, RainBlades }, { 190, Symbiosis },
@@ -547,7 +547,7 @@ const GroupLine kModern[] = {
 	{ 500, SummonItem }, { 510, Firebound }, { 520, SummonItem }, { 530, ChaoticFire },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 11000, Coat },     { 11001, Shield },   { 11002, Bolt },     { 11004, RainMolten }, { 11005, Guardian },
 	{ 11006, ShockSteel }, { 11007, Skin },   { 11009, PetStance }, { 11010, Burnout },  { 11011, Sands },
 	{ 11012, Unnatural }, { 11013, Renewal }, { 11014, Auspice },  { 11015, SummonItem }, { 11016, CircleCoat },
@@ -572,7 +572,7 @@ const GroupLine kOther[] = {
 	{ 123130240, RemoteServant }, { 124130240, RemoteServant },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "host of the elements",         Host },
 	{ "servant of ro",                ServantRo },
 	{ "companion of necessity",       Necessity },
@@ -610,12 +610,7 @@ const NamedLine kAbilities[] = {
 	{ "dazzling modulating shard",  ModulationShard },
 };
 
-bool Contains(std::string_view s, std::string_view part)
-{
-	return s.find(part) != std::string_view::npos;
-}
-
-int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 {
 	const std::string_view extra(sp->Extra, strnlen(sp->Extra, sizeof(sp->Extra)));
 	if (StartsWith(extra, "PCPetMag"))
@@ -641,8 +636,6 @@ int BySpell(const eqlib::EQ_Spell* sp, std::string_view base)
 		return SummonItem;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& MageCatalogue()
 {

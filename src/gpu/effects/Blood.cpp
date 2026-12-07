@@ -4,6 +4,8 @@
 #include "../../MQEQGFX.h"
 #include "../../SettingsFile.h"
 #include "../Particles.h"
+#include "../FxMath.h"
+#include "../Bones.h"
 
 #include <imgui.h>
 
@@ -17,23 +19,21 @@
 
 namespace eqgfx::gpu {
 
-namespace {
+static constexpr const char* kSection = "Blood";
+static constexpr float  kTau = 6.2831853f;
+static constexpr float  kNearRange = 200.0f;
+static constexpr size_t kMaxQueue = 64;
+static constexpr int    kHitsPerPulse = 16;
+static constexpr size_t kPulseBudget = 900;
+static constexpr float  kStep = 1.0f / 60.0f;
+static constexpr float  kDropGravity = 32.0f;
+static constexpr float  kDropDrag = 0.8f;
+static constexpr float  kStainLife = 20.0f;
+static constexpr int    kFloorQueriesPerPulse = 200;
 
-constexpr const char* kSection = "Blood";
-constexpr float  kTau = 6.2831853f;
-constexpr float  kNearRange = 200.0f;
-constexpr size_t kMaxQueue = 64;
-constexpr int    kHitsPerPulse = 16;
-constexpr size_t kPulseBudget = 900;
-constexpr float  kStep = 1.0f / 60.0f;
-constexpr float  kDropGravity = 32.0f;
-constexpr float  kDropDrag = 0.8f;
-constexpr float  kStainLife = 20.0f;
-constexpr int    kFloorQueriesPerPulse = 200;
-
-std::atomic<bool>  s_enabled{ true };
-std::atomic<float> s_amount{ 1.0f };
-std::atomic<float> s_distance{ 250.0f };
+static std::atomic<bool>  s_enabled{ true };
+static std::atomic<float> s_amount{ 1.0f };
+static std::atomic<float> s_distance{ 250.0f };
 
 struct Hit
 {
@@ -44,28 +44,15 @@ struct Hit
 	bool    crit = false;
 };
 
-std::mutex       s_queueMutex;
-std::vector<Hit> s_queue;
-std::vector<Hit> s_work;
-bool             s_stainsLive = false;
-int              s_floorBudget = 0;
+static std::mutex       s_queueMutex;
+static std::vector<Hit> s_queue;
+static std::vector<Hit> s_work;
+static bool             s_stainsLive = false;
+static int              s_floorBudget = 0;
 
-uint32_t s_rng = 0xB1D0C0DEu;
+static XorShiftRng s_rng{ 0xB1D0C0DEu };
 
-float Rand()
-{
-	s_rng ^= s_rng << 13;
-	s_rng ^= s_rng >> 17;
-	s_rng ^= s_rng << 5;
-	return static_cast<float>(s_rng & 0xFFFFFF) / static_cast<float>(0x1000000);
-}
-
-float Range(float lo, float hi)
-{
-	return lo + (hi - lo) * Rand();
-}
-
-float Density()
+static float Density()
 {
 	switch (FxQuality())
 	{
@@ -76,7 +63,7 @@ float Density()
 	}
 }
 
-float Floor(float x, float y, float z)
+static float Floor(float x, float y, float z)
 {
 	CDisplay* display = pDisplay.get();
 	if (!display || s_floorBudget <= 0)
@@ -86,12 +73,7 @@ float Floor(float x, float y, float z)
 	return (f > -32000.0f && f <= z + 3.0f && f >= z - 20.0f) ? f : z;
 }
 
-float BodyHeight(const PlayerClient* sp)
-{
-	return sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
-}
-
-float GroundUnder(PlayerClient* sp)
+static float GroundUnder(PlayerClient* sp)
 {
 	const float h = BodyHeight(sp);
 	CDisplay* display = pDisplay.get();
@@ -112,7 +94,7 @@ enum Fluid : int
 	Fluid_Sparks,
 };
 
-Fluid FluidFor(const PlayerClient* sp)
+static Fluid FluidFor(const PlayerClient* sp)
 {
 	bool undead = false;
 	bool hard = false;
@@ -137,7 +119,7 @@ Fluid FluidFor(const PlayerClient* sp)
 	return undead ? Fluid_Ichor : Fluid_Blood;
 }
 
-float Severity(const PlayerClient* t, int64_t damage)
+static float Severity(const PlayerClient* t, int64_t damage)
 {
 	const double dmg = static_cast<double>(std::max<int64_t>(damage, 0));
 	double pool = 0.0;
@@ -161,7 +143,7 @@ struct Look
 	float mistAlpha;
 };
 
-constexpr Look kBloodLook = {
+static constexpr Look kBloodLook = {
 	{ 1.0f, 1.0f, 1.0f },
 	{ 1.25f, 1.15f, 1.15f },
 	{ 0.62f, 0.58f, 0.55f },
@@ -169,7 +151,7 @@ constexpr Look kBloodLook = {
 	0.7f,
 };
 
-constexpr Look kIchorLook = {
+static constexpr Look kIchorLook = {
 	{ 0.40f, 0.75f, 0.70f },
 	{ 0.48f, 0.85f, 0.80f },
 	{ 0.32f, 0.62f, 0.58f },
@@ -187,7 +169,7 @@ struct Burst
 	bool                   stained = false;
 };
 
-void SetColor(Particle& p, const float rgb[3], float k, float a, const float rgbEnd[3], float kEnd, float aEnd)
+static void SetColor(Particle& p, const float rgb[3], float k, float a, const float rgbEnd[3], float kEnd, float aEnd)
 {
 	for (int c = 0; c < 3; ++c)
 	{
@@ -198,7 +180,7 @@ void SetColor(Particle& p, const float rgb[3], float k, float a, const float rgb
 	p.rgbaEnd[3] = aEnd;
 }
 
-bool Land(const float o[3], const float v0[3], float groundZ, float& lx, float& ly, float& t, float& speed)
+static bool Land(const float o[3], const float v0[3], float groundZ, float& lx, float& ly, float& t, float& speed)
 {
 	float p[3] = { o[0], o[1], o[2] };
 	float v[3] = { v0[0], v0[1], v0[2] };
@@ -222,7 +204,7 @@ bool Land(const float o[3], const float v0[3], float groundZ, float& lx, float& 
 	return false;
 }
 
-void Stain(Burst& b, uint32_t kind, float x, float y, float z, float size, float grow, float rot, float birth, float alpha)
+static void Stain(Burst& b, uint32_t kind, float x, float y, float z, float size, float grow, float rot, float birth, float alpha)
 {
 	Particle p;
 	p.pos[0] = x;
@@ -238,13 +220,13 @@ void Stain(Burst& b, uint32_t kind, float x, float y, float z, float size, float
 	p.life = kStainLife;
 	p.gravity = 0.0f;
 	p.drag = 0.0f;
-	const float v = Range(0.88f, 1.12f);
+	const float v = s_rng.Range(0.88f, 1.12f);
 	SetColor(p, b.look->fresh, v, alpha, b.look->dried, v, alpha * 0.97f);
 	b.out->push_back(p);
 	b.stained = true;
 }
 
-void Drop(Burst& b, const float o[3], const float v[3], float size, float delay, bool stain)
+static void Drop(Burst& b, const float o[3], const float v[3], float size, float delay, bool stain)
 {
 	float lx = 0.0f, ly = 0.0f, t = 0.0f, speed = 0.0f;
 	float floorZ = b.ground;
@@ -274,48 +256,48 @@ void Drop(Burst& b, const float o[3], const float v[3], float size, float delay,
 	p.groundZ = floorZ;
 	p.size = size;
 	p.sizeEnd = size * 0.8f;
-	p.rot = Range(0.0f, kTau);
+	p.rot = s_rng.Range(0.0f, kTau);
 	p.birth = b.now + delay;
-	p.life = landed ? t + Range(0.1f, 0.18f) : 1.2f;
+	p.life = landed ? t + s_rng.Range(0.1f, 0.18f) : 1.2f;
 	SetColor(p, b.look->drop, 1.0f, 1.0f, b.look->drop, 0.85f, 0.8f);
 	b.out->push_back(p);
 
 	if (!landed || !stain)
 		return;
 	const float spread = std::clamp(0.75f + speed * 0.035f, 0.8f, 1.6f);
-	Stain(b, Particle_BloodSplat, lx, ly, floorZ, size * Range(4.5f, 7.0f) * spread, 0.9f, Range(0.0f, kTau),
-		b.now + delay + t, Range(0.82f, 0.95f));
+	Stain(b, Particle_BloodSplat, lx, ly, floorZ, size * s_rng.Range(4.5f, 7.0f) * spread, 0.9f, s_rng.Range(0.0f, kTau),
+		b.now + delay + t, s_rng.Range(0.82f, 0.95f));
 }
 
-void Mist(Burst& b, const float o[3], float dx, float dy, float q, float amount)
+static void Mist(Burst& b, const float o[3], float dx, float dy, float q, float amount)
 {
 	const int n = std::clamp(static_cast<int>(std::lround((2.0f + 4.0f * q) * amount)), 1, 10);
 	for (int i = 0; i < n; ++i)
 	{
 		Particle p;
-		p.pos[0] = o[0] + Range(-0.15f, 0.15f) * b.scale;
-		p.pos[1] = o[1] + Range(-0.15f, 0.15f) * b.scale;
-		p.pos[2] = o[2] + Range(-0.15f, 0.15f) * b.scale;
-		const float sp = Range(2.0f, 6.0f) * (0.7f + 0.6f * q);
-		p.vel[0] = dx * sp + Range(-0.8f, 0.8f);
-		p.vel[1] = dy * sp + Range(-0.8f, 0.8f);
-		p.vel[2] = Range(-0.3f, 1.2f);
+		p.pos[0] = o[0] + s_rng.Range(-0.15f, 0.15f) * b.scale;
+		p.pos[1] = o[1] + s_rng.Range(-0.15f, 0.15f) * b.scale;
+		p.pos[2] = o[2] + s_rng.Range(-0.15f, 0.15f) * b.scale;
+		const float sp = s_rng.Range(2.0f, 6.0f) * (0.7f + 0.6f * q);
+		p.vel[0] = dx * sp + s_rng.Range(-0.8f, 0.8f);
+		p.vel[1] = dy * sp + s_rng.Range(-0.8f, 0.8f);
+		p.vel[2] = s_rng.Range(-0.3f, 1.2f);
 		p.kind = Particle_BloodMist;
 		p.gravity = 3.0f;
 		p.drag = 2.6f;
 		p.groundZ = b.ground;
-		p.size = Range(0.35f, 0.6f) * b.scale;
-		p.sizeEnd = p.size * Range(2.2f, 3.2f);
-		p.rot = Range(0.0f, kTau);
-		p.rotVel = Range(-1.0f, 1.0f);
-		p.birth = b.now + Range(0.0f, 0.04f);
-		p.life = Range(0.45f, 0.85f);
+		p.size = s_rng.Range(0.35f, 0.6f) * b.scale;
+		p.sizeEnd = p.size * s_rng.Range(2.2f, 3.2f);
+		p.rot = s_rng.Range(0.0f, kTau);
+		p.rotVel = s_rng.Range(-1.0f, 1.0f);
+		p.birth = b.now + s_rng.Range(0.0f, 0.04f);
+		p.life = s_rng.Range(0.45f, 0.85f);
 		SetColor(p, b.look->mist, 1.0f, b.look->mistAlpha, b.look->mist, 0.8f, 0.0f);
 		b.out->push_back(p);
 	}
 }
 
-float SlopeLimit(float x, float y, float ground, float size)
+static float SlopeLimit(float x, float y, float ground, float size)
 {
 	const float r = size * 0.5f;
 	float worst = 0.0f;
@@ -326,16 +308,16 @@ float SlopeLimit(float x, float y, float ground, float size)
 	return worst > size * 0.2f ? size * 0.55f : size;
 }
 
-void Sparks(Burst& b, const float o[3], float dx, float dy, float q, float amount, bool big)
+static void Sparks(Burst& b, const float o[3], float dx, float dy, float q, float amount, bool big)
 {
 	const int n = std::clamp(static_cast<int>(std::lround((6.0f + 18.0f * q) * amount)), 2, 60);
 	for (int i = 0; i < n; ++i)
 	{
 		Particle p;
 		p.pos[0] = o[0]; p.pos[1] = o[1]; p.pos[2] = o[2];
-		const float yaw = std::atan2(dy, dx) + Range(-0.9f, 0.9f);
-		const float elev = Range(-0.2f, 0.9f);
-		const float sp = Range(7.0f, 18.0f) * (0.7f + 0.5f * q);
+		const float yaw = std::atan2(dy, dx) + s_rng.Range(-0.9f, 0.9f);
+		const float elev = s_rng.Range(-0.2f, 0.9f);
+		const float sp = s_rng.Range(7.0f, 18.0f) * (0.7f + 0.5f * q);
 		p.vel[0] = std::cos(yaw) * std::cos(elev) * sp;
 		p.vel[1] = std::sin(yaw) * std::cos(elev) * sp;
 		p.vel[2] = std::sin(elev) * sp;
@@ -345,10 +327,10 @@ void Sparks(Burst& b, const float o[3], float dx, float dy, float q, float amoun
 		p.drag = 1.2f;
 		p.bounce = 0.4f;
 		p.groundZ = b.ground;
-		p.size = Range(0.06f, 0.12f) * b.scale;
+		p.size = s_rng.Range(0.06f, 0.12f) * b.scale;
 		p.sizeEnd = p.size * 0.5f;
 		p.birth = b.now;
-		p.life = Range(0.3f, 0.7f);
+		p.life = s_rng.Range(0.3f, 0.7f);
 		p.rgba[0] = 1.0f; p.rgba[1] = 0.78f; p.rgba[2] = 0.38f; p.rgba[3] = 1.0f;
 		p.rgbaEnd[0] = 1.0f; p.rgbaEnd[1] = 0.3f; p.rgbaEnd[2] = 0.05f; p.rgbaEnd[3] = 0.0f;
 		b.out->push_back(p);
@@ -357,21 +339,21 @@ void Sparks(Burst& b, const float o[3], float dx, float dy, float q, float amoun
 	for (int i = 0; i < puffs; ++i)
 	{
 		Particle p;
-		p.pos[0] = o[0] + Range(-0.2f, 0.2f) * b.scale;
-		p.pos[1] = o[1] + Range(-0.2f, 0.2f) * b.scale;
+		p.pos[0] = o[0] + s_rng.Range(-0.2f, 0.2f) * b.scale;
+		p.pos[1] = o[1] + s_rng.Range(-0.2f, 0.2f) * b.scale;
 		p.pos[2] = o[2];
-		p.vel[0] = dx * Range(0.8f, 2.0f);
-		p.vel[1] = dy * Range(0.8f, 2.0f);
-		p.vel[2] = Range(0.2f, 0.8f);
+		p.vel[0] = dx * s_rng.Range(0.8f, 2.0f);
+		p.vel[1] = dy * s_rng.Range(0.8f, 2.0f);
+		p.vel[2] = s_rng.Range(0.2f, 0.8f);
 		p.kind = Particle_Dust;
 		p.drag = 1.2f;
 		p.groundZ = b.ground;
-		p.size = Range(0.5f, 0.8f) * b.scale;
-		p.sizeEnd = p.size * Range(2.0f, 2.8f);
-		p.rot = Range(0.0f, kTau);
-		p.rotVel = Range(-0.6f, 0.6f);
+		p.size = s_rng.Range(0.5f, 0.8f) * b.scale;
+		p.sizeEnd = p.size * s_rng.Range(2.0f, 2.8f);
+		p.rot = s_rng.Range(0.0f, kTau);
+		p.rotVel = s_rng.Range(-0.6f, 0.6f);
 		p.birth = b.now;
-		p.life = Range(0.8f, 1.4f);
+		p.life = s_rng.Range(0.8f, 1.4f);
 		p.rgba[0] = 0.55f; p.rgba[1] = 0.52f; p.rgba[2] = 0.48f; p.rgba[3] = 0.4f;
 		p.rgbaEnd[0] = 0.55f; p.rgbaEnd[1] = 0.52f; p.rgbaEnd[2] = 0.48f; p.rgbaEnd[3] = 0.0f;
 		b.out->push_back(p);
@@ -383,58 +365,58 @@ void Sparks(Burst& b, const float o[3], float dx, float dy, float q, float amoun
 	{
 		Particle p;
 		p.pos[0] = o[0]; p.pos[1] = o[1]; p.pos[2] = o[2];
-		const float yaw = std::atan2(dy, dx) + Range(-0.8f, 0.8f);
-		const float sp = Range(3.0f, 7.0f);
+		const float yaw = std::atan2(dy, dx) + s_rng.Range(-0.8f, 0.8f);
+		const float sp = s_rng.Range(3.0f, 7.0f);
 		p.vel[0] = std::cos(yaw) * sp;
 		p.vel[1] = std::sin(yaw) * sp;
-		p.vel[2] = Range(2.0f, 6.0f);
+		p.vel[2] = s_rng.Range(2.0f, 6.0f);
 		p.kind = Particle_Shard;
 		p.flags = ParticleFlag_Bounce;
 		p.gravity = 28.0f;
 		p.drag = 0.4f;
 		p.bounce = 0.35f;
 		p.groundZ = b.ground;
-		p.size = Range(0.08f, 0.18f) * b.scale;
+		p.size = s_rng.Range(0.08f, 0.18f) * b.scale;
 		p.sizeEnd = p.size;
-		p.rot = Range(0.0f, kTau);
-		p.rotVel = Range(-8.0f, 8.0f);
+		p.rot = s_rng.Range(0.0f, kTau);
+		p.rotVel = s_rng.Range(-8.0f, 8.0f);
 		p.birth = b.now;
-		p.life = Range(1.2f, 2.0f);
+		p.life = s_rng.Range(1.2f, 2.0f);
 		p.rgba[0] = 0.62f; p.rgba[1] = 0.6f; p.rgba[2] = 0.56f; p.rgba[3] = 1.0f;
 		p.rgbaEnd[0] = 0.62f; p.rgbaEnd[1] = 0.6f; p.rgbaEnd[2] = 0.56f; p.rgbaEnd[3] = 0.0f;
 		b.out->push_back(p);
 	}
 }
 
-void BoneDust(Burst& b, const float o[3], float dx, float dy, float q, float amount)
+static void BoneDust(Burst& b, const float o[3], float dx, float dy, float q, float amount)
 {
 	const int n = std::clamp(static_cast<int>(std::lround((2.0f + 4.0f * q) * amount)), 1, 10);
 	for (int i = 0; i < n; ++i)
 	{
 		Particle p;
-		p.pos[0] = o[0] + Range(-0.2f, 0.2f) * b.scale;
-		p.pos[1] = o[1] + Range(-0.2f, 0.2f) * b.scale;
-		p.pos[2] = o[2] + Range(-0.3f, 0.2f) * b.scale;
-		p.vel[0] = dx * Range(1.0f, 3.0f) + Range(-0.4f, 0.4f);
-		p.vel[1] = dy * Range(1.0f, 3.0f) + Range(-0.4f, 0.4f);
-		p.vel[2] = Range(-0.6f, 0.4f);
+		p.pos[0] = o[0] + s_rng.Range(-0.2f, 0.2f) * b.scale;
+		p.pos[1] = o[1] + s_rng.Range(-0.2f, 0.2f) * b.scale;
+		p.pos[2] = o[2] + s_rng.Range(-0.3f, 0.2f) * b.scale;
+		p.vel[0] = dx * s_rng.Range(1.0f, 3.0f) + s_rng.Range(-0.4f, 0.4f);
+		p.vel[1] = dy * s_rng.Range(1.0f, 3.0f) + s_rng.Range(-0.4f, 0.4f);
+		p.vel[2] = s_rng.Range(-0.6f, 0.4f);
 		p.kind = Particle_Dust;
 		p.gravity = 1.5f;
 		p.drag = 1.4f;
 		p.groundZ = b.ground;
-		p.size = Range(0.4f, 0.7f) * b.scale;
-		p.sizeEnd = p.size * Range(2.0f, 3.0f);
-		p.rot = Range(0.0f, kTau);
-		p.rotVel = Range(-0.5f, 0.5f);
+		p.size = s_rng.Range(0.4f, 0.7f) * b.scale;
+		p.sizeEnd = p.size * s_rng.Range(2.0f, 3.0f);
+		p.rot = s_rng.Range(0.0f, kTau);
+		p.rotVel = s_rng.Range(-0.5f, 0.5f);
 		p.birth = b.now;
-		p.life = Range(1.0f, 1.8f);
+		p.life = s_rng.Range(1.0f, 1.8f);
 		p.rgba[0] = 0.78f; p.rgba[1] = 0.74f; p.rgba[2] = 0.64f; p.rgba[3] = 0.42f;
 		p.rgbaEnd[0] = 0.7f; p.rgbaEnd[1] = 0.66f; p.rgbaEnd[2] = 0.58f; p.rgbaEnd[3] = 0.0f;
 		b.out->push_back(p);
 	}
 }
 
-bool Splash(const Hit& h, float now, PlayerClient* me, std::vector<Particle>& out)
+static bool Splash(const Hit& h, float now, PlayerClient* me, std::vector<Particle>& out)
 {
 	PlayerClient* t = GetSpawnByID(h.target);
 	if (!t)
@@ -459,7 +441,7 @@ bool Splash(const Hit& h, float now, PlayerClient* me, std::vector<Particle>& ou
 	float len = std::sqrt(dx * dx + dy * dy);
 	if (len < 0.1f)
 	{
-		const float yaw = kTau * 0.25f - t->Heading * (kTau / 512.0f) + kTau * 0.5f + Range(-1.0f, 1.0f);
+		const float yaw = kTau * 0.25f - t->Heading * (kTau / 512.0f) + kTau * 0.5f + s_rng.Range(-1.0f, 1.0f);
 		dx = std::cos(yaw);
 		dy = std::sin(yaw);
 	}
@@ -470,7 +452,7 @@ bool Splash(const Hit& h, float now, PlayerClient* me, std::vector<Particle>& ou
 	}
 	if (h.spellId > 0)
 	{
-		const float yaw = std::atan2(dy, dx) + Range(-0.8f, 0.8f);
+		const float yaw = std::atan2(dy, dx) + s_rng.Range(-0.8f, 0.8f);
 		dx = std::cos(yaw);
 		dy = std::sin(yaw);
 	}
@@ -506,53 +488,53 @@ bool Splash(const Hit& h, float now, PlayerClient* me, std::vector<Particle>& ou
 	const int drops = std::clamp(static_cast<int>(std::lround((6.0f + 24.0f * q) * amount * (ichor ? 0.6f : 1.0f))), 2, 90);
 	for (int i = 0; i < drops; ++i)
 	{
-		const float yaw = std::atan2(dy, dx) + Range(-0.65f, 0.65f) * spellSpread;
-		const float elev = Range(-0.25f, 0.75f);
-		const float sp = Range(4.0f, 12.0f) * (0.7f + 0.6f * q) * dropScale;
+		const float yaw = std::atan2(dy, dx) + s_rng.Range(-0.65f, 0.65f) * spellSpread;
+		const float elev = s_rng.Range(-0.25f, 0.75f);
+		const float sp = s_rng.Range(4.0f, 12.0f) * (0.7f + 0.6f * q) * dropScale;
 		const float v[3] = {
 			std::cos(yaw) * std::cos(elev) * sp,
 			std::sin(yaw) * std::cos(elev) * sp,
-			std::sin(elev) * sp + Range(0.0f, 1.5f),
+			std::sin(elev) * sp + s_rng.Range(0.0f, 1.5f),
 		};
 		const float p[3] = {
-			o[0] + Range(-0.15f, 0.15f) * scale,
-			o[1] + Range(-0.15f, 0.15f) * scale,
-			o[2] + Range(-0.2f, 0.2f) * scale,
+			o[0] + s_rng.Range(-0.15f, 0.15f) * scale,
+			o[1] + s_rng.Range(-0.15f, 0.15f) * scale,
+			o[2] + s_rng.Range(-0.2f, 0.2f) * scale,
 		};
-		const float size = Range(0.05f, 0.12f) * dropScale * (0.8f + 0.5f * q);
-		Drop(b, p, v, size, Range(0.0f, 0.06f), Rand() < 0.85f);
+		const float size = s_rng.Range(0.05f, 0.12f) * dropScale * (0.8f + 0.5f * q);
+		Drop(b, p, v, size, s_rng.Range(0.0f, 0.06f), s_rng.Next() < 0.85f);
 	}
 
 	if (big)
 	{
 		const float rot = std::atan2(dy, dx);
-		const float smear = scale * Range(2.2f, 3.4f) * (0.6f + 0.6f * q);
+		const float smear = scale * s_rng.Range(2.2f, 3.4f) * (0.6f + 0.6f * q);
 		const float cx = t->X + dx * (0.3f * scale + 0.29f * smear);
 		const float cy = t->Y + dy * (0.3f * scale + 0.29f * smear);
-		Stain(b, Particle_BloodSmear, cx, cy, Floor(cx, cy, ground), smear, 0.8f, rot, now + 0.2f, Range(0.8f, 0.92f));
+		Stain(b, Particle_BloodSmear, cx, cy, Floor(cx, cy, ground), smear, 0.8f, rot, now + 0.2f, s_rng.Range(0.8f, 0.92f));
 
-		const float pool = SlopeLimit(t->X, t->Y, ground, scale * Range(1.3f, 2.0f) * (0.5f + 0.7f * q) * (ichor ? 0.7f : 1.0f));
-		Stain(b, Particle_BloodSplat, t->X, t->Y, ground, pool, 0.35f, Range(0.0f, kTau), now + 0.35f, Range(0.88f, 0.96f));
+		const float pool = SlopeLimit(t->X, t->Y, ground, scale * s_rng.Range(1.3f, 2.0f) * (0.5f + 0.7f * q) * (ichor ? 0.7f : 1.0f));
+		Stain(b, Particle_BloodSplat, t->X, t->Y, ground, pool, 0.35f, s_rng.Range(0.0f, kTau), now + 0.35f, s_rng.Range(0.88f, 0.96f));
 	}
 
 	if (h.crit && !ichor)
 	{
-		const float yaw0 = std::atan2(dy, dx) + Range(-0.3f, 0.3f);
-		const float elev0 = Range(0.3f, 0.6f);
-		const int spurts = std::clamp(static_cast<int>(std::lround(Range(10.0f, 16.0f) * amount)), 3, 40);
+		const float yaw0 = std::atan2(dy, dx) + s_rng.Range(-0.3f, 0.3f);
+		const float elev0 = s_rng.Range(0.3f, 0.6f);
+		const int spurts = std::clamp(static_cast<int>(std::lround(s_rng.Range(10.0f, 16.0f) * amount)), 3, 40);
 		for (int i = 0; i < spurts; ++i)
 		{
 			const float pulse = 1.0f + 0.35f * std::sin(static_cast<float>(i) * 0.9f);
-			const float yaw = yaw0 + Range(-0.08f, 0.08f);
-			const float elev = elev0 + Range(-0.08f, 0.08f);
-			const float sp = Range(13.0f, 17.0f) * pulse * dropScale;
+			const float yaw = yaw0 + s_rng.Range(-0.08f, 0.08f);
+			const float elev = elev0 + s_rng.Range(-0.08f, 0.08f);
+			const float sp = s_rng.Range(13.0f, 17.0f) * pulse * dropScale;
 			const float v[3] = {
 				std::cos(yaw) * std::cos(elev) * sp,
 				std::sin(yaw) * std::cos(elev) * sp,
 				std::sin(elev) * sp,
 			};
-			const float size = Range(0.07f, 0.11f) * dropScale;
-			Drop(b, o, v, size, static_cast<float>(i) * 0.028f + Range(0.0f, 0.01f), (i & 1) == 0);
+			const float size = s_rng.Range(0.07f, 0.11f) * dropScale;
+			Drop(b, o, v, size, static_cast<float>(i) * 0.028f + s_rng.Range(0.0f, 0.01f), (i & 1) == 0);
 		}
 	}
 
@@ -561,20 +543,18 @@ bool Splash(const Hit& h, float now, PlayerClient* me, std::vector<Particle>& ou
 	return true;
 }
 
-void ClearStains()
+static void ClearStains()
 {
 	const float center[3] = { 0.0f, 0.0f, 0.0f };
 	SummonsCullPersistent(center, 0.0f);
 	s_stainsLive = false;
 }
 
-void PrintStatus()
+static void PrintStatus()
 {
 	WriteChatf("\ag[MQEQGFX]\ax blood mode %s, amount %.2f, stains cleaned beyond %.0f%s", s_enabled.load() ? "\agon\ax" : "\aroff\ax",
 		s_amount.load(), s_distance.load(), Density() <= 0.0f ? " (effects quality low: no blood)" : "");
 }
-
-} // namespace
 
 void BloodNoteHit(int attackerId, int targetId, int64_t damage, int spellId, bool crit)
 {

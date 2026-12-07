@@ -10,6 +10,7 @@
 #include "../VolumeFX.h"
 #include "../Bones.h"
 #include "../Wings.h"
+#include "../FxMath.h"
 
 #include <imgui.h>
 
@@ -28,164 +29,77 @@
 
 namespace eqgfx::gpu {
 
-namespace {
+static constexpr float  kTau = 6.2831853f;
+static constexpr float  kPi = 3.14159265f;
+static constexpr float  kReleaseTime = 2.0f;
+static constexpr float  kRecallTime = 1.2f;
+static constexpr float  kGrace = 1.0f;
+static constexpr float  kTrailLife = 0.3f;
+static constexpr size_t kTrailPoints = 48;
+static constexpr size_t kMaxWaves = 6;
+static constexpr float  kLeash = 400.0f;
+static constexpr float  kTestTime = 8.0f;
+static constexpr float  kModelScale = 2.5f;
+static constexpr float  kBack = 0.55f;
+static constexpr float  kRootUp = 0.62f;
+static constexpr float  kClipRelease = 0.5f;
+static constexpr float  kClipFight = 0.36f;
+static constexpr float  kLiftDeep = -1.15f;
+static constexpr const char* kSection = "Demon";
 
-constexpr float  kTau = 6.2831853f;
-constexpr float  kPi = 3.14159265f;
-constexpr float  kReleaseTime = 2.0f;
-constexpr float  kRecallTime = 1.2f;
-constexpr float  kGrace = 1.0f;
-constexpr float  kTrailLife = 0.3f;
-constexpr size_t kTrailPoints = 48;
-constexpr size_t kMaxWaves = 6;
-constexpr float  kLeash = 400.0f;
-constexpr float  kTestTime = 8.0f;
-constexpr float  kModelScale = 2.5f;
-constexpr float  kBack = 0.55f;
-constexpr float  kRootUp = 0.62f;
-constexpr float  kClipRelease = 0.5f;
-constexpr float  kClipFight = 0.36f;
-constexpr float  kLiftDeep = -1.15f;
-constexpr const char* kSection = "Demon";
-
-struct V3
+/**
+ * @brief Rotation matrix for a turn about an axis (Rodrigues' formula).
+ *
+ * @param axis The rotation axis; it need not be unit length, and +X is used when it is degenerate
+ * @param angle The rotation angle in radians
+ *
+ * @return glm::mat3 The rotation
+ */
+static glm::mat3 AxisAngle(glm::vec3 axis, float angle)
 {
-	float x = 0.0f;
-	float y = 0.0f;
-	float z = 0.0f;
-};
-
-inline V3 Mk(float x, float y, float z)
-{
-	return V3{ x, y, z };
+	const glm::vec3 unitAxis = Normalize(axis, glm::vec3(1.0f, 0.0f, 0.0f));
+	const float cosine = std::cos(angle), sine = std::sin(angle), oneMinusCosine = 1.0f - cosine;
+	glm::mat3 rotation(1.0f);
+	rotation[0][0] = cosine + oneMinusCosine * unitAxis.x * unitAxis.x;
+	rotation[1][0] = oneMinusCosine * unitAxis.x * unitAxis.y - sine * unitAxis.z;
+	rotation[2][0] = oneMinusCosine * unitAxis.x * unitAxis.z + sine * unitAxis.y;
+	rotation[0][1] = oneMinusCosine * unitAxis.y * unitAxis.x + sine * unitAxis.z;
+	rotation[1][1] = cosine + oneMinusCosine * unitAxis.y * unitAxis.y;
+	rotation[2][1] = oneMinusCosine * unitAxis.y * unitAxis.z - sine * unitAxis.x;
+	rotation[0][2] = oneMinusCosine * unitAxis.z * unitAxis.x - sine * unitAxis.y;
+	rotation[1][2] = oneMinusCosine * unitAxis.z * unitAxis.y + sine * unitAxis.x;
+	rotation[2][2] = cosine + oneMinusCosine * unitAxis.z * unitAxis.z;
+	return rotation;
 }
 
-inline V3 operator+(V3 a, V3 b)
+/**
+ * @brief Rotation that turns one direction part of the way toward another.
+ *
+ * @param from The starting direction
+ * @param to The target direction
+ * @param fraction The share of the full turn to apply
+ * @param maxAngle The largest angle to turn, in radians
+ *
+ * @return glm::mat3 The rotation, or identity when the directions are parallel
+ */
+static glm::mat3 AimRot(glm::vec3 from, glm::vec3 to, float fraction, float maxAngle)
 {
-	return V3{ a.x + b.x, a.y + b.y, a.z + b.z };
+	const glm::vec3 fromUnit = Normalize(from, glm::vec3{ 0.0f, 0.0f, 1.0f }), toUnit = Normalize(to, glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 turnAxis = glm::cross(fromUnit, toUnit);
+	const float sineOfAngle = glm::length(turnAxis);
+	if (sineOfAngle < 1.0e-5f)
+		return glm::mat3(1.0f);
+	const float angle = std::min(std::atan2(sineOfAngle, glm::dot(fromUnit, toUnit)) * fraction, maxAngle);
+	return AxisAngle(turnAxis * (1.0f / sineOfAngle), angle);
 }
 
-inline V3 operator-(V3 a, V3 b)
-{
-	return V3{ a.x - b.x, a.y - b.y, a.z - b.z };
-}
+static std::atomic<bool>  s_enabled{ false };
+static std::atomic<float> s_scale{ 1.0f };
+static std::atomic<bool>  s_cfgDirty{ false };
+static std::atomic<bool>  s_testRequested{ false };
+static bool               s_cfgLoaded = false;
 
-inline V3 operator*(V3 a, float s)
-{
-	return V3{ a.x * s, a.y * s, a.z * s };
-}
-
-inline float Dot(V3 a, V3 b)
-{
-	return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-inline V3 Cross(V3 a, V3 b)
-{
-	return V3{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
-}
-
-inline float Len(V3 a)
-{
-	return std::sqrt(Dot(a, a));
-}
-
-inline V3 Norm(V3 a, V3 fallback = V3{ 0.0f, 0.0f, 1.0f })
-{
-	const float l = Len(a);
-	return l > 1.0e-6f ? a * (1.0f / l) : fallback;
-}
-
-inline V3 Lerp(V3 a, V3 b, float t)
-{
-	return a + (b - a) * t;
-}
-
-inline V3 Arr(const float* p)
-{
-	return V3{ p[0], p[1], p[2] };
-}
-
-inline void Store(V3 v, float* p)
-{
-	p[0] = v.x;
-	p[1] = v.y;
-	p[2] = v.z;
-}
-
-struct M3
-{
-	float m[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
-};
-
-inline M3 Mul(const M3& a, const M3& b)
-{
-	M3 r;
-	for (int i = 0; i < 3; ++i)
-		for (int j = 0; j < 3; ++j)
-			r.m[i * 3 + j] = a.m[i * 3] * b.m[j] + a.m[i * 3 + 1] * b.m[3 + j] + a.m[i * 3 + 2] * b.m[6 + j];
-	return r;
-}
-
-inline V3 Apply(const M3& a, V3 v)
-{
-	return V3{ a.m[0] * v.x + a.m[1] * v.y + a.m[2] * v.z, a.m[3] * v.x + a.m[4] * v.y + a.m[5] * v.z,
-		a.m[6] * v.x + a.m[7] * v.y + a.m[8] * v.z };
-}
-
-inline M3 Transpose(const M3& a)
-{
-	M3 r;
-	for (int i = 0; i < 3; ++i)
-		for (int j = 0; j < 3; ++j)
-			r.m[i * 3 + j] = a.m[j * 3 + i];
-	return r;
-}
-
-inline M3 FromCols(V3 a, V3 b, V3 c)
-{
-	M3 r;
-	r.m[0] = a.x; r.m[1] = b.x; r.m[2] = c.x;
-	r.m[3] = a.y; r.m[4] = b.y; r.m[5] = c.y;
-	r.m[6] = a.z; r.m[7] = b.z; r.m[8] = c.z;
-	return r;
-}
-
-M3 AxisAngle(V3 axis, float ang)
-{
-	const V3 k = Norm(axis, Mk(1.0f, 0.0f, 0.0f));
-	const float c = std::cos(ang), s = std::sin(ang), t = 1.0f - c;
-	M3 r;
-	r.m[0] = c + t * k.x * k.x;
-	r.m[1] = t * k.x * k.y - s * k.z;
-	r.m[2] = t * k.x * k.z + s * k.y;
-	r.m[3] = t * k.y * k.x + s * k.z;
-	r.m[4] = c + t * k.y * k.y;
-	r.m[5] = t * k.y * k.z - s * k.x;
-	r.m[6] = t * k.z * k.x - s * k.y;
-	r.m[7] = t * k.z * k.y + s * k.x;
-	r.m[8] = c + t * k.z * k.z;
-	return r;
-}
-
-M3 AimRot(V3 from, V3 to, float frac, float maxAng)
-{
-	const V3 a = Norm(from), b = Norm(to);
-	const V3 ax = Cross(a, b);
-	const float s = Len(ax);
-	if (s < 1.0e-5f)
-		return M3{};
-	const float ang = std::min(std::atan2(s, Dot(a, b)) * frac, maxAng);
-	return AxisAngle(ax * (1.0f / s), ang);
-}
-
-std::atomic<bool>  s_enabled{ false };
-std::atomic<float> s_scale{ 1.0f };
-std::atomic<bool>  s_cfgDirty{ false };
-std::atomic<bool>  s_testRequested{ false };
-bool               s_cfgLoaded = false;
-
-void LoadCfgOnce()
+static void LoadCfgOnce()
 {
 	if (s_cfgLoaded || !eqgfx::settings::Global().IsOpen())
 		return;
@@ -197,7 +111,7 @@ void LoadCfgOnce()
 	s_scale.store(std::isfinite(sc) ? std::clamp(sc, 0.5f, 2.0f) : 1.0f);
 }
 
-void FlushCfg()
+static void FlushCfg()
 {
 	if (!s_cfgLoaded || !eqgfx::settings::Global().IsOpen() || !s_cfgDirty.exchange(false))
 		return;
@@ -205,50 +119,32 @@ void FlushCfg()
 	eqgfx::settings::Global().Set(kSection, "Scale", s_scale.load());
 }
 
-uint32_t s_rng = 0x6C078965u;
+static XorShiftRng s_rng{ 0x6C078965u };
 
-float Rand()
-{
-	s_rng ^= s_rng << 13;
-	s_rng ^= s_rng >> 17;
-	s_rng ^= s_rng << 5;
-	return static_cast<float>(s_rng & 0xFFFFFF) / static_cast<float>(0x1000000);
-}
-
-float Range(float lo, float hi)
-{
-	return lo + (hi - lo) * Rand();
-}
-
-float Clamp01(float v)
-{
-	return std::clamp(v, 0.0f, 1.0f);
-}
-
-float Smooth01(float x)
+static float Smooth01(float x)
 {
 	x = Clamp01(x);
 	return x * x * (3.0f - 2.0f * x);
 }
 
-float Window(float t, float a, float b)
+static float Window(float t, float a, float b)
 {
 	return Smooth01((t - a) / std::max(b - a, 1.0e-4f));
 }
 
-float EaseIn(float x)
+static float EaseIn(float x)
 {
 	x = Clamp01(x);
 	return x * x;
 }
 
-float EaseOut(float x)
+static float EaseOut(float x)
 {
 	const float k = 1.0f - Clamp01(x);
 	return 1.0f - k * k;
 }
 
-float EaseOutBack(float x)
+static float EaseOutBack(float x)
 {
 	x = Clamp01(x);
 	const float c1 = 1.4f, c3 = c1 + 1.0f;
@@ -256,41 +152,17 @@ float EaseOutBack(float x)
 	return 1.0f + c3 * k * k * k + c1 * k * k;
 }
 
-float Approach(float cur, float goal, float rate, float dt)
+static float Approach(float cur, float goal, float rate, float dt)
 {
 	return cur + (goal - cur) * std::min(1.0f, rate * dt);
 }
 
-V3 ApproachV(V3 cur, V3 goal, float rate, float dt)
+static glm::vec3 ApproachV(glm::vec3 cur, glm::vec3 goal, float rate, float dt)
 {
 	return Lerp(cur, goal, std::min(1.0f, rate * dt));
 }
 
-float Density()
-{
-	switch (FxQuality())
-	{
-	case FxQuality_Low:    return 0.0f;
-	case FxQuality_Medium: return 0.5f;
-	case FxQuality_Ultra:  return 1.6f;
-	default:               return 1.0f;
-	}
-}
-
-float Tick(float& acc, float rate, float dt)
-{
-	acc += rate * dt;
-	const float n = std::floor(acc);
-	acc -= n;
-	return n;
-}
-
-float BodyHeight(PlayerClient* sp)
-{
-	return sp && sp->AvatarHeight > 0.5f ? sp->AvatarHeight : 6.0f;
-}
-
-float Ground(PlayerClient* sp)
+static float Ground(PlayerClient* sp)
 {
 	const float h = BodyHeight(sp);
 	CDisplay* display = pDisplay.get();
@@ -304,12 +176,12 @@ float Ground(PlayerClient* sp)
 	return (gap >= -1.0f && gap <= h) ? sp->FloorHeight : sp->Z;
 }
 
-float TargetRadius(PlayerClient* t)
+static float TargetRadius(PlayerClient* t)
 {
 	return std::clamp(BodyHeight(t) * 0.6f, 1.5f, 30.0f);
 }
 
-PlayerClient* ValidTarget(PlayerClient* me, PlayerClient* t)
+static PlayerClient* ValidTarget(PlayerClient* me, PlayerClient* t)
 {
 	if (!me || !t || t == me || t->SpawnID == me->SpawnID || t->Type == SPAWN_CORPSE)
 		return nullptr;
@@ -319,7 +191,7 @@ PlayerClient* ValidTarget(PlayerClient* me, PlayerClient* t)
 	return t;
 }
 
-int LookFor(int cls)
+static int LookFor(int cls)
 {
 	return (cls >= 1 && cls < kDemonLooks) ? cls : 0;
 }
@@ -333,12 +205,12 @@ struct BodySlot
 	int              asset = -1;
 };
 
-BodySlot          s_bodies[kDemonLooks];
-std::thread       s_builder;
-std::atomic<bool> s_building{ false };
-std::atomic<bool> s_cancel{ false };
+static BodySlot          s_bodies[kDemonLooks];
+static std::thread       s_builder;
+static std::atomic<bool> s_building{ false };
+static std::atomic<bool> s_cancel{ false };
 
-void BuildBody(int look)
+static void BuildBody(int look)
 {
 	BodySlot& s = s_bodies[look];
 	const bool ok = BuildDemonBody(look, s.body, s_cancel);
@@ -349,7 +221,7 @@ void BuildBody(int look)
 	s_building.store(false, std::memory_order_release);
 }
 
-bool EnsureBody(int look)
+static bool EnsureBody(int look)
 {
 	if (look < 0 || look >= kDemonLooks)
 		return false;
@@ -370,7 +242,7 @@ bool EnsureBody(int look)
 	return false;
 }
 
-void StopBuilder()
+static void StopBuilder()
 {
 	s_cancel.store(true);
 	if (s_builder.joinable())
@@ -410,7 +282,7 @@ struct AttackDef
 	float       maxDur;
 };
 
-constexpr AttackDef kAttacks[Atk_Count] = {
+static constexpr AttackDef kAttacks[Atk_Count] = {
 	{ "overhead claw",
 	  { { 0.38f, 0.00f, 0.35f, 0.75f, -0.15f, 0.55f, 0.35f, 0.05f, -0.25f, 1.0f, Ease_InOut },
 	    { 0.50f, 1.00f, 0.05f, 0.05f, 0.00f, 0.05f, 0.95f, 0.25f, 0.30f, 0.6f, Ease_In },
@@ -450,7 +322,7 @@ struct DemonState
 	float  phaseStart = 0.0f;
 	float  lastEngaged = -100.0f;
 	float  yaw = 0.0f;
-	V3     base;
+	glm::vec3     base;
 	bool   placed = false;
 	float  lift = kLiftDeep;
 	float  dissolve = 1.0f;
@@ -461,10 +333,10 @@ struct DemonState
 	float  clip = kClipRelease;
 	float  fromLift = 0.0f;
 	float  fromDissolve = 0.0f;
-	V3     hand[2];
+	glm::vec3     hand[2];
 	float  curl[2] = { 0.3f, 0.3f };
 	bool   handsSet = false;
-	V3     lookDir = V3{ 0.0f, 1.0f, -0.3f };
+	glm::vec3     lookDir = glm::vec3{ 0.0f, 1.0f, -0.3f };
 	Attack atk;
 	int    lastKind = -1;
 	int    nextSide = 1;
@@ -479,117 +351,118 @@ struct DemonState
 	float  sparks = 0.0f;
 };
 
-DemonState s_d;
+static DemonState s_d;
 
+namespace {
 struct Pose
 {
-	M3 rot[kDemonBones];
-	V3 pos[kDemonBones];
+	glm::mat3 rot[kDemonBones];
+	glm::vec3 pos[kDemonBones];
 };
+}
 
 struct Frame
 {
-	V3    base;
-	M3    yaw;
+	glm::vec3    base;
+	glm::mat3    yaw;
 	float s = 1.0f;
 };
 
-V3 ToWorld(const Frame& fr, V3 m)
+static glm::vec3 ToWorld(const Frame& fr, glm::vec3 m)
 {
-	return fr.base + Apply(fr.yaw, m) * fr.s;
+	return fr.base + (fr.yaw * m) * fr.s;
 }
 
-V3 ToModel(const Frame& fr, V3 w)
+static glm::vec3 ToModel(const Frame& fr, glm::vec3 w)
 {
-	return Apply(Transpose(fr.yaw), (w - fr.base) * (1.0f / fr.s));
+	return (glm::transpose(fr.yaw) * (w - fr.base) * (1.0f / fr.s));
 }
 
-V3 BonePoint(const DemonBody& body, const Pose& ps, int bone, V3 bind)
+static glm::vec3 BonePoint(const DemonBody& body, const Pose& ps, int bone, glm::vec3 bind)
 {
-	return ps.pos[bone] + Apply(ps.rot[bone], bind - Arr(body.bones[bone].head));
+	return ps.pos[bone] + (ps.rot[bone] * bind - glm::make_vec3(body.bones[bone].head));
 }
 
-void Chain(const DemonBody& body, Pose& ps, int bone, const M3& local)
+static void Chain(const DemonBody& body, Pose& ps, int bone, const glm::mat3& local)
 {
 	const int par = body.bones[bone].parent;
-	const V3 off = Arr(body.bones[bone].head) - Arr(body.bones[par].head);
-	ps.rot[bone] = Mul(ps.rot[par], local);
-	ps.pos[bone] = ps.pos[par] + Apply(ps.rot[par], off);
+	const glm::vec3 off = glm::make_vec3(body.bones[bone].head) - glm::make_vec3(body.bones[par].head);
+	ps.rot[bone] = (ps.rot[par] * local);
+	ps.pos[bone] = ps.pos[par] + (ps.rot[par] * off);
 }
 
-void SolveArm(const DemonBody& body, Pose& ps, int side, V3 target, V3 poleHint, float stretch, float wrist, float curl)
+static void SolveArm(const DemonBody& body, Pose& ps, int side, glm::vec3 target, glm::vec3 poleHint, float stretch, float wrist, float curl)
 {
 	const DemonBoneDef* bn = body.bones;
 	const int clav = DemonArmBone(side, DemonArm_Clav);
 	const int upper = DemonArmBone(side, DemonArm_Upper);
 	const int fore = DemonArmBone(side, DemonArm_Fore);
 	const int hand = DemonArmBone(side, DemonArm_Hand);
-	const V3 h0 = Arr(bn[upper].head);
-	const V3 e0 = Arr(bn[fore].head);
-	const V3 k0 = Arr(bn[hand].tail);
-	const float a = Len(e0 - h0) * stretch;
-	const float b = Len(k0 - e0) * stretch;
-	const V3 sh = ps.pos[upper];
-	const V3 d = target - sh;
-	const float raw = Len(d);
-	const V3 dir = raw > 1.0e-5f ? d * (1.0f / raw) : Norm(Apply(ps.rot[clav], e0 - h0));
+	const glm::vec3 h0 = glm::make_vec3(bn[upper].head);
+	const glm::vec3 e0 = glm::make_vec3(bn[fore].head);
+	const glm::vec3 k0 = glm::make_vec3(bn[hand].tail);
+	const float a = glm::length(e0 - h0) * stretch;
+	const float b = glm::length(k0 - e0) * stretch;
+	const glm::vec3 sh = ps.pos[upper];
+	const glm::vec3 d = target - sh;
+	const float raw = glm::length(d);
+	const glm::vec3 dir = raw > 1.0e-5f ? d * (1.0f / raw) : Normalize((ps.rot[clav] * e0 - h0), glm::vec3{ 0.0f, 0.0f, 1.0f });
 	const float dist = std::clamp(raw, std::fabs(a - b) + 1.0e-3f, (a + b) * 0.999f);
 	const float cosA = std::clamp((a * a + dist * dist - b * b) / (2.0f * a * dist), -1.0f, 1.0f);
 	const float sinA = std::sqrt(std::max(0.0f, 1.0f - cosA * cosA));
-	V3 n = poleHint - dir * Dot(poleHint, dir);
-	if (Len(n) < 1.0e-4f)
-		n = Cross(dir, Mk(1.0f, 0.0f, 0.0f));
-	if (Len(n) < 1.0e-4f)
-		n = Cross(dir, Mk(0.0f, 1.0f, 0.0f));
-	n = Norm(n);
-	const V3 elbow = sh + dir * (a * cosA) + n * (a * sinA);
-	const V3 endp = sh + dir * dist;
-	const V3 u1 = Norm(elbow - sh, dir);
-	const V3 f1 = Norm(endp - elbow, dir);
-	const V3 b1 = Norm(Cross(n, dir));
+	glm::vec3 n = poleHint - dir * glm::dot(poleHint, dir);
+	if (glm::length(n) < 1.0e-4f)
+		n = glm::cross(dir, glm::vec3(1.0f, 0.0f, 0.0f));
+	if (glm::length(n) < 1.0e-4f)
+		n = glm::cross(dir, glm::vec3(0.0f, 1.0f, 0.0f));
+	n = Normalize(n, glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 elbow = sh + dir * (a * cosA) + n * (a * sinA);
+	const glm::vec3 endp = sh + dir * dist;
+	const glm::vec3 u1 = Normalize(elbow - sh, dir);
+	const glm::vec3 f1 = Normalize(endp - elbow, dir);
+	const glm::vec3 b1 = Normalize(glm::cross(n, dir), glm::vec3{ 0.0f, 0.0f, 1.0f });
 
-	const V3 bdir = Norm(k0 - h0);
-	const V3 bn0 = Norm((e0 - h0) - bdir * Dot(e0 - h0, bdir));
-	const V3 u0 = Norm(e0 - h0);
-	const V3 f0 = Norm(k0 - e0);
-	const V3 b0 = Norm(Cross(bn0, bdir));
-	const M3 rUp = Mul(FromCols(u1, b1, Cross(u1, b1)), Transpose(FromCols(u0, b0, Cross(u0, b0))));
-	const M3 rFo = Mul(FromCols(f1, b1, Cross(f1, b1)), Transpose(FromCols(f0, b0, Cross(f0, b0))));
+	const glm::vec3 bdir = Normalize(k0 - h0, glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 bn0 = Normalize((e0 - h0) - bdir * glm::dot(e0 - h0, bdir), glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 u0 = Normalize(e0 - h0, glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 f0 = Normalize(k0 - e0, glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 b0 = Normalize(glm::cross(bn0, bdir), glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::mat3 rUp = (glm::mat3(u1, b1, glm::cross(u1, b1)) * glm::transpose(glm::mat3(u0, b0, glm::cross(u0, b0))));
+	const glm::mat3 rFo = (glm::mat3(f1, b1, glm::cross(f1, b1)) * glm::transpose(glm::mat3(f0, b0, glm::cross(f0, b0))));
 
 	ps.rot[upper] = rUp;
 	ps.rot[fore] = rFo;
 	ps.pos[fore] = elbow;
-	ps.rot[hand] = Mul(rFo, AxisAngle(Arr(bn[hand].curlAxis), wrist));
-	ps.pos[hand] = elbow + Apply(rFo, (Arr(bn[hand].head) - e0) * stretch);
+	ps.rot[hand] = (rFo * AxisAngle(glm::make_vec3(bn[hand].curlAxis), wrist));
+	ps.pos[hand] = elbow + (rFo * (glm::make_vec3(bn[hand].head) - e0) * stretch);
 	for (int c = 0; c < 4; ++c)
 	{
 		const int c0 = DemonClawBone(side, c, 0);
 		const int c1 = DemonClawBone(side, c, 1);
 		const float thumb = c == 0 ? 0.6f : 1.0f;
 		const float bend = (0.1f + curl * 0.95f) * thumb + 0.04f * static_cast<float>(c);
-		ps.rot[c0] = Mul(ps.rot[hand], AxisAngle(Arr(bn[c0].curlAxis), bend));
-		ps.pos[c0] = ps.pos[hand] + Apply(ps.rot[hand], (Arr(bn[c0].head) - Arr(bn[hand].head)) * stretch);
-		ps.rot[c1] = Mul(ps.rot[c0], AxisAngle(Arr(bn[c1].curlAxis), 0.1f + curl * 0.85f));
-		ps.pos[c1] = ps.pos[c0] + Apply(ps.rot[c0], Arr(bn[c1].head) - Arr(bn[c0].head));
+		ps.rot[c0] = (ps.rot[hand] * AxisAngle(glm::make_vec3(bn[c0].curlAxis), bend));
+		ps.pos[c0] = ps.pos[hand] + (ps.rot[hand] * (glm::make_vec3(bn[c0].head) - glm::make_vec3(bn[hand].head)) * stretch);
+		ps.rot[c1] = (ps.rot[c0] * AxisAngle(glm::make_vec3(bn[c1].curlAxis), 0.1f + curl * 0.85f));
+		ps.pos[c1] = ps.pos[c0] + (ps.rot[c0] * glm::make_vec3(bn[c1].head) - glm::make_vec3(bn[c0].head));
 	}
 }
 
-void Skin(const DemonBody& body, const Pose& ps, const Frame& fr, std::vector<MeshVertex>& out)
+static void Skin(const DemonBody& body, const Pose& ps, const Frame& fr, std::vector<MeshVertex>& out)
 {
 	struct BoneMat
 	{
-		M3 r;
-		M3 a;
-		V3 c;
+		glm::mat3 r;
+		glm::mat3 a;
+		glm::vec3 c;
 	};
 	BoneMat bm[kDemonBones];
 	for (int i = 0; i < kDemonBones; ++i)
 	{
-		const M3 rw = Mul(fr.yaw, ps.rot[i]);
+		const glm::mat3 rw = (fr.yaw * ps.rot[i]);
 		bm[i].r = rw;
-		for (int k = 0; k < 9; ++k)
-			bm[i].a.m[k] = rw.m[k] * fr.s;
-		bm[i].c = fr.base + Apply(fr.yaw, ps.pos[i] - Apply(ps.rot[i], Arr(body.bones[i].head))) * fr.s;
+		bm[i].a = rw * fr.s;
+		bm[i].c = fr.base + (fr.yaw * ps.pos[i] - (ps.rot[i] * glm::make_vec3(body.bones[i].head))) * fr.s;
 	}
 	const std::vector<eqg::Vertex>& src = body.model.vertices;
 	const size_t n = src.size();
@@ -602,19 +475,19 @@ void Skin(const DemonBody& body, const Pose& ps, const Frame& fr, std::vector<Me
 	for (size_t v = 0; v < n; ++v)
 	{
 		const eqg::Vertex& sv = src[v];
-		const V3 p = Mk(sv.px, sv.py, sv.pz);
-		const V3 nn = Mk(sv.nx, sv.ny, sv.nz);
-		V3 P, N;
+		const glm::vec3 p = glm::vec3(sv.px, sv.py, sv.pz);
+		const glm::vec3 nn = glm::vec3(sv.nx, sv.ny, sv.nz);
+		glm::vec3 P, N;
 		for (int j = 0; j < 4; ++j)
 		{
 			const float w = body.boneW[v * 4 + j];
 			if (w <= 0.0f)
 				continue;
 			const BoneMat& b = bm[std::min<int>(body.boneIdx[v * 4 + j], kDemonBones - 1)];
-			P = P + (Apply(b.a, p) + b.c) * w;
-			N = N + Apply(b.r, nn) * w;
+			P = P + ((b.a * p) + b.c) * w;
+			N = N + (b.r * nn) * w;
 		}
-		N = Norm(N);
+		N = Normalize(N, glm::vec3{ 0.0f, 0.0f, 1.0f });
 		MeshVertex& d = out[v];
 		d.px = P.x;
 		d.py = P.y;
@@ -637,7 +510,7 @@ struct Palette
 	bool  fire;
 };
 
-Palette PaletteFor(const DemonLook& lk)
+static Palette PaletteFor(const DemonLook& lk)
 {
 	Palette p{};
 	for (int c = 0; c < 3; ++c)
@@ -652,25 +525,25 @@ Palette PaletteFor(const DemonLook& lk)
 	return p;
 }
 
-void ClassParticle(const Palette& lk, V3 at, V3 push, float sz, float now, std::vector<Particle>& out)
+static void ClassParticle(const Palette& lk, glm::vec3 at, glm::vec3 push, float sz, float now, std::vector<Particle>& out)
 {
 	Particle p;
-	Store(at, p.pos);
+	CopyToArray(at, p.pos);
 	p.birth = now;
-	p.rot = Range(0.0f, kTau);
+	p.rot = s_rng.Range(0.0f, kTau);
 	switch (lk.style)
 	{
 	case DemonStyle_Embers:
 		p.kind = Particle_Ember;
 		p.flags = ParticleFlag_Additive | ParticleFlag_Streak;
-		p.vel[0] = push.x + Range(-0.8f, 0.8f) * sz;
-		p.vel[1] = push.y + Range(-0.8f, 0.8f) * sz;
-		p.vel[2] = push.z + Range(1.5f, 3.5f) * sz;
+		p.vel[0] = push.x + s_rng.Range(-0.8f, 0.8f) * sz;
+		p.vel[1] = push.y + s_rng.Range(-0.8f, 0.8f) * sz;
+		p.vel[2] = push.z + s_rng.Range(1.5f, 3.5f) * sz;
 		p.gravity = -1.2f;
 		p.drag = 0.6f;
-		p.size = Range(0.05f, 0.11f) * sz;
+		p.size = s_rng.Range(0.05f, 0.11f) * sz;
 		p.sizeEnd = p.size * 0.4f;
-		p.life = Range(0.7f, 1.5f);
+		p.life = s_rng.Range(0.7f, 1.5f);
 		std::copy(lk.hot, lk.hot + 3, p.rgba);
 		p.rgba[3] = 1.0f;
 		std::copy(lk.glow, lk.glow + 3, p.rgbaEnd);
@@ -679,31 +552,31 @@ void ClassParticle(const Palette& lk, V3 at, V3 push, float sz, float now, std::
 	case DemonStyle_Wisps:
 		p.kind = Particle_Wisp;
 		p.flags = ParticleFlag_Additive;
-		p.vel[0] = push.x + Range(-0.4f, 0.4f) * sz;
-		p.vel[1] = push.y + Range(-0.4f, 0.4f) * sz;
-		p.vel[2] = push.z + Range(0.8f, 1.8f) * sz;
+		p.vel[0] = push.x + s_rng.Range(-0.4f, 0.4f) * sz;
+		p.vel[1] = push.y + s_rng.Range(-0.4f, 0.4f) * sz;
+		p.vel[2] = push.z + s_rng.Range(0.8f, 1.8f) * sz;
 		p.drag = 0.4f;
-		p.size = Range(0.3f, 0.6f) * sz;
-		p.sizeEnd = Range(0.7f, 1.1f) * sz;
-		p.rotVel = Range(-1.5f, 1.5f);
-		p.life = Range(0.9f, 1.6f);
+		p.size = s_rng.Range(0.3f, 0.6f) * sz;
+		p.sizeEnd = s_rng.Range(0.7f, 1.1f) * sz;
+		p.rotVel = s_rng.Range(-1.5f, 1.5f);
+		p.life = s_rng.Range(0.9f, 1.6f);
 		std::copy(lk.glow, lk.glow + 3, p.rgba);
 		p.rgba[3] = 0.55f;
 		std::copy(lk.cool, lk.cool + 3, p.rgbaEnd);
 		p.rgbaEnd[3] = 0.0f;
 		break;
 	case DemonStyle_Frost:
-		p.kind = Rand() < 0.25f ? Particle_Shard : Particle_Spark;
+		p.kind = s_rng.Next() < 0.25f ? Particle_Shard : Particle_Spark;
 		p.flags = ParticleFlag_Additive;
-		p.vel[0] = push.x + Range(-0.6f, 0.6f) * sz;
-		p.vel[1] = push.y + Range(-0.6f, 0.6f) * sz;
-		p.vel[2] = push.z + Range(-0.3f, 0.9f) * sz;
+		p.vel[0] = push.x + s_rng.Range(-0.6f, 0.6f) * sz;
+		p.vel[1] = push.y + s_rng.Range(-0.6f, 0.6f) * sz;
+		p.vel[2] = push.z + s_rng.Range(-0.3f, 0.9f) * sz;
 		p.gravity = 1.5f;
 		p.drag = 1.0f;
-		p.size = Range(0.04f, 0.09f) * sz;
+		p.size = s_rng.Range(0.04f, 0.09f) * sz;
 		p.sizeEnd = p.size * 0.2f;
-		p.rotVel = Range(-4.0f, 4.0f);
-		p.life = Range(0.6f, 1.2f);
+		p.rotVel = s_rng.Range(-4.0f, 4.0f);
+		p.life = s_rng.Range(0.6f, 1.2f);
 		std::copy(lk.hot, lk.hot + 3, p.rgba);
 		p.rgba[3] = 1.0f;
 		std::copy(lk.glow, lk.glow + 3, p.rgbaEnd);
@@ -712,15 +585,15 @@ void ClassParticle(const Palette& lk, V3 at, V3 push, float sz, float now, std::
 	case DemonStyle_Shadow:
 		p.kind = Particle_Smoke;
 		p.flags = 0;
-		p.vel[0] = push.x * 0.5f + Range(-0.3f, 0.3f) * sz;
-		p.vel[1] = push.y * 0.5f + Range(-0.3f, 0.3f) * sz;
-		p.vel[2] = push.z * 0.5f + Range(0.4f, 1.1f) * sz;
+		p.vel[0] = push.x * 0.5f + s_rng.Range(-0.3f, 0.3f) * sz;
+		p.vel[1] = push.y * 0.5f + s_rng.Range(-0.3f, 0.3f) * sz;
+		p.vel[2] = push.z * 0.5f + s_rng.Range(0.4f, 1.1f) * sz;
 		p.gravity = -0.2f;
 		p.drag = 0.7f;
-		p.size = Range(0.5f, 0.9f) * sz;
-		p.sizeEnd = Range(1.4f, 2.2f) * sz;
-		p.rotVel = Range(-0.6f, 0.6f);
-		p.life = Range(1.2f, 2.0f);
+		p.size = s_rng.Range(0.5f, 0.9f) * sz;
+		p.sizeEnd = s_rng.Range(1.4f, 2.2f) * sz;
+		p.rotVel = s_rng.Range(-0.6f, 0.6f);
+		p.life = s_rng.Range(1.2f, 2.0f);
 		for (int c = 0; c < 3; ++c)
 			p.rgba[c] = lk.cool[c] * 0.35f;
 		p.rgba[3] = 0.5f;
@@ -731,15 +604,15 @@ void ClassParticle(const Palette& lk, V3 at, V3 push, float sz, float now, std::
 	{
 		p.kind = Particle_Spark;
 		p.flags = ParticleFlag_Additive | ParticleFlag_Streak;
-		const float a = Range(0.0f, kTau), e = Range(-0.3f, 1.2f), sp = Range(1.5f, 3.5f) * sz;
+		const float a = s_rng.Range(0.0f, kTau), e = s_rng.Range(-0.3f, 1.2f), sp = s_rng.Range(1.5f, 3.5f) * sz;
 		p.vel[0] = push.x + std::cos(a) * std::cos(e) * sp;
 		p.vel[1] = push.y + std::sin(a) * std::cos(e) * sp;
 		p.vel[2] = push.z + std::sin(e) * sp;
 		p.gravity = 5.0f;
 		p.drag = 1.0f;
-		p.size = Range(0.03f, 0.06f) * sz;
+		p.size = s_rng.Range(0.03f, 0.06f) * sz;
 		p.sizeEnd = p.size * 0.5f;
-		p.life = Range(0.4f, 0.8f);
+		p.life = s_rng.Range(0.4f, 0.8f);
 		for (int c = 0; c < 3; ++c)
 			p.rgba[c] = std::min(1.0f, lk.hot[c] + 0.2f);
 		p.rgba[3] = 1.0f;
@@ -751,20 +624,20 @@ void ClassParticle(const Palette& lk, V3 at, V3 push, float sz, float now, std::
 	out.push_back(p);
 }
 
-void Spark(const Palette& lk, V3 at, V3 dir, float speed, float groundZ, float sz, float now, std::vector<Particle>& out)
+static void Spark(const Palette& lk, glm::vec3 at, glm::vec3 dir, float speed, float groundZ, float sz, float now, std::vector<Particle>& out)
 {
 	Particle p;
-	Store(at, p.pos);
-	p.vel[0] = (dir.x + Range(-0.55f, 0.55f)) * speed;
-	p.vel[1] = (dir.y + Range(-0.55f, 0.55f)) * speed;
-	p.vel[2] = (dir.z + Range(-0.55f, 0.55f)) * speed + Range(0.5f, 3.0f) * sz;
+	CopyToArray(at, p.pos);
+	p.vel[0] = (dir.x + s_rng.Range(-0.55f, 0.55f)) * speed;
+	p.vel[1] = (dir.y + s_rng.Range(-0.55f, 0.55f)) * speed;
+	p.vel[2] = (dir.z + s_rng.Range(-0.55f, 0.55f)) * speed + s_rng.Range(0.5f, 3.0f) * sz;
 	p.gravity = 24.0f * sz;
 	p.drag = 0.9f;
 	p.bounce = 0.4f;
 	p.groundZ = groundZ;
-	p.size = Range(0.04f, 0.08f) * sz;
+	p.size = s_rng.Range(0.04f, 0.08f) * sz;
 	p.sizeEnd = p.size * 0.4f;
-	p.life = Range(0.35f, 0.8f);
+	p.life = s_rng.Range(0.35f, 0.8f);
 	p.birth = now;
 	for (int c = 0; c < 3; ++c)
 		p.rgba[c] = 0.55f + 0.45f * lk.hot[c];
@@ -776,15 +649,15 @@ void Spark(const Palette& lk, V3 at, V3 dir, float speed, float groundZ, float s
 	out.push_back(p);
 }
 
-void Flash(const Palette& lk, V3 at, float size, float life, float now, std::vector<Particle>& out)
+static void Flash(const Palette& lk, glm::vec3 at, float size, float life, float now, std::vector<Particle>& out)
 {
 	Particle p;
-	Store(at, p.pos);
+	CopyToArray(at, p.pos);
 	p.size = size;
 	p.sizeEnd = size * 2.2f;
 	p.life = life;
 	p.birth = now;
-	p.rot = Range(0.0f, kTau);
+	p.rot = s_rng.Range(0.0f, kTau);
 	for (int c = 0; c < 3; ++c)
 		p.rgba[c] = 0.5f + 0.5f * lk.glow[c];
 	p.rgba[3] = 0.9f;
@@ -795,26 +668,26 @@ void Flash(const Palette& lk, V3 at, float size, float life, float now, std::vec
 	out.push_back(p);
 }
 
-void GroundShock(const Palette& lk, V3 center, float ground, float radius, float sz, float density, float now,
+static void GroundShock(const Palette& lk, glm::vec3 center, float ground, float radius, float sz, float density, float now,
 	std::vector<Particle>& out)
 {
 	const int dust = static_cast<int>(36 * density);
 	for (int i = 0; i < dust; ++i)
 	{
-		const float a = (static_cast<float>(i) + Range(0.0f, 0.8f)) / static_cast<float>(std::max(dust, 1)) * kTau;
+		const float a = (static_cast<float>(i) + s_rng.Range(0.0f, 0.8f)) / static_cast<float>(std::max(dust, 1)) * kTau;
 		Particle p;
 		p.pos[0] = center.x + std::cos(a) * radius * 0.15f;
 		p.pos[1] = center.y + std::sin(a) * radius * 0.15f;
 		p.pos[2] = ground + 0.2f;
-		const float sp = Range(2.2f, 3.4f) * radius;
+		const float sp = s_rng.Range(2.2f, 3.4f) * radius;
 		p.vel[0] = std::cos(a) * sp;
 		p.vel[1] = std::sin(a) * sp;
-		p.vel[2] = Range(0.2f, 0.8f) * sz;
+		p.vel[2] = s_rng.Range(0.2f, 0.8f) * sz;
 		p.drag = 1.6f;
-		p.size = Range(0.5f, 0.8f) * sz;
-		p.sizeEnd = Range(2.0f, 3.0f) * sz;
-		p.rotVel = Range(-0.6f, 0.6f);
-		p.life = Range(1.0f, 1.6f);
+		p.size = s_rng.Range(0.5f, 0.8f) * sz;
+		p.sizeEnd = s_rng.Range(2.0f, 3.0f) * sz;
+		p.rotVel = s_rng.Range(-0.6f, 0.6f);
+		p.life = s_rng.Range(1.0f, 1.6f);
 		p.birth = now;
 		p.groundZ = ground;
 		p.rgba[0] = 0.55f;
@@ -829,28 +702,28 @@ void GroundShock(const Palette& lk, V3 center, float ground, float radius, float
 	const int ring = static_cast<int>(18 * density);
 	for (int i = 0; i < ring; ++i)
 	{
-		const float a = Range(0.0f, kTau);
-		Spark(lk, Mk(center.x, center.y, ground + 0.4f), Mk(std::cos(a), std::sin(a), 0.1f), Range(2.5f, 4.0f) * radius,
+		const float a = s_rng.Range(0.0f, kTau);
+		Spark(lk, glm::vec3(center.x, center.y, ground + 0.4f), glm::vec3(std::cos(a), std::sin(a), 0.1f), s_rng.Range(2.5f, 4.0f) * radius,
 			ground, sz, now, out);
 	}
 }
 
-void Impact(const Palette& lk, V3 at, V3 dir, float ground, float tR, float sz, float density, float now,
+static void Impact(const Palette& lk, glm::vec3 at, glm::vec3 dir, float ground, float tR, float sz, float density, float now,
 	std::vector<Particle>& out)
 {
 	const int sparks = static_cast<int>(22 * density);
 	for (int i = 0; i < sparks; ++i)
-		Spark(lk, at, Mk(dir.x, dir.y, dir.z + 0.15f), Range(7.0f, 15.0f) * sz, ground, sz, now, out);
+		Spark(lk, at, glm::vec3(dir.x, dir.y, dir.z + 0.15f), s_rng.Range(7.0f, 15.0f) * sz, ground, sz, now, out);
 	const int bits = static_cast<int>(12 * density);
 	for (int i = 0; i < bits; ++i)
-		ClassParticle(lk, at, dir * (Range(2.0f, 5.0f) * sz), sz, now, out);
+		ClassParticle(lk, at, dir * (s_rng.Range(2.0f, 5.0f) * sz), sz, now, out);
 	Flash(lk, at, tR * 0.7f, 0.18f, now, out);
 	s_d.flashAt = now;
 }
 
 struct TrailPt
 {
-	V3    p;
+	glm::vec3    p;
 	float t = 0.0f;
 };
 
@@ -862,12 +735,12 @@ struct Trail
 	float                width = 0.5f;
 };
 
-Trail s_trails[8];
+static Trail s_trails[8];
 
 struct Wave
 {
-	V3    from;
-	V3    to;
+	glm::vec3    from;
+	glm::vec3    to;
 	float ground = 0.0f;
 	float start = 0.0f;
 	float dur = 0.2f;
@@ -876,24 +749,24 @@ struct Wave
 	float sz = 1.0f;
 };
 
-std::vector<Wave> s_waves;
+static std::vector<Wave> s_waves;
 
-void PushSeg(V3 a, V3 b, float width, const float rgb[3], float alpha, std::vector<FxInstance>& out)
+static void PushSeg(glm::vec3 a, glm::vec3 b, float width, const float rgb[3], float alpha, std::vector<FxInstance>& out)
 {
 	FxInstance ix = {};
 	ix.form = FxForm_Segment;
 	ix.segments = 1;
 	ix.speed = 1.0f;
 	ix.flags = FxFlag_Additive;
-	Store(a, ix.pos);
-	Store(b, ix.pos2);
+	CopyToArray(a, ix.pos);
+	CopyToArray(b, ix.pos2);
 	ix.width = width;
 	std::copy(rgb, rgb + 3, ix.rgba);
 	ix.rgba[3] = alpha;
 	out.push_back(ix);
 }
 
-void EmitTrails(float now, std::vector<FxInstance>& out)
+static void EmitTrails(float now, std::vector<FxInstance>& out)
 {
 	for (Trail& tr : s_trails)
 	{
@@ -907,7 +780,7 @@ void EmitTrails(float now, std::vector<FxInstance>& out)
 		{
 			const TrailPt& a = tr.pts[i];
 			const TrailPt& b = tr.pts[i + 1];
-			if (Len(b.p - a.p) < 1.0e-4f)
+			if (glm::length(b.p - a.p) < 1.0e-4f)
 				continue;
 			const float age = now - 0.5f * (a.t + b.t);
 			const float fade = 1.0f - Smooth01(age / kTrailLife);
@@ -921,13 +794,13 @@ void EmitTrails(float now, std::vector<FxInstance>& out)
 	}
 }
 
-void EmitWaves(const Palette& lk, float now, float density, std::vector<FxInstance>& out, std::vector<Particle>& spawn)
+static void EmitWaves(const Palette& lk, float now, float density, std::vector<FxInstance>& out, std::vector<Particle>& spawn)
 {
 	for (size_t w = 0; w < s_waves.size();)
 	{
 		const Wave& wv = s_waves[w];
 		const float p = (now - wv.start) / std::max(wv.dur, 0.01f);
-		const V3 dir = Norm(wv.to - wv.from, Mk(0.0f, 1.0f, 0.0f));
+		const glm::vec3 dir = Normalize(wv.to - wv.from, glm::vec3(0.0f, 1.0f, 0.0f));
 		if (p >= 1.0f)
 		{
 			Impact(lk, wv.to, dir, wv.ground, wv.tR, wv.sz, density, now, spawn);
@@ -937,15 +810,15 @@ void EmitWaves(const Palette& lk, float now, float density, std::vector<FxInstan
 		++w;
 		if (p < 0.0f || out.size() + 32 > kMaxInstances)
 			continue;
-		const V3 c = Lerp(wv.from, wv.to, p);
-		const V3 side = Norm(Mk(dir.y, -dir.x, 0.0f), Mk(1.0f, 0.0f, 0.0f));
-		const V3 up = Norm(Cross(side, dir));
+		const glm::vec3 c = Lerp(wv.from, wv.to, p);
+		const glm::vec3 side = Normalize(glm::vec3(dir.y, -dir.x, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		const glm::vec3 up = Normalize(glm::cross(side, dir), glm::vec3{ 0.0f, 0.0f, 1.0f });
 		const float r = wv.width * (2.5f + 1.5f * p);
-		V3 prev;
+		glm::vec3 prev;
 		for (int i = 0; i <= 12; ++i)
 		{
 			const float th = (static_cast<float>(i) / 12.0f * 2.0f - 1.0f) * 1.2f;
-			const V3 q = c + side * (std::sin(th) * r) + up * (std::sin(th * 0.5f) * r * 0.25f)
+			const glm::vec3 q = c + side * (std::sin(th) * r) + up * (std::sin(th * 0.5f) * r * 0.25f)
 				- dir * ((1.0f - std::cos(th)) * r * 0.45f);
 			if (i > 0)
 			{
@@ -958,31 +831,33 @@ void EmitWaves(const Palette& lk, float now, float density, std::vector<FxInstan
 	}
 }
 
+namespace {
 struct FrameDraw
 {
 	std::vector<MeshVertex> verts;
 	MeshDraw                draw;
 	int                     look = -1;
 };
+}
 
-std::mutex  s_frameMutex;
-FrameDraw   s_frame;
-FrameDraw   s_build;
+static std::mutex  s_frameMutex;
+static FrameDraw   s_frame;
+static FrameDraw   s_build;
 
-std::mutex  s_statusMutex;
-std::string s_status = "inner demon dormant";
-int         s_statusKey = -1;
+static std::mutex  s_statusMutex;
+static std::string s_status = "inner demon dormant";
+static int         s_statusKey = -1;
 
-float s_lastPulse = -1.0f;
-float s_testUntil = -1.0f;
+static float s_lastPulse = -1.0f;
+static float s_testUntil = -1.0f;
 
-void Publish()
+static void Publish()
 {
 	std::scoped_lock lock(s_frameMutex);
 	std::swap(s_frame, s_build);
 }
 
-const char* PhaseName(int phase)
+static const char* PhaseName(int phase)
 {
 	switch (phase)
 	{
@@ -993,7 +868,7 @@ const char* PhaseName(int phase)
 	}
 }
 
-void UpdateStatus(int wantLook)
+static void UpdateStatus(int wantLook)
 {
 	const int look = s_d.phase != Phase_Dormant ? s_d.look : wantLook;
 	const int st = (look >= 0 && look < kDemonLooks) ? s_bodies[look].state.load(std::memory_order_acquire) : Build_Idle;
@@ -1036,7 +911,7 @@ void UpdateStatus(int wantLook)
 	s_status = std::move(text);
 }
 
-void ResetState()
+static void ResetState()
 {
 	s_d.phase = Phase_Dormant;
 	s_d.atk = Attack{};
@@ -1046,7 +921,7 @@ void ResetState()
 	s_waves.clear();
 }
 
-void BeginRelease(int look, float yaw, float now)
+static void BeginRelease(int look, float yaw, float now)
 {
 	s_d.phase = Phase_Release;
 	s_d.phaseStart = now;
@@ -1065,10 +940,10 @@ void BeginRelease(int look, float yaw, float now)
 	s_d.heaveDust = false;
 	s_d.roared = false;
 	s_d.handsSet = false;
-	s_d.lookDir = Mk(0.0f, 1.0f, -0.3f);
+	s_d.lookDir = glm::vec3(0.0f, 1.0f, -0.3f);
 }
 
-void BeginRecall(float now)
+static void BeginRecall(float now)
 {
 	s_d.phase = Phase_Recall;
 	s_d.phaseStart = now;
@@ -1078,22 +953,22 @@ void BeginRecall(float now)
 	s_d.roared = false;
 }
 
-void StartAttack(float now)
+static void StartAttack(float now)
 {
-	int kind = std::min(static_cast<int>(Rand() * static_cast<float>(Atk_Count)), Atk_Count - 1);
+	int kind = std::min(static_cast<int>(s_rng.Next() * static_cast<float>(Atk_Count)), Atk_Count - 1);
 	if (kind == s_d.lastKind)
-		kind = (kind + 1 + static_cast<int>(Rand() * 2.0f)) % Atk_Count;
+		kind = (kind + 1 + static_cast<int>(s_rng.Next() * 2.0f)) % Atk_Count;
 	const AttackDef& def = kAttacks[kind];
 	s_d.lastKind = kind;
 	s_d.atk.kind = kind;
 	s_d.atk.side = s_d.nextSide;
 	s_d.nextSide ^= 1;
 	s_d.atk.start = now;
-	s_d.atk.dur = Range(def.minDur, def.maxDur);
+	s_d.atk.dur = s_rng.Range(def.minDur, def.maxDur);
 	s_d.atk.hit = false;
 }
 
-float EaseBy(int ease, float x)
+static float EaseBy(int ease, float x)
 {
 	switch (ease)
 	{
@@ -1103,7 +978,7 @@ float EaseBy(int ease, float x)
 	}
 }
 
-V3 CatRom(V3 p0, V3 p1, V3 p2, V3 p3, float t)
+static glm::vec3 CatRom(glm::vec3 p0, glm::vec3 p1, glm::vec3 p2, glm::vec3 p3, float t)
 {
 	const float t2 = t * t, t3 = t2 * t;
 	return (p1 * 2.0f + (p2 - p0) * t + (p0 * 2.0f - p1 * 5.0f + p2 * 4.0f - p3) * t2
@@ -1120,7 +995,7 @@ struct KeyScalars
 	float pole = 0.0f;
 };
 
-void KeySegment(const AttackDef& def, float u, int& seg, float& e)
+static void KeySegment(const AttackDef& def, float u, int& seg, float& e)
 {
 	const float tt[5] = { 0.0f, def.key[0].t, def.key[1].t, def.key[2].t, 1.0f };
 	seg = 0;
@@ -1131,7 +1006,7 @@ void KeySegment(const AttackDef& def, float u, int& seg, float& e)
 	e = EaseBy(seg < 3 ? def.key[seg].ease : Ease_InOut, local);
 }
 
-KeyScalars KeyValues(const AttackDef& def, int seg, float e, float idleCurl)
+static KeyScalars KeyValues(const AttackDef& def, int seg, float e, float idleCurl)
 {
 	KeyScalars v[5];
 	v[0].curl = idleCurl;
@@ -1158,10 +1033,10 @@ KeyScalars KeyValues(const AttackDef& def, int seg, float e, float idleCurl)
 	return r;
 }
 
-V3 KeyPosition(const AttackDef& def, int seg, float e, V3 idle, V3 sh, V3 aim, V3 lat, V3 fwd, float armLen)
+static glm::vec3 KeyPosition(const AttackDef& def, int seg, float e, glm::vec3 idle, glm::vec3 sh, glm::vec3 aim, glm::vec3 lat, glm::vec3 fwd, float armLen)
 {
-	const V3 up = Mk(0.0f, 0.0f, 1.0f);
-	V3 p[5];
+	const glm::vec3 up = glm::vec3(0.0f, 0.0f, 1.0f);
+	glm::vec3 p[5];
 	p[0] = idle;
 	p[4] = idle;
 	for (int i = 0; i < 3; ++i)
@@ -1174,7 +1049,7 @@ V3 KeyPosition(const AttackDef& def, int seg, float e, V3 idle, V3 sh, V3 aim, V
 
 struct Pillar
 {
-	V3    at;
+	glm::vec3    at;
 	float top = 40.0f;
 	float start = 0.0f;
 	float width = 1.0f;
@@ -1182,48 +1057,48 @@ struct Pillar
 	float hot[3] = { 1, 1, 1 };
 };
 
-std::vector<Pillar>       s_pillars;
-std::vector<Particle>     s_spawn;
-std::vector<BoneChain>    s_wingChains;
+static std::vector<Pillar>       s_pillars;
+static std::vector<Particle>     s_spawn;
+static std::vector<BoneChain>    s_wingChains;
 
-float WrapAngle(float a)
+static float WrapAngle(float a)
 {
 	return std::remainder(a, kTau);
 }
 
-float YawToward(V3 from, V3 to)
+static float YawToward(glm::vec3 from, glm::vec3 to)
 {
-	const V3 d = to - from;
+	const glm::vec3 d = to - from;
 	if (d.x * d.x + d.y * d.y < 1.0e-6f)
 		return s_d.yaw;
 	return std::atan2(-d.x, d.y);
 }
 
-V3 Up()
+static glm::vec3 Up()
 {
-	return Mk(0.0f, 0.0f, 1.0f);
+	return glm::vec3(0.0f, 0.0f, 1.0f);
 }
 
-V3 HammerBind(const DemonBody& body)
+static glm::vec3 HammerBind(const DemonBody& body)
 {
 	const DemonBoneDef* bn = body.bones;
 	const int fore = DemonArmBone(1, DemonArm_Fore);
 	const int hand = DemonArmBone(1, DemonArm_Hand);
-	const V3 wr = Arr(bn[fore].tail);
-	const V3 kn = Arr(bn[hand].tail);
-	const V3 hd = Norm(kn - wr);
-	const V3 lat = Norm(Cross(hd, Up()));
-	const V3 palm = Norm(Cross(hd, lat));
-	const V3 grip = (wr + kn) * 0.5f + palm * 0.045f;
-	return grip + Norm(lat * -1.0f + hd * 0.15f) * 0.62f;
+	const glm::vec3 wr = glm::make_vec3(bn[fore].tail);
+	const glm::vec3 kn = glm::make_vec3(bn[hand].tail);
+	const glm::vec3 hd = Normalize(kn - wr, glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 lat = Normalize(glm::cross(hd, Up()), glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 palm = Normalize(glm::cross(hd, lat), glm::vec3{ 0.0f, 0.0f, 1.0f });
+	const glm::vec3 grip = (wr + kn) * 0.5f + palm * 0.045f;
+	return grip + Normalize(lat * -1.0f + hd * 0.15f, glm::vec3{ 0.0f, 0.0f, 1.0f }) * 0.62f;
 }
 
-V3 ClawTipBind(const DemonBody& body, int side, int claw)
+static glm::vec3 ClawTipBind(const DemonBody& body, int side, int claw)
 {
-	return Arr(body.bones[DemonClawBone(side, claw, 1)].tail);
+	return glm::make_vec3(body.bones[DemonClawBone(side, claw, 1)].tail);
 }
 
-void PushPillars(float now, std::vector<FxInstance>& out)
+static void PushPillars(float now, std::vector<FxInstance>& out)
 {
 	for (size_t i = 0; i < s_pillars.size();)
 	{
@@ -1238,23 +1113,23 @@ void PushPillars(float now, std::vector<FxInstance>& out)
 		if (out.size() + 4 > kMaxInstances)
 			continue;
 		const float a = age < 0.08f ? age / 0.08f : std::max(0.0f, 1.0f - (age - 0.08f) / 0.82f);
-		const V3 top = p.at + Up() * p.top;
+		const glm::vec3 top = p.at + Up() * p.top;
 		PushSeg(top, p.at, p.width * (1.0f + age * 1.5f), p.rgb, 0.45f * a, out);
 		PushSeg(top, p.at, p.width * 0.25f, p.hot, a, out);
 	}
 }
 
-void PushHalo(V3 center, V3 side, float radius, const Palette& pal, float alpha, float now, std::vector<FxInstance>& out)
+static void PushHalo(glm::vec3 center, glm::vec3 side, float radius, const Palette& pal, float alpha, float now, std::vector<FxInstance>& out)
 {
 	constexpr int kSegs = 40;
 	if (out.size() + kSegs * 2 + 16 > kMaxInstances || alpha <= 0.01f)
 		return;
-	const V3 up = Up();
-	V3 prev = center + side * radius;
+	const glm::vec3 up = Up();
+	glm::vec3 prev = center + side * radius;
 	for (int i = 1; i <= kSegs; ++i)
 	{
 		const float a = static_cast<float>(i) / static_cast<float>(kSegs) * kTau;
-		const V3 cur = center + side * (std::cos(a) * radius) + up * (std::sin(a) * radius);
+		const glm::vec3 cur = center + side * (std::cos(a) * radius) + up * (std::sin(a) * radius);
 		PushSeg(prev, cur, radius * 0.16f, pal.glow, 0.35f * alpha, out);
 		PushSeg(prev, cur, radius * 0.045f, pal.hot, alpha, out);
 		prev = cur;
@@ -1263,23 +1138,23 @@ void PushHalo(V3 center, V3 side, float radius, const Palette& pal, float alpha,
 	{
 		const float a = static_cast<float>(r) / 8.0f * kTau + now * 0.25f;
 		const float flick = 0.55f + 0.45f * std::sin(now * 5.0f + static_cast<float>(r) * 1.7f);
-		const V3 dir = side * std::cos(a) + up * std::sin(a);
+		const glm::vec3 dir = side * std::cos(a) + up * std::sin(a);
 		PushSeg(center + dir * (radius * 1.08f), center + dir * (radius * (1.55f + 0.25f * flick)), radius * 0.05f, pal.hot,
 			0.45f * alpha * flick, out);
 	}
 }
 
-void Wisp(const Palette& pal, V3 from, V3 to, float sz, float now)
+static void Wisp(const Palette& pal, glm::vec3 from, glm::vec3 to, float sz, float now)
 {
 	Particle p;
-	Store(from, p.pos);
-	p.life = Range(0.5f, 0.9f);
-	const V3 v = (to - from) * (1.0f / p.life);
-	Store(v + Mk(Range(-0.5f, 0.5f), Range(-0.5f, 0.5f), Range(-0.5f, 0.5f)) * sz, p.vel);
-	p.size = Range(0.25f, 0.5f) * sz;
+	CopyToArray(from, p.pos);
+	p.life = s_rng.Range(0.5f, 0.9f);
+	const glm::vec3 v = (to - from) * (1.0f / p.life);
+	CopyToArray(v + glm::vec3(s_rng.Range(-0.5f, 0.5f), s_rng.Range(-0.5f, 0.5f), s_rng.Range(-0.5f, 0.5f)) * sz, p.vel);
+	p.size = s_rng.Range(0.25f, 0.5f) * sz;
 	p.sizeEnd = p.size * 0.3f;
-	p.rot = Range(0.0f, kTau);
-	p.rotVel = Range(-3.0f, 3.0f);
+	p.rot = s_rng.Range(0.0f, kTau);
+	p.rotVel = s_rng.Range(-3.0f, 3.0f);
 	p.birth = now;
 	std::copy(pal.hot, pal.hot + 3, p.rgba);
 	p.rgba[3] = 0.8f;
@@ -1290,12 +1165,12 @@ void Wisp(const Palette& pal, V3 from, V3 to, float sz, float now)
 	s_spawn.push_back(p);
 }
 
-void SubmitVolumeAt(V3 at, float radius, float height, const Palette& pal, bool fire, float intensity, float seed)
+static void SubmitVolumeAt(glm::vec3 at, float radius, float height, const Palette& pal, bool fire, float intensity, float seed)
 {
 	if (intensity <= 0.02f || !RealFormsFireAvailable())
 		return;
 	VolumeDesc d;
-	Store(at, d.pos);
+	CopyToArray(at, d.pos);
 	d.radius = radius;
 	d.height = height;
 	d.intensity = intensity;
@@ -1308,54 +1183,54 @@ void SubmitVolumeAt(V3 at, float radius, float height, const Palette& pal, bool 
 	SubmitVolume(d);
 }
 
-void PoseBody(const DemonBody& body, Pose& ps, float lean, float twist, float headPitch, float headYaw, float jaw)
+static void PoseBody(const DemonBody& body, Pose& ps, float lean, float twist, float headPitch, float headYaw, float jaw)
 {
 	for (int i = 0; i < kDemonBones; ++i)
 	{
-		ps.rot[i] = M3{};
-		ps.pos[i] = Arr(body.bones[i].head);
+		ps.rot[i] = glm::mat3(1.0f);
+		ps.pos[i] = glm::make_vec3(body.bones[i].head);
 	}
-	const V3 xAxis = Mk(1.0f, 0.0f, 0.0f);
-	ps.rot[DemonBone_Root] = Mul(AxisAngle(Up(), twist * 0.4f), AxisAngle(xAxis, -lean * 0.45f));
-	Chain(body, ps, DemonBone_Spine, Mul(AxisAngle(Up(), twist * 0.3f), AxisAngle(xAxis, -lean * 0.35f)));
-	Chain(body, ps, DemonBone_Chest, Mul(AxisAngle(Up(), twist * 0.3f), AxisAngle(xAxis, -lean * 0.25f)));
-	Chain(body, ps, DemonBone_Neck, Mul(AxisAngle(Up(), headYaw * 0.4f), AxisAngle(xAxis, -headPitch * 0.4f)));
-	Chain(body, ps, DemonBone_Head, Mul(AxisAngle(Up(), headYaw * 0.6f), AxisAngle(xAxis, -headPitch * 0.6f)));
-	Chain(body, ps, DemonBone_Jaw, AxisAngle(Arr(body.bones[DemonBone_Jaw].curlAxis), jaw * 0.55f));
+	const glm::vec3 xAxis = glm::vec3(1.0f, 0.0f, 0.0f);
+	ps.rot[DemonBone_Root] = (AxisAngle(Up(), twist * 0.4f) * AxisAngle(xAxis, -lean * 0.45f));
+	Chain(body, ps, DemonBone_Spine, (AxisAngle(Up(), twist * 0.3f) * AxisAngle(xAxis, -lean * 0.35f)));
+	Chain(body, ps, DemonBone_Chest, (AxisAngle(Up(), twist * 0.3f) * AxisAngle(xAxis, -lean * 0.25f)));
+	Chain(body, ps, DemonBone_Neck, (AxisAngle(Up(), headYaw * 0.4f) * AxisAngle(xAxis, -headPitch * 0.4f)));
+	Chain(body, ps, DemonBone_Head, (AxisAngle(Up(), headYaw * 0.6f) * AxisAngle(xAxis, -headPitch * 0.6f)));
+	Chain(body, ps, DemonBone_Jaw, AxisAngle(glm::make_vec3(body.bones[DemonBone_Jaw].curlAxis), jaw * 0.55f));
 	for (int side = 0; side < 2; ++side)
 	{
 		const int clav = DemonArmBone(side, DemonArm_Clav);
 		const int upper = DemonArmBone(side, DemonArm_Upper);
-		Chain(body, ps, clav, M3{});
-		Chain(body, ps, upper, M3{});
+		Chain(body, ps, clav, glm::mat3(1.0f));
+		Chain(body, ps, upper, glm::mat3(1.0f));
 	}
 }
 
-void ArmTo(const DemonBody& body, Pose& ps, int side, V3 target, float poleUp, float curl)
+static void ArmTo(const DemonBody& body, Pose& ps, int side, glm::vec3 target, float poleUp, float curl)
 {
 	const float sg = side == 0 ? -1.0f : 1.0f;
-	const V3 pole = Norm(Mk(sg, -0.55f, -0.55f + poleUp * 1.4f));
+	const glm::vec3 pole = Normalize(glm::vec3(sg, -0.55f, -0.55f + poleUp * 1.4f), glm::vec3{ 0.0f, 0.0f, 1.0f });
 	SolveArm(body, ps, side, target, pole, 1.0f, -0.15f + curl * 0.35f, curl);
 }
 
-float ArmLength(const DemonBody& body, int side)
+static float ArmLength(const DemonBody& body, int side)
 {
 	const DemonBoneDef* bn = body.bones;
-	const V3 h0 = Arr(bn[DemonArmBone(side, DemonArm_Upper)].head);
-	const V3 e0 = Arr(bn[DemonArmBone(side, DemonArm_Fore)].head);
-	const V3 k0 = Arr(bn[DemonArmBone(side, DemonArm_Hand)].tail);
-	return Len(e0 - h0) + Len(k0 - e0);
+	const glm::vec3 h0 = glm::make_vec3(bn[DemonArmBone(side, DemonArm_Upper)].head);
+	const glm::vec3 e0 = glm::make_vec3(bn[DemonArmBone(side, DemonArm_Fore)].head);
+	const glm::vec3 k0 = glm::make_vec3(bn[DemonArmBone(side, DemonArm_Hand)].tail);
+	return glm::length(e0 - h0) + glm::length(k0 - e0);
 }
 
-V3 IdleHand(const DemonBody& body, const Pose& ps, int side, float now)
+static glm::vec3 IdleHand(const DemonBody& body, const Pose& ps, int side, float now)
 {
 	const float sg = side == 0 ? -1.0f : 1.0f;
-	const V3 sh = ps.pos[DemonArmBone(side, DemonArm_Upper)];
+	const glm::vec3 sh = ps.pos[DemonArmBone(side, DemonArm_Upper)];
 	const float br = std::sin(now * 1.6f + static_cast<float>(side) * 1.3f);
-	return sh + Mk(sg * (0.14f + 0.02f * br), 0.30f + 0.03f * br, -0.40f + 0.03f * std::sin(now * 1.1f + sg));
+	return sh + glm::vec3(sg * (0.14f + 0.02f * br), 0.30f + 0.03f * br, -0.40f + 0.03f * std::sin(now * 1.1f + sg));
 }
 
-void Engage(PlayerClient* me, float now, bool& engaged, PlayerClient*& target)
+static void Engage(PlayerClient* me, float now, bool& engaged, PlayerClient*& target)
 {
 	target = nullptr;
 	engaged = false;
@@ -1367,7 +1242,7 @@ void Engage(PlayerClient* me, float now, bool& engaged, PlayerClient*& target)
 	engaged = target != nullptr;
 }
 
-void Pulse(std::vector<FxInstance>& out)
+static void Pulse(std::vector<FxInstance>& out)
 {
 	const float now = FxClockNow();
 	const float dt = s_lastPulse < 0.0f ? 0.0f : std::clamp(now - s_lastPulse, 0.0f, 0.1f);
@@ -1380,7 +1255,7 @@ void Pulse(std::vector<FxInstance>& out)
 	s_wingChains.clear();
 
 	PlayerClient* me = pLocalPlayer.get();
-	const float density = Density();
+	const float density = EffectDensity();
 	if (s_testRequested.exchange(false))
 		s_testUntil = now + kTestTime;
 	if (!me || !s_enabled.load() || density <= 0.0f)
@@ -1412,7 +1287,7 @@ void Pulse(std::vector<FxInstance>& out)
 	{
 	case Phase_Dormant:
 		if (engaged && ready)
-			BeginRelease(wantLook, YawToward(Mk(me->X, me->Y, me->Z), Mk(target->X, target->Y, target->Z)), now);
+			BeginRelease(wantLook, YawToward(glm::vec3(me->X, me->Y, me->Z), glm::vec3(target->X, target->Y, target->Z)), now);
 		break;
 	case Phase_Release:
 		if (now - s_d.phaseStart >= kReleaseTime)
@@ -1462,17 +1337,17 @@ void Pulse(std::vector<FxInstance>& out)
 	const float s = H * kModelScale * std::clamp(s_scale.load(), 0.5f, 2.0f);
 	const float sz = s / 15.0f;
 	const float ground = Ground(me);
-	const V3 mePos = Mk(me->X, me->Y, ground);
-	const V3 meChest = Mk(me->X, me->Y, ground + H * 0.62f);
+	const glm::vec3 mePos = glm::vec3(me->X, me->Y, ground);
+	const glm::vec3 meChest = glm::vec3(me->X, me->Y, ground + H * 0.62f);
 	const float t = now - s_d.phaseStart;
 
-	V3 tChest = meChest + Mk(0.0f, s * 0.6f, 0.0f);
+	glm::vec3 tChest = meChest + glm::vec3(0.0f, s * 0.6f, 0.0f);
 	float tGround = ground;
 	float tR = 2.0f;
 	if (target)
 	{
 		tGround = Ground(target);
-		tChest = Mk(target->X, target->Y, tGround + BodyHeight(target) * 0.62f);
+		tChest = glm::vec3(target->X, target->Y, tGround + BodyHeight(target) * 0.62f);
 		tR = TargetRadius(target);
 		const float goal = YawToward(mePos, tChest);
 		const float diff = WrapAngle(goal - s_d.yaw);
@@ -1512,18 +1387,18 @@ void Pulse(std::vector<FxInstance>& out)
 	Frame fr;
 	fr.yaw = AxisAngle(Up(), s_d.yaw);
 	fr.s = s;
-	const V3 fwdW = Apply(fr.yaw, Mk(0.0f, 1.0f, 0.0f));
-	const V3 sideW = Apply(fr.yaw, Mk(1.0f, 0.0f, 0.0f));
+	const glm::vec3 fwdW = (fr.yaw * glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::vec3 sideW = (fr.yaw * glm::vec3(1.0f, 0.0f, 0.0f));
 	fr.base = mePos - fwdW * (kBack * H) + Up() * (kRootUp * H + lift * s);
 
-	const V3 aimModel = ToModel(fr, tChest);
-	const V3 headBind = Arr(body.bones[DemonBone_Head].head);
-	const V3 toT = aimModel - headBind;
+	const glm::vec3 aimModel = ToModel(fr, tChest);
+	const glm::vec3 headBind = glm::make_vec3(body.bones[DemonBone_Head].head);
+	const glm::vec3 toT = aimModel - headBind;
 	const float pitch = std::atan2(-toT.z, std::max(0.05f, std::sqrt(toT.x * toT.x + toT.y * toT.y)));
 	const float hyaw = std::clamp(std::atan2(-toT.x, std::max(0.05f, toT.y)), -0.5f, 0.5f);
 
 	float curls[2] = { 0.35f, 0.35f };
-	V3 handTarget[2];
+	glm::vec3 handTarget[2];
 	float poleUp[2] = { 0.0f, 0.0f };
 	int atkSide = -1;
 	bool strikeWindow = false;
@@ -1541,8 +1416,8 @@ void Pulse(std::vector<FxInstance>& out)
 		for (int side = 0; side < 2; ++side)
 		{
 			const float sg = side == 0 ? -1.0f : 1.0f;
-			const V3 gripW = meChest - Up() * (H * 0.1f) + sideW * (sg * H * 0.55f) + fwdW * (H * 0.15f);
-			const V3 gm = ToModel(fr, gripW);
+			const glm::vec3 gripW = meChest - Up() * (H * 0.1f) + sideW * (sg * H * 0.55f) + fwdW * (H * 0.15f);
+			const glm::vec3 gm = ToModel(fr, gripW);
 			handTarget[side] = Lerp(handTarget[side], gm, grip);
 			curls[side] = 0.35f + 0.55f * grip;
 			poleUp[side] = 0.6f * grip;
@@ -1567,7 +1442,7 @@ void Pulse(std::vector<FxInstance>& out)
 			if (atkU >= 1.0f)
 			{
 				s_d.atk.kind = -1;
-				s_d.restUntil = now + Range(0.6f, 1.4f);
+				s_d.restUntil = now + s_rng.Range(0.6f, 1.4f);
 				def = nullptr;
 			}
 		}
@@ -1588,17 +1463,17 @@ void Pulse(std::vector<FxInstance>& out)
 				handTarget[side] = IdleHand(body, ps, side, now);
 				if (!active)
 				{
-					handTarget[side] = handTarget[side] + Mk(0.0f, -0.05f, 0.12f);
+					handTarget[side] = handTarget[side] + glm::vec3(0.0f, -0.05f, 0.12f);
 					continue;
 				}
 				const float sg = side == 0 ? -1.0f : 1.0f;
-				const V3 sh = ps.pos[DemonArmBone(side, DemonArm_Upper)];
+				const glm::vec3 sh = ps.pos[DemonArmBone(side, DemonArm_Upper)];
 				const float reach = ArmLength(body, side) * 0.98f;
-				V3 aim = aimModel;
-				if (Len(aim - sh) > reach)
-					aim = sh + Norm(aim - sh) * reach;
-				handTarget[side] = KeyPosition(*def, seg, e, handTarget[side], sh, aim, Mk(sg, 0.0f, 0.0f),
-					Mk(0.0f, 1.0f, 0.0f), reach);
+				glm::vec3 aim = aimModel;
+				if (glm::length(aim - sh) > reach)
+					aim = sh + Normalize(aim - sh, glm::vec3{ 0.0f, 0.0f, 1.0f }) * reach;
+				handTarget[side] = KeyPosition(*def, seg, e, handTarget[side], sh, aim, glm::vec3(sg, 0.0f, 0.0f),
+					glm::vec3(0.0f, 1.0f, 0.0f), reach);
 				curls[side] = kv.curl;
 				poleUp[side] = kv.pole;
 			}
@@ -1621,17 +1496,17 @@ void Pulse(std::vector<FxInstance>& out)
 	{
 		s_d.atk.hit = true;
 		const int side = atkSide >= 0 ? atkSide : 1;
-		const V3 handW = ToWorld(fr, BonePoint(body, ps, DemonArmBone(side, DemonArm_Hand),
-			Arr(body.bones[DemonArmBone(side, DemonArm_Hand)].tail)));
-		const V3 dir = Norm(tChest - handW, fwdW);
-		if (Len(tChest - handW) > tR + s * 0.15f && s_waves.size() < kMaxWaves)
+		const glm::vec3 handW = ToWorld(fr, BonePoint(body, ps, DemonArmBone(side, DemonArm_Hand),
+			glm::make_vec3(body.bones[DemonArmBone(side, DemonArm_Hand)].tail)));
+		const glm::vec3 dir = Normalize(tChest - handW, fwdW);
+		if (glm::length(tChest - handW) > tR + s * 0.15f && s_waves.size() < kMaxWaves)
 		{
 			Wave w;
 			w.from = handW;
 			w.to = tChest;
 			w.ground = tGround;
 			w.start = now;
-			w.dur = std::clamp(Len(tChest - handW) / (60.0f * sz), 0.08f, 0.35f);
+			w.dur = std::clamp(glm::length(tChest - handW) / (60.0f * sz), 0.08f, 0.35f);
 			w.width = 0.03f * s;
 			w.tR = tR;
 			w.sz = sz;
@@ -1640,18 +1515,18 @@ void Pulse(std::vector<FxInstance>& out)
 		else
 			Impact(pal, tChest, dir, tGround, tR, sz, density, now, s_spawn);
 		if (def->slam)
-			GroundShock(pal, Mk(tChest.x, tChest.y, tGround), tGround, tR * 1.6f, sz, density, now, s_spawn);
+			GroundShock(pal, glm::vec3(tChest.x, tChest.y, tGround), tGround, tR * 1.6f, sz, density, now, s_spawn);
 		if (divine)
 		{
 			Pillar p;
-			p.at = Mk(tChest.x, tChest.y, tGround);
+			p.at = glm::vec3(tChest.x, tChest.y, tGround);
 			p.top = std::max(40.0f, s * 2.5f);
 			p.start = now;
 			p.width = tR * 0.9f;
 			std::copy(pal.glow, pal.glow + 3, p.rgb);
 			std::copy(pal.hot, pal.hot + 3, p.hot);
 			s_pillars.push_back(p);
-			GroundShock(pal, Mk(tChest.x, tChest.y, tGround), tGround, tR * 2.0f, sz, density, now, s_spawn);
+			GroundShock(pal, glm::vec3(tChest.x, tChest.y, tGround), tGround, tR * 2.0f, sz, density, now, s_spawn);
 		}
 	}
 
@@ -1689,25 +1564,25 @@ void Pulse(std::vector<FxInstance>& out)
 	PushPillars(now, out);
 
 	const float shown = 1.0f - dissolve;
-	const V3 headW = ToWorld(fr, BonePoint(body, ps, DemonBone_Head, headBind));
+	const glm::vec3 headW = ToWorld(fr, BonePoint(body, ps, DemonBone_Head, headBind));
 	for (int side = 0; side < 2; ++side)
 	{
-		const V3 eyeW = ToWorld(fr, BonePoint(body, ps, DemonBone_Head, Arr(body.eye[side])));
+		const glm::vec3 eyeW = ToWorld(fr, BonePoint(body, ps, DemonBone_Head, glm::make_vec3(body.eye[side])));
 		if (!divine)
 			SubmitVolumeAt(eyeW, 0.018f * s, 0.03f * s, pal, false, 0.9f * shown, static_cast<float>(side) * 13.0f);
 	}
-	const V3 chestW = ToWorld(fr, BonePoint(body, ps, DemonBone_Chest, Arr(body.chestCrack)));
+	const glm::vec3 chestW = ToWorld(fr, BonePoint(body, ps, DemonBone_Chest, glm::make_vec3(body.chestCrack)));
 	SubmitVolumeAt(chestW, 0.045f * s, 0.10f * s, pal, pal.fire, 0.8f * shown, 7.0f);
 	if (pal.fire)
 	{
 		const int hand = DemonArmBone(1, DemonArm_Hand);
-		SubmitVolumeAt(ToWorld(fr, BonePoint(body, ps, hand, Arr(body.bones[hand].tail))), 0.04f * s, 0.09f * s, pal, true,
+		SubmitVolumeAt(ToWorld(fr, BonePoint(body, ps, hand, glm::make_vec3(body.bones[hand].tail))), 0.04f * s, 0.09f * s, pal, true,
 			0.75f * shown, 3.0f);
 	}
 
 	if (divine)
 	{
-		const V3 backW = fwdW * -1.0f;
+		const glm::vec3 backW = fwdW * -1.0f;
 		PushHalo(headW + Up() * (0.10f * s) + backW * (0.07f * s), sideW, 0.17f * s, pal, shown, now, out);
 
 		BoneChain spine;
@@ -1715,7 +1590,7 @@ void Pulse(std::vector<FxInstance>& out)
 		for (int b : { static_cast<int>(DemonBone_Root), static_cast<int>(DemonBone_Spine), static_cast<int>(DemonBone_Chest),
 				 static_cast<int>(DemonBone_Neck), static_cast<int>(DemonBone_Head) })
 		{
-			const V3 p = ToWorld(fr, ps.pos[b]);
+			const glm::vec3 p = ToWorld(fr, ps.pos[b]);
 			spine.pts.push_back({ p.x, p.y, p.z });
 			spine.radii.push_back(0.12f * s);
 		}
@@ -1727,7 +1602,7 @@ void Pulse(std::vector<FxInstance>& out)
 			arm.kind = side == 0 ? BoneChainKind::ArmLeft : BoneChainKind::ArmRight;
 			for (int part : { static_cast<int>(DemonArm_Upper), static_cast<int>(DemonArm_Fore) })
 			{
-				const V3 p = ToWorld(fr, ps.pos[DemonArmBone(side, part)]);
+				const glm::vec3 p = ToWorld(fr, ps.pos[DemonArmBone(side, part)]);
 				arm.pts.push_back({ p.x, p.y, p.z });
 				arm.radii.push_back(0.07f * s);
 			}
@@ -1754,11 +1629,11 @@ void Pulse(std::vector<FxInstance>& out)
 	}
 
 	const float bodyRate = (s_d.phase == Phase_Release ? 70.0f : 28.0f) * density * shown;
-	for (float n = Tick(s_d.embers, bodyRate, dt); n > 0.0f; n -= 1.0f)
+	for (float n = TakeWholeTicks(s_d.embers, bodyRate, dt); n > 0.0f; n -= 1.0f)
 	{
-		const int b = static_cast<int>(Rand() * static_cast<float>(kDemonBones));
-		const V3 at = ToWorld(fr, ps.pos[std::clamp(b, 0, kDemonBones - 1)]);
-		ClassParticle(pal, at + Mk(Range(-0.05f, 0.05f), Range(-0.05f, 0.05f), Range(-0.05f, 0.05f)) * s, Mk(0.0f, 0.0f, 0.0f),
+		const int b = static_cast<int>(s_rng.Next() * static_cast<float>(kDemonBones));
+		const glm::vec3 at = ToWorld(fr, ps.pos[std::clamp(b, 0, kDemonBones - 1)]);
+		ClassParticle(pal, at + glm::vec3(s_rng.Range(-0.05f, 0.05f), s_rng.Range(-0.05f, 0.05f), s_rng.Range(-0.05f, 0.05f)) * s, glm::vec3(0.0f, 0.0f, 0.0f),
 			sz, now, s_spawn);
 	}
 
@@ -1772,7 +1647,7 @@ void Pulse(std::vector<FxInstance>& out)
 			Flash(pal, meChest, H * 0.9f, 0.35f, now, s_spawn);
 			GroundShock(pal, mePos, ground, H * 1.2f, sz, density, now, s_spawn);
 			for (int i = 0; i < static_cast<int>(40 * density); ++i)
-				Spark(pal, meChest, Norm(Mk(Range(-1.0f, 1.0f), Range(-1.0f, 1.0f), Range(0.2f, 1.0f))), Range(6.0f, 12.0f) * sz,
+				Spark(pal, meChest, Normalize(glm::vec3(s_rng.Range(-1.0f, 1.0f), s_rng.Range(-1.0f, 1.0f), s_rng.Range(0.2f, 1.0f)), glm::vec3{ 0.0f, 0.0f, 1.0f }), s_rng.Range(6.0f, 12.0f) * sz,
 					ground, sz, now, s_spawn);
 		}
 		if (!s_d.heaveDust && t >= 1.0f)
@@ -1783,16 +1658,16 @@ void Pulse(std::vector<FxInstance>& out)
 		if (!s_d.roared && t >= 1.3f)
 		{
 			s_d.roared = true;
-			const V3 mouthW = ToWorld(fr, BonePoint(body, ps, DemonBone_Jaw, Arr(body.mouth)));
+			const glm::vec3 mouthW = ToWorld(fr, BonePoint(body, ps, DemonBone_Jaw, glm::make_vec3(body.mouth)));
 			for (int i = 0; i < static_cast<int>(30 * density); ++i)
-				ClassParticle(pal, mouthW, fwdW * (Range(4.0f, 9.0f) * sz) + Up() * (2.0f * sz), sz, now, s_spawn);
+				ClassParticle(pal, mouthW, fwdW * (s_rng.Range(4.0f, 9.0f) * sz) + Up() * (2.0f * sz), sz, now, s_spawn);
 		}
 	}
 	else if (s_d.phase == Phase_Recall)
 	{
-		for (float n = Tick(s_d.wisps, 110.0f * density * (1.0f - Window(t, 0.8f, 1.2f)), dt); n > 0.0f; n -= 1.0f)
+		for (float n = TakeWholeTicks(s_d.wisps, 110.0f * density * (1.0f - Window(t, 0.8f, 1.2f)), dt); n > 0.0f; n -= 1.0f)
 		{
-			const int b = static_cast<int>(Rand() * static_cast<float>(kDemonBones));
+			const int b = static_cast<int>(s_rng.Next() * static_cast<float>(kDemonBones));
 			Wisp(pal, ToWorld(fr, ps.pos[std::clamp(b, 0, kDemonBones - 1)]), meChest, sz, now);
 		}
 	}
@@ -1819,8 +1694,6 @@ void Pulse(std::vector<FxInstance>& out)
 		s_spawn.clear();
 	}
 }
-
-} // namespace
 
 void PulseDemon(std::vector<FxInstance>& out)
 {

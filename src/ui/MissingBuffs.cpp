@@ -22,9 +22,7 @@ namespace eqgfx::ui {
 
 using settings::json;
 
-namespace {
-
-constexpr const char* kKey = "MissingBuffs";
+static constexpr const char* kKey = "MissingBuffs";
 
 struct Entry
 {
@@ -40,7 +38,7 @@ struct State
 	bool               editing = false;
 };
 
-State s_state;
+static State s_state;
 
 struct Missing
 {
@@ -48,11 +46,11 @@ struct Missing
 	int         icon = -1;
 };
 
-std::vector<Missing> s_missing;
-double               s_scanned = -10.0;
-std::vector<std::string> s_current;
+static std::vector<Missing> s_missing;
+static double               s_scanned = -10.0;
+static std::vector<std::string> s_current;
 
-std::string Normalize(std::string s)
+static std::string Normalize(std::string s)
 {
 	for (char& c : s)
 		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -72,7 +70,7 @@ std::string Normalize(std::string s)
 	return s;
 }
 
-std::vector<std::string> Alternatives(const std::string& spec)
+static std::vector<std::string> Alternatives(const std::string& spec)
 {
 	std::vector<std::string> out;
 	size_t start = 0;
@@ -89,7 +87,7 @@ std::vector<std::string> Alternatives(const std::string& spec)
 	return out;
 }
 
-void Load()
+static void Load()
 {
 	if (s_state.serial == ProfileSerial())
 		return;
@@ -128,7 +126,7 @@ void Load()
 	}
 }
 
-void Save()
+static void Save()
 {
 	json list = json::array();
 	for (const Entry& e : s_state.entries)
@@ -142,7 +140,7 @@ void Save()
 	MarkProfileDirty();
 }
 
-void ScanBuffs()
+static void ScanBuffs()
 {
 	s_current.clear();
 	if (!pLocalPC)
@@ -158,7 +156,7 @@ void ScanBuffs()
 	}
 }
 
-bool Have(const std::string& want)
+static bool Have(const std::string& want)
 {
 	for (const std::string& have : s_current)
 		if (have == want || have.find(want) != std::string::npos)
@@ -166,7 +164,7 @@ bool Have(const std::string& want)
 	return false;
 }
 
-int IconFor(const std::string& spec)
+static int IconFor(const std::string& spec)
 {
 	for (const std::string& alt : Alternatives(spec))
 	{
@@ -179,7 +177,7 @@ int IconFor(const std::string& spec)
 	return -1;
 }
 
-void Refresh()
+static void Refresh()
 {
 	const double now = ImGui::GetTime();
 	if (now - s_scanned < 0.5)
@@ -216,7 +214,7 @@ void Refresh()
 	}
 }
 
-std::vector<std::string> CurrentBuffNames()
+static std::vector<std::string> CurrentBuffNames()
 {
 	std::vector<std::string> out;
 	if (!pLocalPC)
@@ -237,7 +235,7 @@ std::vector<std::string> CurrentBuffNames()
 	return out;
 }
 
-void Editor()
+static void Editor()
 {
 	static std::vector<std::string> s_buffs;
 	static std::vector<char> s_pick;
@@ -346,8 +344,6 @@ void Editor()
 		s_scanned = -10.0;
 	}
 }
-
-} // namespace
 
 void SetMissingMode(bool on)
 {

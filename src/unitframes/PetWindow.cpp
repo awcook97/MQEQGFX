@@ -10,9 +10,7 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
-constexpr int kMaxPetButtons = 16;
+static constexpr int kMaxPetButtons = 16;
 
 struct PetButton
 {
@@ -29,7 +27,7 @@ struct PetPreset
 	const char* toggle;
 };
 
-constexpr PetPreset kPresets[] = {
+static constexpr PetPreset kPresets[] = {
 	{ "Attack",  "/pet attack",      ""                   },
 	{ "Back",    "/pet back off",    ""                   },
 	{ "GHold",   "/pet ghold",       "${Pet.GHold}"       },
@@ -48,13 +46,13 @@ constexpr PetPreset kPresets[] = {
 	{ "Leave",   "/pet leave",       ""                   },
 };
 
-void Assign(char* dst, size_t size, const char* src)
+static void Assign(char* dst, size_t size, const char* src)
 {
 	std::strncpy(dst, src ? src : "", size - 1);
 	dst[size - 1] = 0;
 }
 
-bool EvaluateToggle(const char* expr)
+static bool EvaluateToggle(const char* expr)
 {
 	if (!expr || !*expr)
 		return false;
@@ -372,8 +370,6 @@ private:
 	char      m_pending[MAX_STRING] = { 0 };
 	uint32_t  m_lastEval = 0;
 };
-
-} // namespace
 
 UnitWindow* CreatePetWindow()
 {

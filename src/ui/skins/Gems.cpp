@@ -9,11 +9,7 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-char s_search[64] = {};
-
-} // namespace
+static char s_search[64] = {};
 
 void DrawGemBar(SkinnedWindow& w)
 {

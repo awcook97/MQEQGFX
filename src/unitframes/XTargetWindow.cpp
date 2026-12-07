@@ -12,9 +12,7 @@
 
 namespace eqgfx::unitframes {
 
-namespace {
-
-bool SlotUsed(const ExtendedTargetSlot* xts)
+static bool SlotUsed(const ExtendedTargetSlot* xts)
 {
 	return xts && xts->xTargetType != 0 && xts->XTargetSlotStatus != eXTSlotEmpty
 		&& xts->SpawnID != 0;
@@ -27,7 +25,7 @@ struct SlotRole
 	int         type;
 };
 
-constexpr SlotRole kSlotRoles[] = {
+static constexpr SlotRole kSlotRoles[] = {
 	{ "Empty Target", "EmptyTarget", XTARGET_EMPTY_TARGET },
 	{ "Auto", "AutoHater", XTARGET_AUTO_HATER },
 	{ "Current Target", "CurrentTarget", -1 },
@@ -56,7 +54,7 @@ constexpr SlotRole kSlotRoles[] = {
 	{ "My Mercenary's Target", "MercenaryTarget", XTARGET_MY_MERCENARY_TARGET },
 };
 
-void XCommand(const char* fmt, ...)
+static void XCommand(const char* fmt, ...)
 {
 	char line[MAX_STRING];
 	va_list args;
@@ -338,8 +336,6 @@ private:
 	float m_range = 0.0f;
 	int   m_sort = Sort::None;
 };
-
-} // namespace
 
 UnitWindow* CreateXTargetWindow()
 {

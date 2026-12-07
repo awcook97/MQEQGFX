@@ -2,6 +2,7 @@
 
 #include "../MQEQGFX.h"
 #include "../PatternScan.h"
+#include "FxMath.h"
 
 #include <algorithm>
 #include <cctype>
@@ -15,14 +16,10 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
-using Vec3 = std::array<float, 3>;
-
-constexpr int    kMaxBoneScan = 512;
-constexpr size_t kMaxTagLen = 96;
-constexpr int    kMaxExtraChains = 2;
-constexpr float  kMinEnvelope = 6.0f;
+static constexpr int    kMaxBoneScan = 512;
+static constexpr size_t kMaxTagLen = 96;
+static constexpr int    kMaxExtraChains = 2;
+static constexpr float  kMinEnvelope = 6.0f;
 
 struct Tagged
 {
@@ -35,7 +32,7 @@ struct Tagged
 struct Joint
 {
 	bool            ok = false;
-	Vec3            p = { 0.0f, 0.0f, 0.0f };
+	glm::vec3            p = { 0.0f, 0.0f, 0.0f };
 	CBoneInterface* bone = nullptr;
 };
 
@@ -47,33 +44,19 @@ struct Skeleton
 	bool  fromSlots = false;
 };
 
-Vec3 Add(const Vec3& a, const Vec3& b) { return { a[0] + b[0], a[1] + b[1], a[2] + b[2] }; }
-Vec3 Sub(const Vec3& a, const Vec3& b) { return { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; }
-Vec3 Mul(const Vec3& a, float s) { return { a[0] * s, a[1] * s, a[2] * s }; }
-Vec3 Lerp(const Vec3& a, const Vec3& b, float t) { return Add(a, Mul(Sub(b, a), t)); }
-float Len(const Vec3& a) { return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
-
-Vec3 NormOr(const Vec3& a, const Vec3& fallback)
-{
-	const float l = Len(a);
-	if (!(l > 1e-5f))
-		return fallback;
-	return Mul(a, 1.0f / l);
-}
-
-bool Finite(const CVector3& v)
+static bool Finite(const CVector3& v)
 {
 	return std::isfinite(v.X) && std::isfinite(v.Y) && std::isfinite(v.Z)
 		&& std::fabs(v.X) < 1.0e6f && std::fabs(v.Y) < 1.0e6f && std::fabs(v.Z) < 1.0e6f;
 }
 
-void Blank(CVector3& v)
+static void Blank(CVector3& v)
 {
 	const float none = std::numeric_limits<float>::quiet_NaN();
 	v.Set(none, none, none);
 }
 
-bool WorldOfBone(CActorInterface* actor, CBoneInterface* bone, CVector3& v)
+static bool WorldOfBone(CActorInterface* actor, CBoneInterface* bone, CVector3& v)
 {
 	Blank(v);
 	if (!bone)
@@ -82,14 +65,14 @@ bool WorldOfBone(CActorInterface* actor, CBoneInterface* bone, CVector3& v)
 	return Finite(v);
 }
 
-bool WorldOfSlot(CActorInterface* actor, int slot, CVector3& v)
+static bool WorldOfSlot(CActorInterface* actor, int slot, CVector3& v)
 {
 	Blank(v);
 	actor->GetBoneWorldPosition(slot, &v, false);
 	return Finite(v);
 }
 
-std::string NormalizeTag(const char* tag)
+static std::string NormalizeTag(const char* tag)
 {
 	std::string s;
 	for (size_t i = 0; i < kMaxTagLen && tag[i]; ++i)
@@ -99,7 +82,7 @@ std::string NormalizeTag(const char* tag)
 	return s;
 }
 
-void CollectTagged(CActorInterface* actor, std::vector<Tagged>& out)
+static void CollectTagged(CActorInterface* actor, std::vector<Tagged>& out)
 {
 	const int n = actor->GetNumberOfBones();
 	if (n <= 0)
@@ -138,7 +121,7 @@ void CollectTagged(CActorInterface* actor, std::vector<Tagged>& out)
 	}
 }
 
-CBoneInterface* FindBone(const std::vector<Tagged>& bones, const std::vector<std::string>& exact, const char* keyword,
+static CBoneInterface* FindBone(const std::vector<Tagged>& bones, const std::vector<std::string>& exact, const char* keyword,
 	char side)
 {
 	for (const std::string& want : exact)
@@ -171,14 +154,14 @@ CBoneInterface* FindBone(const std::vector<Tagged>& bones, const std::vector<std
 	return nullptr;
 }
 
-std::string S(const char* a, char side)
+static std::string S(const char* a, char side)
 {
 	std::string s(a);
 	s.push_back(side);
 	return s;
 }
 
-bool ReadBone(CActorInterface* actor, CBoneInterface* bone, Joint& j)
+static bool ReadBone(CActorInterface* actor, CBoneInterface* bone, Joint& j)
 {
 	j.ok = false;
 	CVector3 v;
@@ -190,7 +173,7 @@ bool ReadBone(CActorInterface* actor, CBoneInterface* bone, Joint& j)
 	return true;
 }
 
-bool ReadSlot(CActorInterface* actor, int slot, Joint& j)
+static bool ReadSlot(CActorInterface* actor, int slot, Joint& j)
 {
 	j.ok = false;
 	if (!actor->GetBoneByIndex(slot))
@@ -203,12 +186,12 @@ bool ReadSlot(CActorInterface* actor, int slot, Joint& j)
 	return true;
 }
 
-std::string Side(char s, const char* part)
+static std::string Side(char s, const char* part)
 {
 	return std::string(s == 'L' ? "LEFT" : "RIGHT") + part;
 }
 
-CBoneInterface* FindAny(const std::vector<Tagged>& bones, const std::vector<std::string>& exact,
+static CBoneInterface* FindAny(const std::vector<Tagged>& bones, const std::vector<std::string>& exact,
 	std::initializer_list<const char*> keywords, char side)
 {
 	if (CBoneInterface* b = FindBone(bones, exact, nullptr, side))
@@ -219,7 +202,7 @@ CBoneInterface* FindAny(const std::vector<Tagged>& bones, const std::vector<std:
 	return nullptr;
 }
 
-void ReadNamed(CActorInterface* actor, const std::vector<Tagged>& bones, Skeleton& sk)
+static void ReadNamed(CActorInterface* actor, const std::vector<Tagged>& bones, Skeleton& sk)
 {
 	ReadBone(actor, FindAny(bones, { "PEPELVIS", "PE", "PELVIS", "PEBIP01", "BIP01PELVIS" }, { "PELVIS" }, 0), sk.pelvis);
 	ReadBone(actor, FindAny(bones, { "CHCHEST", "CH", "CHEST", "WAIST3", "SPINE2", "SPINE1", "WAIST2" }, { "CHEST", "SPINE" }, 0),
@@ -252,14 +235,14 @@ void ReadNamed(CActorInterface* actor, const std::vector<Tagged>& bones, Skeleto
 	}
 }
 
-bool NamedUsable(const Skeleton& sk)
+static bool NamedUsable(const Skeleton& sk)
 {
 	const bool spine = (sk.pelvis.ok || sk.chest.ok) && sk.head.ok;
 	const bool leg = (sk.thigh[0].ok && sk.foot[0].ok) || (sk.thigh[1].ok && sk.foot[1].ok);
 	return spine || leg;
 }
 
-void ReadSlots(CActorInterface* actor, Skeleton& sk)
+static void ReadSlots(CActorInterface* actor, Skeleton& sk)
 {
 	sk = Skeleton{};
 	sk.fromSlots = true;
@@ -276,7 +259,7 @@ void ReadSlots(CActorInterface* actor, Skeleton& sk)
 	ReadSlot(actor, eBoneRightBoot, sk.foot[1]);
 }
 
-void ToPlugin(Skeleton& sk)
+static void ToPlugin(Skeleton& sk)
 {
 	Joint* all[] = {
 		&sk.pelvis, &sk.chest, &sk.chest1, &sk.chest2, &sk.neck, &sk.head,
@@ -289,7 +272,7 @@ void ToPlugin(Skeleton& sk)
 			std::swap(j->p[0], j->p[1]);
 }
 
-bool PlausibleNearSpawn(const Skeleton& sk, PlayerClient* sp, float height)
+static bool PlausibleNearSpawn(const Skeleton& sk, PlayerClient* sp, float height)
 {
 	const Joint* ref = sk.pelvis.ok ? &sk.pelvis : (sk.chest.ok ? &sk.chest : (sk.head.ok ? &sk.head : nullptr));
 	for (int k = 0; k < 2 && !ref; ++k)
@@ -308,9 +291,9 @@ bool PlausibleNearSpawn(const Skeleton& sk, PlayerClient* sp, float height)
 	return true;
 }
 
-void PushPoint(BoneChain& c, const Vec3& p, float r, float minGap)
+static void PushPoint(BoneChain& c, const glm::vec3& p, float r, float minGap)
 {
-	if (!c.pts.empty() && Len(Sub(p, c.pts.back())) < minGap)
+	if (!c.pts.empty() && glm::length((p - c.pts.back())) < minGap)
 	{
 		c.radii.back() = std::max(c.radii.back(), r);
 		return;
@@ -319,7 +302,7 @@ void PushPoint(BoneChain& c, const Vec3& p, float r, float minGap)
 	c.radii.push_back(r);
 }
 
-void FinishChain(BoneChain& c, std::vector<BoneChain>& out)
+static void FinishChain(BoneChain& c, std::vector<BoneChain>& out)
 {
 	if (c.pts.size() < 2)
 		return;
@@ -330,12 +313,12 @@ void FinishChain(BoneChain& c, std::vector<BoneChain>& out)
 	out.push_back(std::move(c));
 }
 
-float SpawnHeight(PlayerClient* sp)
+float SpawnHeight(PlayerClient* spawn)
 {
-	return sp->AvatarHeight > 0.5f && sp->AvatarHeight < 200.0f ? sp->AvatarHeight : 6.0f;
+	return spawn->AvatarHeight > 0.5f && spawn->AvatarHeight < 200.0f ? spawn->AvatarHeight : 6.0f;
 }
 
-void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& out)
+static void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& out)
 {
 	float bottom = 1.0e9f;
 	for (int k = 0; k < 2; ++k)
@@ -358,7 +341,7 @@ void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& o
 	}
 	H = std::clamp(H, 0.5f, 200.0f);
 	const float gap = 0.01f * H;
-	const Vec3 up = { 0.0f, 0.0f, 1.0f };
+	const glm::vec3 up = { 0.0f, 0.0f, 1.0f };
 
 	if ((sk.pelvis.ok || sk.chest.ok) && sk.head.ok)
 	{
@@ -369,23 +352,23 @@ void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& o
 		if (sk.chest1.ok) PushPoint(c, sk.chest1.p, 0.11f * H, gap);
 		if (sk.chest2.ok) PushPoint(c, sk.chest2.p, 0.10f * H, gap);
 		if (sk.neck.ok) PushPoint(c, sk.neck.p, 0.045f * H, gap);
-		const Vec3 below = c.pts.empty() ? Sub(sk.head.p, Mul(up, 0.1f * H)) : c.pts.back();
+		const glm::vec3 below = c.pts.empty() ? (sk.head.p - (up * 0.1f * H)) : c.pts.back();
 		PushPoint(c, sk.head.p, 0.065f * H, gap);
-		const Vec3 dir = NormOr(Sub(sk.head.p, below), up);
-		PushPoint(c, Add(sk.head.p, Mul(dir, 0.11f * H)), 0.04f * H, gap);
+		const glm::vec3 dir = Normalize((sk.head.p - below), up, 1e-5f);
+		PushPoint(c, (sk.head.p + (dir * 0.11f * H)), 0.04f * H, gap);
 		FinishChain(c, out);
 	}
 
-	Vec3 side = { 1.0f, 0.0f, 0.0f };
+	glm::vec3 side = { 1.0f, 0.0f, 0.0f };
 	bool haveSide = false;
 	if (sk.upper[0].ok && sk.upper[1].ok)
 	{
-		side = NormOr(Sub(sk.upper[0].p, sk.upper[1].p), side);
+		side = Normalize((sk.upper[0].p - sk.upper[1].p), side, 1e-5f);
 		haveSide = true;
 	}
 	else if (sk.foot[0].ok && sk.foot[1].ok)
 	{
-		side = NormOr(Sub(sk.foot[0].p, sk.foot[1].p), side);
+		side = Normalize((sk.foot[0].p - sk.foot[1].p), side, 1e-5f);
 		haveSide = true;
 	}
 
@@ -397,7 +380,7 @@ void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& o
 		c.kind = k == 0 ? BoneChainKind::ArmLeft : BoneChainKind::ArmRight;
 		if (sk.clav[k].ok) PushPoint(c, sk.clav[k].p, 0.04f * H, gap);
 		PushPoint(c, sk.upper[k].p, 0.045f * H, gap);
-		Vec3 elbow = sk.fore[k].ok ? sk.fore[k].p : Lerp(sk.upper[k].p, sk.hand[k].p, 0.5f);
+		glm::vec3 elbow = sk.fore[k].ok ? sk.fore[k].p : Lerp(sk.upper[k].p, sk.hand[k].p, 0.5f);
 		PushPoint(c, elbow, 0.037f * H, gap);
 		if (sk.hand[k].ok)
 		{
@@ -405,7 +388,7 @@ void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& o
 			if (sk.finger[k].ok)
 				PushPoint(c, sk.finger[k].p, 0.022f * H, gap);
 			else
-				PushPoint(c, Add(sk.hand[k].p, Mul(NormOr(Sub(sk.hand[k].p, elbow), Mul(up, -1.0f)), 0.06f * H)),
+				PushPoint(c, (sk.hand[k].p + (Normalize((sk.hand[k].p - elbow), (up * -1.0f), 1e-5f) * 0.06f * H)),
 					0.022f * H, gap);
 		}
 		FinishChain(c, out);
@@ -416,7 +399,7 @@ void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& o
 		Joint hip = sk.thigh[k];
 		if (!hip.ok && sk.fromSlots && sk.pelvis.ok && haveSide && sk.foot[k].ok)
 		{
-			hip.p = Add(sk.pelvis.p, Mul(side, (k == 0 ? 1.0f : -1.0f) * 0.08f * H));
+			hip.p = (sk.pelvis.p + (side * (k == 0 ? 1.0f : -1.0f) * 0.08f * H));
 			hip.ok = true;
 		}
 		if (!hip.ok || !sk.foot[k].ok)
@@ -432,18 +415,14 @@ void BuildChains(const Skeleton& sk, PlayerClient* sp, std::vector<BoneChain>& o
 	}
 }
 
-} // namespace
-
-namespace {
-
 struct GeoPt
 {
 	CBoneInterface* bone;
-	Vec3            engine;
+	glm::vec3            engine;
 	float           s, f, t;
 };
 
-bool ReadGeometric(CActorInterface* actor, PlayerClient* sp, Skeleton& sk)
+static bool ReadGeometric(CActorInterface* actor, PlayerClient* sp, Skeleton& sk)
 {
 	sk = Skeleton{};
 	const int n = std::min(actor->GetNumberOfBones(), kMaxBoneScan);
@@ -543,7 +522,7 @@ struct Node
 	CBoneInterface*  bone = nullptr;
 	int              model = -1;
 	std::string      tag;
-	Vec3             p = { 0.0f, 0.0f, 0.0f };
+	glm::vec3             p = { 0.0f, 0.0f, 0.0f };
 	float            s = 0.0f, f = 0.0f;
 	int              parent = -1;
 	std::vector<int> kids;
@@ -557,7 +536,7 @@ struct Tree
 	int               links = 0;
 };
 
-bool IsDecoyTag(const std::string& name)
+static bool IsDecoyTag(const std::string& name)
 {
 	for (const char* bad : { "POINT", "ROBE", "TORCH", "WEAPON", "SHIELD", "HOLSTER", "NULL", "TIP", "BUSINESSEND",
 			 "CAM", "EYEPOINT", "_NAME", "ROOT", "ACC" })
@@ -566,13 +545,13 @@ bool IsDecoyTag(const std::string& name)
 	return false;
 }
 
-bool InGraphics(uintptr_t addr)
+static bool InGraphics(uintptr_t addr)
 {
 	static const scan::Module g = scan::Graphics();
 	return g.base && addr >= g.base && addr < g.base + g.size;
 }
 
-bool ReadTree(CActorInterface* actor, PlayerClient* sp, Tree& tree)
+static bool ReadTree(CActorInterface* actor, PlayerClient* sp, Tree& tree)
 {
 	tree = Tree{};
 	const int n = std::min(actor->GetNumberOfBones(), kMaxBoneScan);
@@ -665,11 +644,11 @@ struct BonePlan
 	uint32_t                     retryMs = 0;
 };
 
-std::unordered_map<CActorInterface*, BonePlan> s_plans;
-std::mutex                                     s_planMutex;
-uint32_t                                       s_planSweep = 0;
+static std::unordered_map<CActorInterface*, BonePlan> s_plans;
+static std::mutex                                     s_planMutex;
+static uint32_t                                       s_planSweep = 0;
 
-std::vector<int> Ancestors(const Tree& t, int i)
+static std::vector<int> Ancestors(const Tree& t, int i)
 {
 	std::vector<int> out;
 	for (; i >= 0; i = t.nodes[i].parent)
@@ -677,7 +656,7 @@ std::vector<int> Ancestors(const Tree& t, int i)
 	return out;
 }
 
-std::vector<int> TreePath(const Tree& t, int a, int b)
+static std::vector<int> TreePath(const Tree& t, int a, int b)
 {
 	const std::vector<int> up = Ancestors(t, a);
 	std::vector<int> tail;
@@ -704,15 +683,15 @@ std::vector<int> TreePath(const Tree& t, int a, int b)
 	return out;
 }
 
-float PathLength(const Tree& t, const std::vector<int>& path)
+static float PathLength(const Tree& t, const std::vector<int>& path)
 {
 	float len = 0.0f;
 	for (size_t i = 1; i < path.size(); ++i)
-		len += Len(Sub(t.nodes[path[i]].p, t.nodes[path[i - 1]].p));
+		len += glm::length((t.nodes[path[i]].p - t.nodes[path[i - 1]].p));
 	return len;
 }
 
-int Degree(const Tree& t, int i)
+static int Degree(const Tree& t, int i)
 {
 	const Node& nd = t.nodes[i];
 	int d = (nd.parent >= 0 && !t.nodes[nd.parent].decoy) ? 1 : 0;
@@ -722,7 +701,7 @@ int Degree(const Tree& t, int i)
 	return d;
 }
 
-bool HeadTag(const Node& nd)
+static bool HeadTag(const Node& nd)
 {
 	if (nd.tag.find("HEAD") != std::string::npos)
 		return true;
@@ -731,7 +710,7 @@ bool HeadTag(const Node& nd)
 	return nd.tag.size() > 5 && nd.tag.compare(3, 2, "HE") == 0 && nd.tag.compare(3, 4, "HEEL") != 0;
 }
 
-PlanChain MakePlanChain(const Tree& t, const std::vector<int>& path, BoneChainKind kind, float r0, float r1)
+static PlanChain MakePlanChain(const Tree& t, const std::vector<int>& path, BoneChainKind kind, float r0, float r1)
 {
 	PlanChain c;
 	c.kind = kind;
@@ -743,7 +722,7 @@ PlanChain MakePlanChain(const Tree& t, const std::vector<int>& path, BoneChainKi
 	return c;
 }
 
-bool Classify(const Tree& t, BonePlan& plan)
+static bool Classify(const Tree& t, BonePlan& plan)
 {
 	const float H = t.H;
 	plan.H = H;
@@ -767,7 +746,7 @@ bool Classify(const Tree& t, BonePlan& plan)
 	{
 		bool samePaw = false;
 		for (int f : feet)
-			if (Len(Sub(t.nodes[i].p, t.nodes[f].p)) < 0.12f * H)
+			if (glm::length((t.nodes[i].p - t.nodes[f].p)) < 0.12f * H)
 				samePaw = true;
 		if (!samePaw)
 			feet.push_back(i);
@@ -778,7 +757,7 @@ bool Classify(const Tree& t, BonePlan& plan)
 
 	auto isFootLeaf = [&](int i) {
 		for (int f : feet)
-			if (Len(Sub(t.nodes[i].p, t.nodes[f].p)) < 0.12f * H)
+			if (glm::length((t.nodes[i].p - t.nodes[f].p)) < 0.12f * H)
 				return true;
 		return false;
 	};
@@ -952,7 +931,7 @@ bool Classify(const Tree& t, BonePlan& plan)
 		const Node& base = t.nodes[r.path.front()];
 		BoneChainKind kind = BoneChainKind::Extra;
 		float r0 = 0.03f * H, r1 = 0.015f * H;
-		const bool nearPelvis = Len(Sub(base.p, pv.p)) < 0.2f * H;
+		const bool nearPelvis = glm::length((base.p - pv.p)) < 0.2f * H;
 		if (nearPelvis && tip.f < pv.f - 0.1f * H && len > 0.12f * H)
 		{
 			kind = BoneChainKind::Tail;
@@ -971,7 +950,7 @@ bool Classify(const Tree& t, BonePlan& plan)
 	return true;
 }
 
-BonePlan* PlanFor(CActorInterface* actor, PlayerClient* sp)
+static BonePlan* PlanFor(CActorInterface* actor, PlayerClient* sp)
 {
 	const uint32_t now = static_cast<uint32_t>(EQGetTime());
 	if (now - s_planSweep > 10000)
@@ -1022,7 +1001,7 @@ BonePlan* PlanFor(CActorInterface* actor, PlayerClient* sp)
 	return &p;
 }
 
-bool PlanChains(CActorInterface* actor, const BonePlan& plan, std::vector<BoneChain>& out, bool extrasOnly)
+static bool PlanChains(CActorInterface* actor, const BonePlan& plan, std::vector<BoneChain>& out, bool extrasOnly)
 {
 	const float gap = 0.01f * plan.H;
 	for (const PlanChain& pc : plan.chains)
@@ -1044,16 +1023,16 @@ bool PlanChains(CActorInterface* actor, const BonePlan& plan, std::vector<BoneCh
 		}
 		if (pc.extend && c.pts.size() >= 2)
 		{
-			const Vec3 last = c.pts.back();
-			const Vec3 dir = NormOr(Sub(last, c.pts[c.pts.size() - 2]), Vec3{ 0.0f, 0.0f, 1.0f });
-			PushPoint(c, Add(last, Mul(dir, (plan.quadruped ? 0.14f : 0.1f) * plan.H)), 0.04f * plan.H, gap);
+			const glm::vec3 last = c.pts.back();
+			const glm::vec3 dir = Normalize((last - c.pts[c.pts.size() - 2]), glm::vec3{ 0.0f, 0.0f, 1.0f }, 1e-5f);
+			PushPoint(c, (last + (dir * (plan.quadruped ? 0.14f : 0.1f) * plan.H)), 0.04f * plan.H, gap);
 		}
 		FinishChain(c, out);
 	}
 	return !out.empty();
 }
 
-bool Overlaps(const BoneChain& c, const std::vector<BoneChain>& existing, float tol)
+static bool Overlaps(const BoneChain& c, const std::vector<BoneChain>& existing, float tol)
 {
 	int close = 0;
 	for (const auto& p : c.pts)
@@ -1062,7 +1041,7 @@ bool Overlaps(const BoneChain& c, const std::vector<BoneChain>& existing, float 
 		for (const BoneChain& e : existing)
 		{
 			for (const auto& q : e.pts)
-				if (Len(Sub(p, q)) < tol)
+				if (glm::length((p - q)) < tol)
 				{
 					hit = true;
 					break;
@@ -1076,7 +1055,7 @@ bool Overlaps(const BoneChain& c, const std::vector<BoneChain>& existing, float 
 	return close * 5 >= static_cast<int>(c.pts.size()) * 3;
 }
 
-bool HorizontalSpine(const Skeleton& sk)
+static bool HorizontalSpine(const Skeleton& sk)
 {
 	const Joint& low = sk.pelvis.ok ? sk.pelvis : sk.chest;
 	if (!low.ok || !sk.head.ok)
@@ -1086,7 +1065,7 @@ bool HorizontalSpine(const Skeleton& sk)
 	return run > 1.3f * std::fabs(rise);
 }
 
-bool TreeNearSpawn(const std::vector<BoneChain>& chains, PlayerClient* sp)
+static bool TreeNearSpawn(const std::vector<BoneChain>& chains, PlayerClient* sp)
 {
 	const float H = std::max(SpawnHeight(sp), kMinEnvelope);
 	for (const BoneChain& c : chains)
@@ -1099,28 +1078,28 @@ bool TreeNearSpawn(const std::vector<BoneChain>& chains, PlayerClient* sp)
 	return false;
 }
 
-bool ChainOnSpawn(const BoneChain& c, PlayerClient* sp, float H)
+static bool ChainOnSpawn(const BoneChain& c, PlayerClient* sp, float H)
 {
 	const float wide = 1.5f * H + 2.0f;
 	const float tall = 1.5f * H + 3.0f;
 	const float span = std::max(H, 4.0f);
 	for (size_t i = 0; i < c.pts.size(); ++i)
 	{
-		const Vec3& p = c.pts[i];
+		const glm::vec3& p = c.pts[i];
 		if (std::hypot(p[0] - sp->X, p[1] - sp->Y) > wide || std::fabs(p[2] - sp->Z) > tall)
 			return false;
-		if (i > 0 && Len(Sub(p, c.pts[i - 1])) > span)
+		if (i > 0 && glm::length((p - c.pts[i - 1])) > span)
 			return false;
 	}
 	return c.pts.size() >= 2;
 }
 
-bool CoreChain(BoneChainKind kind)
+static bool CoreChain(BoneChainKind kind)
 {
 	return kind == BoneChainKind::Spine || kind == BoneChainKind::LegLeft || kind == BoneChainKind::LegRight;
 }
 
-bool CullChains(std::vector<BoneChain>& chains, PlayerClient* sp)
+static bool CullChains(std::vector<BoneChain>& chains, PlayerClient* sp)
 {
 	const float H = std::max(SpawnHeight(sp), kMinEnvelope);
 	bool hadSpine = false;
@@ -1154,8 +1133,6 @@ bool CullChains(std::vector<BoneChain>& chains, PlayerClient* sp)
 	}
 	return true;
 }
-
-} // namespace
 
 bool SpawnBoneChains(eqlib::PlayerClient* sp, std::vector<BoneChain>& out)
 {
@@ -1254,11 +1231,11 @@ bool SpawnCapsuleChains(eqlib::PlayerClient* sp, std::vector<BoneChain>& out)
 	}
 
 	const float h = sp->Heading * (6.28318531f / 512.0f);
-	const Vec3 fwd = { std::sin(h), std::cos(h), 0.0f };
-	const Vec3 side = { std::cos(h), -std::sin(h), 0.0f };
-	const Vec3 base = { sp->X, sp->Y, z0 };
+	const glm::vec3 fwd = { std::sin(h), std::cos(h), 0.0f };
+	const glm::vec3 side = { std::cos(h), -std::sin(h), 0.0f };
+	const glm::vec3 base = { sp->X, sp->Y, z0 };
 	auto at = [&](float s, float f, float z) {
-		return Add(base, Add(Add(Mul(side, s * H), Mul(fwd, f * H)), Vec3{ 0.0f, 0.0f, z * H }));
+		return (base + (((side * s * H) + (fwd * f * H)) + glm::vec3{ 0.0f, 0.0f, z * H }));
 	};
 	const float gap = 0.01f * H;
 
@@ -1389,6 +1366,11 @@ void DescribeSpawnBones(eqlib::PlayerClient* sp, std::vector<std::string>& lines
 	for (size_t i = 0; i < bones.size() && i < 40; ++i)
 		some += " " + bones[i].name;
 	lines.push_back(some);
+}
+
+float BodyHeight(const PlayerClient* spawn)
+{
+	return spawn && spawn->AvatarHeight > 0.5f ? spawn->AvatarHeight : 6.0f;
 }
 
 } // namespace eqgfx::gpu

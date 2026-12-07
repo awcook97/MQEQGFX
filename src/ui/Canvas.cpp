@@ -19,9 +19,7 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-SkinnedWindow* GenericFor(const CXWnd* wnd, std::vector<SkinnedWindow>& windows)
+static SkinnedWindow* GenericFor(const CXWnd* wnd, std::vector<SkinnedWindow>& windows)
 {
 	for (SkinnedWindow& w : windows)
 		if (w.wnd == wnd && w.skin == Skin::Generic)
@@ -29,7 +27,7 @@ SkinnedWindow* GenericFor(const CXWnd* wnd, std::vector<SkinnedWindow>& windows)
 	return nullptr;
 }
 
-void CollectHoles(CXWnd* wnd, std::vector<CXRect>& out)
+static void CollectHoles(CXWnd* wnd, std::vector<CXRect>& out)
 {
 	const CXStr* name = wnd->GetWindowName();
 	if (name && !name->empty())
@@ -42,7 +40,7 @@ void CollectHoles(CXWnd* wnd, std::vector<CXRect>& out)
 			out.push_back(child->GetScreenRect());
 }
 
-std::vector<CXRect> Subtract(const CXRect& bounds, const std::vector<CXRect>& holes)
+static std::vector<CXRect> Subtract(const CXRect& bounds, const std::vector<CXRect>& holes)
 {
 	std::vector<CXRect> pieces{ bounds };
 	for (const CXRect& h : holes)
@@ -78,7 +76,7 @@ struct DrawCopy
 	ImVector<ImDrawVert> vtx;
 };
 
-void AppendClipped(ImDrawList* dst, const ImVector<ImDrawCmd>& cmds, const ImVector<ImDrawIdx>& idxBuf,
+static void AppendClipped(ImDrawList* dst, const ImVector<ImDrawCmd>& cmds, const ImVector<ImDrawIdx>& idxBuf,
 	const ImVector<ImDrawVert>& vtxBuf, const ImVec4& clip)
 {
 	for (const ImDrawCmd& cmd : cmds)
@@ -118,7 +116,7 @@ void AppendClipped(ImDrawList* dst, const ImVector<ImDrawCmd>& cmds, const ImVec
 	}
 }
 
-ImDrawList* Scratch(const ImDrawList* like)
+static ImDrawList* Scratch(const ImDrawList* like)
 {
 	static ImGuiContext* owner = nullptr;
 	static ImDrawList* scratch = nullptr;
@@ -147,11 +145,11 @@ struct CachedDraw
 	int      controls = 0;
 };
 
-std::unordered_map<const CXWnd*, CachedDraw> s_cache;
-uintptr_t                                    s_cacheAtlas = 0;
-ImGuiContext*                                s_cacheOwner = nullptr;
+static std::unordered_map<const CXWnd*, CachedDraw> s_cache;
+static uintptr_t                                    s_cacheAtlas = 0;
+static ImGuiContext*                                s_cacheOwner = nullptr;
 
-uintptr_t AtlasSignature()
+static uintptr_t AtlasSignature()
 {
 	uintptr_t sig = 0;
 	const auto mix = [&sig](const ImFontAtlas* atlas) {
@@ -168,7 +166,7 @@ uintptr_t AtlasSignature()
 	return sig;
 }
 
-void PrepareCache(double now)
+static void PrepareCache(double now)
 {
 	const uintptr_t atlas = AtlasSignature();
 	if (s_cacheOwner != ImGui::GetCurrentContext() || atlas != s_cacheAtlas || perf::UiRateSeconds() <= 0.0)
@@ -182,7 +180,7 @@ void PrepareCache(double now)
 		it = now - it->second.at > 5.0 ? s_cache.erase(it) : std::next(it);
 }
 
-bool UnderMouse(const CXRect& bounds)
+static bool UnderMouse(const CXRect& bounds)
 {
 	if (!pWndMgr)
 		return false;
@@ -190,7 +188,7 @@ bool UnderMouse(const CXRect& bounds)
 	return m.x >= bounds.left && m.x < bounds.right && m.y >= bounds.top && m.y < bounds.bottom;
 }
 
-void DrawDirect(DrawContext& ctx, ImDrawListSplitter& layers, CXWnd* wnd, uint8_t alpha, const CXRect& bounds,
+static void DrawDirect(DrawContext& ctx, ImDrawListSplitter& layers, CXWnd* wnd, uint8_t alpha, const CXRect& bounds,
 	const std::vector<CXRect>& pieces)
 {
 	if (pieces.size() == 1)
@@ -219,7 +217,7 @@ void DrawDirect(DrawContext& ctx, ImDrawListSplitter& layers, CXWnd* wnd, uint8_
 	}
 }
 
-void AppendPieces(DrawContext& ctx, ImDrawList* target, const DrawCopy& copy, const std::vector<CXRect>& pieces)
+static void AppendPieces(DrawContext& ctx, ImDrawList* target, const DrawCopy& copy, const std::vector<CXRect>& pieces)
 {
 	for (const CXRect& piece : pieces)
 	{
@@ -229,7 +227,7 @@ void AppendPieces(DrawContext& ctx, ImDrawList* target, const DrawCopy& copy, co
 	}
 }
 
-void DrawPieces(DrawContext& ctx, ImDrawListSplitter& layers, CXWnd* wnd, uint8_t alpha, const CXRect& bounds,
+static void DrawPieces(DrawContext& ctx, ImDrawListSplitter& layers, CXWnd* wnd, uint8_t alpha, const CXRect& bounds,
 	const std::vector<CXRect>& holes)
 {
 	const std::vector<CXRect> pieces = Subtract(bounds, holes);
@@ -296,7 +294,7 @@ void DrawPieces(DrawContext& ctx, ImDrawListSplitter& layers, CXWnd* wnd, uint8_
 	ctx.dynamic = outerDynamic;
 }
 
-float UiScale()
+static float UiScale()
 {
 	const float extent = static_cast<float>(pWndMgr->ScreenExtentX);
 	if (extent <= 0.0f)
@@ -304,8 +302,6 @@ float UiScale()
 	const float scale = ImGui::GetIO().DisplaySize.x / extent;
 	return (scale > 0.25f && scale < 8.0f) ? scale : 1.0f;
 }
-
-} // namespace
 
 void ForgetUiDrawCache()
 {

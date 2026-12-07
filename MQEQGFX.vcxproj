@@ -167,6 +167,7 @@
     <ClInclude Include="src\gpu\effects\SpellFxLooks.h" />
     <ClInclude Include="src\gpu\FxCamera.h" />
     <ClInclude Include="src\gpu\FxCatalog.h" />
+    <ClInclude Include="src\gpu\FxMath.h" />
     <ClInclude Include="src\gpu\Glyphs.h" />
     <ClInclude Include="src\gpu\LineFX.h" />
     <ClInclude Include="src\model\dds.h" />
@@ -199,6 +200,7 @@
     <ClInclude Include="src\gpu\Shells.h" />
     <ClInclude Include="src\gpu\Shimmer.h" />
     <ClInclude Include="src\gpu\StateGuard.h" />
+    <ClInclude Include="src\gpu\TexGen.h" />
     <ClInclude Include="src\gpu\Vines.h" />
     <ClInclude Include="src\gpu\VolumeFX.h" />
     <ClInclude Include="src\gpu\Wings.h" />

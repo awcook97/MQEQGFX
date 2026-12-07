@@ -1,11 +1,9 @@
 #include "../../MQEQGFX.h"
 
-namespace {
+namespace eqgfx {
 
-ActorAnimationStats s_counting;
-ActorAnimationStats s_last;
-
-} // namespace
+static ActorAnimationStats s_counting;
+static ActorAnimationStats s_last;
 
 void NoteActorAnimation(bool distant, bool skipped)
 {
@@ -25,3 +23,5 @@ void SampleActorAnimationStats()
 }
 
 ActorAnimationStats GetActorAnimationStats() { return s_last; }
+
+} // namespace eqgfx

@@ -19,15 +19,13 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
 struct KnownWindow
 {
 	const char* name;
 	Skin        skin;
 };
 
-constexpr KnownWindow kKnownWindows[] = {
+static constexpr KnownWindow kKnownWindows[] = {
 	{ "PlayerWindow", Skin::Hide },
 	{ "TargetWindow", Skin::Hide },
 	{ "TargetOfTargetWindow", Skin::Hide },
@@ -53,35 +51,35 @@ constexpr KnownWindow kKnownWindows[] = {
 	{ kBagsName, Skin::Bags },
 };
 
-constexpr size_t kMaxSkinned = 128;
-constexpr size_t kMaxWindowName = 200;
+static constexpr size_t kMaxSkinned = 128;
+static constexpr size_t kMaxWindowName = 200;
 
-std::vector<SkinnedWindow> s_windows;
-UiDebug s_debug;
+static std::vector<SkinnedWindow> s_windows;
+static UiDebug s_debug;
 
-constexpr size_t kMaxHidden = 64;
-std::array<const CXWnd*, kMaxHidden> s_hidden = {};
-size_t s_hiddenCount = 0;
+static constexpr size_t kMaxHidden = 64;
+static std::array<const CXWnd*, kMaxHidden> s_hidden = {};
+static size_t s_hiddenCount = 0;
 
-bool s_mirror = false;
-std::unordered_set<const CXWnd*> s_mirrored;
+static bool s_mirror = false;
+static std::unordered_set<const CXWnd*> s_mirrored;
 struct MirrorCheck
 {
 	const void* vtable = nullptr;
 	uint32_t    at = 0;
 	bool        covered = false;
 };
-std::unordered_map<const CXWnd*, MirrorCheck> s_mirrorChecks;
+static std::unordered_map<const CXWnd*, MirrorCheck> s_mirrorChecks;
 
-bool s_hookInstalled = false;
-bool s_hookTried = false;
-std::vector<CXWnd*> s_chatTops;
-std::vector<CXWnd*> s_bagWnds;
-std::unordered_set<CXWnd*> s_flagged;
-bool s_hotButtonHookInstalled = false;
-bool s_hotButtonHookTried = false;
+static bool s_hookInstalled = false;
+static bool s_hookTried = false;
+static std::vector<CXWnd*> s_chatTops;
+static std::vector<CXWnd*> s_bagWnds;
+static std::unordered_set<CXWnd*> s_flagged;
+static bool s_hotButtonHookInstalled = false;
+static bool s_hotButtonHookTried = false;
 
-bool IsHidden(const CXWnd* wnd)
+static bool IsHidden(const CXWnd* wnd)
 {
 	for (size_t i = 0; i < s_hiddenCount; ++i)
 		if (s_hidden[i] == wnd)
@@ -89,7 +87,7 @@ bool IsHidden(const CXWnd* wnd)
 	return false;
 }
 
-void RefreshClipRects(CXWnd* wnd)
+static void RefreshClipRects(CXWnd* wnd)
 {
 	if (!wnd->IsVisible())
 		return;
@@ -122,7 +120,7 @@ public:
 	}
 };
 
-bool RunOurHotButton(const CHotButtonWnd* wnd, int slot)
+static bool RunOurHotButton(const CHotButtonWnd* wnd, int slot)
 {
 	if (s_debug.keepNative || ProfileClass().empty() || slot < 0 || slot >= kHotSlots)
 		return false;
@@ -149,7 +147,7 @@ public:
 	}
 };
 
-void InstallHotButtonHook()
+static void InstallHotButtonHook()
 {
 	if (s_hotButtonHookInstalled || s_hotButtonHookTried || !CHotButtonWnd__DoHotButton)
 		return;
@@ -160,7 +158,7 @@ void InstallHotButtonHook()
 		WriteChatf("\ag[MQEQGFX]\ax native ui: could not hook the hot button keys");
 }
 
-void InstallDrawHook()
+static void InstallDrawHook()
 {
 	if (s_hookInstalled || s_hookTried || !CXWnd__DoAllDrawing)
 		return;
@@ -171,7 +169,7 @@ void InstallDrawHook()
 		WriteChatf("\ag[MQEQGFX]\ax native ui: could not hook window drawing, replaced windows stay as they are");
 }
 
-void RemoveDrawHook()
+static void RemoveDrawHook()
 {
 	s_hiddenCount = 0;
 	s_hookTried = false;
@@ -187,7 +185,7 @@ void RemoveDrawHook()
 	s_hookInstalled = false;
 }
 
-bool IsLiveTopWindow(const CXWnd* wnd)
+static bool IsLiveTopWindow(const CXWnd* wnd)
 {
 	if (!wnd || !pWndMgr)
 		return false;
@@ -197,7 +195,7 @@ bool IsLiveTopWindow(const CXWnd* wnd)
 	return false;
 }
 
-bool Flag(CXWnd* wnd)
+static bool Flag(CXWnd* wnd)
 {
 	if (!(wnd->WindowStyle & CWS_NOHITTEST))
 	{
@@ -207,17 +205,17 @@ bool Flag(CXWnd* wnd)
 	return s_flagged.count(wnd) != 0;
 }
 
-void DropClickThrough(SkinnedWindow& w)
+static void DropClickThrough(SkinnedWindow& w)
 {
 	w.clickThrough = nullptr;
 }
 
-void SetClickThrough(SkinnedWindow& w, CXWnd* want)
+static void SetClickThrough(SkinnedWindow& w, CXWnd* want)
 {
 	w.clickThrough = want && Flag(want) ? want : nullptr;
 }
 
-void ReconcileFlags(bool keepWanted)
+static void ReconcileFlags(bool keepWanted)
 {
 	std::unordered_set<CXWnd*> wanted;
 	if (keepWanted)
@@ -242,7 +240,7 @@ void ReconcileFlags(bool keepWanted)
 	}
 }
 
-int ReleaseAllClickThrough()
+static int ReleaseAllClickThrough()
 {
 	int cleared = 0;
 	if (pWndMgr)
@@ -274,7 +272,7 @@ int ReleaseAllClickThrough()
 	return cleared;
 }
 
-void ChatTops(std::vector<CXWnd*>& out)
+static void ChatTops(std::vector<CXWnd*>& out)
 {
 	out.clear();
 	CChatWindowManager* cm = pChatManager.get();
@@ -292,7 +290,7 @@ void ChatTops(std::vector<CXWnd*>& out)
 	}
 }
 
-void PulseChat(SkinnedWindow& w)
+static void PulseChat(SkinnedWindow& w)
 {
 	std::vector<CXWnd*> tops;
 	ChatTops(tops);
@@ -311,7 +309,7 @@ void PulseChat(SkinnedWindow& w)
 	}
 }
 
-void OpenBags(std::vector<CXWnd*>& out)
+static void OpenBags(std::vector<CXWnd*>& out)
 {
 	out.clear();
 	CContainerMgr* mgr = pContainerMgr.get();
@@ -323,7 +321,7 @@ void OpenBags(std::vector<CXWnd*>& out)
 			out.push_back(wnd);
 }
 
-void PulseBags(SkinnedWindow& w)
+static void PulseBags(SkinnedWindow& w)
 {
 	std::vector<CXWnd*> bags;
 	OpenBags(bags);
@@ -342,7 +340,7 @@ void PulseBags(SkinnedWindow& w)
 	}
 }
 
-void ForgetWindows()
+static void ForgetWindows()
 {
 	s_bagWnds.clear();
 	s_chatTops.clear();
@@ -359,7 +357,7 @@ void ForgetWindows()
 	ForgetIconSheets();
 }
 
-bool SetReplace(SkinnedWindow& w, bool on)
+static bool SetReplace(SkinnedWindow& w, bool on)
 {
 	if (w.replace == on)
 		return false;
@@ -368,7 +366,7 @@ bool SetReplace(SkinnedWindow& w, bool on)
 	return true;
 }
 
-void ListWindows()
+static void ListWindows()
 {
 	WriteChatf("\ag[MQEQGFX]\ax native ui: draw hook %s, %d hidden", s_hookInstalled ? "\agon\ax" : "\aroff\ax", HiddenCount());
 	for (const SkinnedWindow& w : s_windows)
@@ -376,7 +374,7 @@ void ListWindows()
 			w.wnd ? "" : " \a-w(not loaded)\ax");
 }
 
-void PulseMirror()
+static void PulseMirror()
 {
 	if (!s_mirror || !s_hookInstalled || !pWndMgr)
 		return;
@@ -403,7 +401,7 @@ void PulseMirror()
 	}
 }
 
-void ListMirror()
+static void ListMirror()
 {
 	WriteChatf("\ag[MQEQGFX]\ax mirror ui: %s, %d drawn", s_mirror ? "\agon\ax" : "\aroff\ax", MirroredCount());
 	WriteChatf("\ag[MQEQGFX]\ax %s", MapStatus().c_str());
@@ -411,8 +409,6 @@ void ListMirror()
 		WriteChatf("\ag[MQEQGFX]\ax   %s %s%s%s", row.ours ? "\ag[native]\ax" : row.mirrored ? "\ag[mirror]\ax" : "\a-w[stock]\ax ",
 			row.name.c_str(), row.reason.empty() ? "" : " \a-w", row.reason.c_str());
 }
-
-} // namespace
 
 std::vector<SkinnedWindow>& SkinnedWindows() { return s_windows; }
 UiDebug& Debug()                              { return s_debug; }

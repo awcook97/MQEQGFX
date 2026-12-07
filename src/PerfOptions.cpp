@@ -13,26 +13,16 @@
 
 namespace eqgfx::perf {
 
-namespace {
+static constexpr const char* kSection = "Perf";
 
-constexpr const char* kSection = "Perf";
+static Options                  s_options;
+static uint32_t                 s_generation = 1;
+static std::vector<std::string> s_keepStock;
+static bool                     s_ambientSaved = false;
+static bool                     s_savedClassFx = false;
+static bool                     s_savedWorldHover = false;
 
-Options                  s_options;
-uint32_t                 s_generation = 1;
-std::vector<std::string> s_keepStock;
-bool                     s_ambientSaved = false;
-bool                     s_savedClassFx = false;
-bool                     s_savedWorldHover = false;
-
-std::string Lower(std::string_view s)
-{
-	std::string out(s);
-	for (char& c : out)
-		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-	return out;
-}
-
-void Write()
+static void Write()
 {
 	settings::File& file = settings::Global();
 	if (!file.IsOpen())
@@ -73,7 +63,7 @@ void Write()
 	file.MarkDirty();
 }
 
-Options Clamped(Options o)
+static Options Clamped(Options o)
 {
 	o.background = static_cast<Background>(std::clamp<int>(o.background, 0, Background_Count - 1));
 	o.uiRate = static_cast<UiRate>(std::clamp<int>(o.uiRate, 0, UiRate_Count - 1));
@@ -111,21 +101,21 @@ struct FxPart
 	bool       ambientOff;
 };
 
-constexpr UiPart kUiFastest = { Background_Flat, false, UiRate_15, false, true, true, true, false, true };
-constexpr UiPart kUiLossless = { Background_EqTexture, true, UiRate_60, true, false, false, false, true, true };
-constexpr UiPart kUiStock = { Background_EqTexture, true, UiRate_EveryFrame, true, false, false, false, true, false };
+static constexpr UiPart kUiFastest = { Background_Flat, false, UiRate_15, false, true, true, true, false, true };
+static constexpr UiPart kUiLossless = { Background_EqTexture, true, UiRate_60, true, false, false, false, true, true };
+static constexpr UiPart kUiStock = { Background_EqTexture, true, UiRate_EveryFrame, true, false, false, false, true, false };
 
-constexpr FxPart kFxFastest = { 1024, false, false, false, false, false, false, EffectRate_15, MeshDetail_Reduced,
+static constexpr FxPart kFxFastest = { 1024, false, false, false, false, false, false, EffectRate_15, MeshDetail_Reduced,
 	gpu::FxQuality_Low, true, true, true, 10.0f, false, true };
-constexpr FxPart kFxBest = { 8192, true, true, true, true, true, true, EffectRate_EveryPulse, MeshDetail_Full,
+static constexpr FxPart kFxBest = { 8192, true, true, true, true, true, true, EffectRate_EveryPulse, MeshDetail_Full,
 	gpu::FxQuality_Ultra, true, true, false, 10.0f, false, false };
-constexpr FxPart kFxHigh = { 6144, true, true, true, true, true, true, EffectRate_EveryPulse, MeshDetail_Full,
+static constexpr FxPart kFxHigh = { 6144, true, true, true, true, true, true, EffectRate_EveryPulse, MeshDetail_Full,
 	gpu::FxQuality_High, true, true, true, 150.0f, false, false };
-constexpr FxPart kFxMedium = { 4096, true, true, true, true, false, true, EffectRate_EveryPulse, MeshDetail_Reduced,
+static constexpr FxPart kFxMedium = { 4096, true, true, true, true, false, true, EffectRate_EveryPulse, MeshDetail_Reduced,
 	gpu::FxQuality_Medium, true, true, true, 60.0f, false, false };
-constexpr FxPart kFxLow = { 2048, true, true, true, false, false, true, EffectRate_EveryPulse, MeshDetail_Reduced,
+static constexpr FxPart kFxLow = { 2048, true, true, true, false, false, true, EffectRate_EveryPulse, MeshDetail_Reduced,
 	gpu::FxQuality_Low, true, true, true, 20.0f, false, false };
-constexpr FxPart kFxStock = { 8192, true, true, true, true, true, true, EffectRate_EveryPulse, MeshDetail_Full,
+static constexpr FxPart kFxStock = { 8192, true, true, true, true, true, true, EffectRate_EveryPulse, MeshDetail_Full,
 	-1, false, false, false, 10.0f, true, false };
 
 struct PresetDef
@@ -136,7 +126,7 @@ struct PresetDef
 	const FxPart* fx;
 };
 
-constexpr PresetDef kPresets[Preset_Count] = {
+static constexpr PresetDef kPresets[Preset_Count] = {
 	{ "Max Performance", "every MQEQGFX speed setting at its fastest: flat cached UI, low effects, no shimmer, volumes, "
 		"meshes or spell particles; class animations and world hover off until another effects preset", &kUiFastest,
 		&kFxFastest },
@@ -154,7 +144,7 @@ constexpr PresetDef kPresets[Preset_Count] = {
 		"lod; effect quality is left as it is", &kUiStock, &kFxStock },
 };
 
-void ApplyUi(const UiPart& u, Options& o)
+static void ApplyUi(const UiPart& u, Options& o)
 {
 	o.background = u.background;
 	o.stockControlTextures = u.stockControlTextures;
@@ -167,7 +157,7 @@ void ApplyUi(const UiPart& u, Options& o)
 	SetUiTextBatchEnabled(u.uiTextBatching);
 }
 
-void ApplyFx(const FxPart& f, Options& o)
+static void ApplyFx(const FxPart& f, Options& o)
 {
 	o.maxParticles = f.maxParticles;
 	o.wings = f.wings;
@@ -217,13 +207,11 @@ void ApplyFx(const FxPart& f, Options& o)
 	}
 }
 
-bool RateCombo(const char* label, int& value, const char* const* names, int count)
+static bool RateCombo(const char* label, int& value, const char* const* names, int count)
 {
 	ImGui::SetNextItemWidth(160.0f);
 	return ImGui::Combo(label, &value, names, count);
 }
-
-} // namespace
 
 const Options& Get()
 {
@@ -246,13 +234,13 @@ bool KeepStock(std::string_view windowName)
 {
 	if (s_keepStock.empty())
 		return false;
-	const std::string key = Lower(windowName);
+	const std::string key = mq::to_lower_copy(windowName);
 	return std::find(s_keepStock.begin(), s_keepStock.end(), key) != s_keepStock.end();
 }
 
 void SetKeepStock(std::string_view windowName, bool keep)
 {
-	const std::string key = Lower(windowName);
+	const std::string key = mq::to_lower_copy(windowName);
 	const auto it = std::find(s_keepStock.begin(), s_keepStock.end(), key);
 	if (keep && it == s_keepStock.end())
 		s_keepStock.push_back(key);
@@ -323,7 +311,7 @@ void Load()
 		if (end == std::string::npos)
 			end = keep.size();
 		if (end > start)
-			s_keepStock.push_back(Lower(std::string_view(keep).substr(start, end - start)));
+			s_keepStock.push_back(mq::to_lower_copy(std::string_view(keep).substr(start, end - start)));
 		start = end + 1;
 	}
 	++s_generation;

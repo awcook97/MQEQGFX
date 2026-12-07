@@ -18,26 +18,24 @@
 
 namespace eqgfx::ui {
 
-namespace {
+static constexpr const char* kSection = "UI";
+static constexpr const char* kColorSection = "Colors";
 
-constexpr const char* kSection = "UI";
-constexpr const char* kColorSection = "Colors";
+static bool     s_loaded = false;
+static bool     s_dirty = false;
+static uint32_t s_changedAt = 0;
+static int      s_colorTheme = 0;
+static float    s_textScale = 1.0f;
+static char     s_colorFilter[64] = {};
 
-bool     s_loaded = false;
-bool     s_dirty = false;
-uint32_t s_changedAt = 0;
-int      s_colorTheme = 0;
-float    s_textScale = 1.0f;
-char     s_colorFilter[64] = {};
-
-std::string HexOf(ImU32 color)
+static std::string HexOf(ImU32 color)
 {
 	char text[16];
 	std::snprintf(text, sizeof(text), "%08X", ToARGB(color));
 	return text;
 }
 
-bool ReadHex(const std::string& text, ImU32& out)
+static bool ReadHex(const std::string& text, ImU32& out)
 {
 	if (text.empty())
 		return false;
@@ -49,7 +47,7 @@ bool ReadHex(const std::string& text, ImU32& out)
 	return true;
 }
 
-void WriteColors()
+static void WriteColors()
 {
 	settings::Section section;
 	Palette& p = MutableColors();
@@ -60,7 +58,7 @@ void WriteColors()
 	settings::Global().SetSection(kColorSection, std::move(section));
 }
 
-void Write()
+static void Write()
 {
 	std::string list;
 	for (const SkinnedWindow& w : SkinnedWindows())
@@ -77,20 +75,20 @@ void Write()
 	WriteColors();
 }
 
-ImVec4 Shade(ImU32 color, float alpha)
+static ImVec4 Shade(ImU32 color, float alpha)
 {
 	ImVec4 v = ImGui::ColorConvertU32ToFloat4(color);
 	v.w = std::clamp(alpha, 0.0f, 1.0f);
 	return v;
 }
 
-ImVec4 Deepen(ImU32 color, float k, float alpha)
+static ImVec4 Deepen(ImU32 color, float k, float alpha)
 {
 	ImVec4 v = ImGui::ColorConvertU32ToFloat4(color);
 	return ImVec4(v.x * k, v.y * k, v.z * k, std::clamp(alpha, 0.0f, 1.0f));
 }
 
-unitframes::FrameColors FramesFromSeed(const ColorSeed& s)
+static unitframes::FrameColors FramesFromSeed(const ColorSeed& s)
 {
 	unitframes::FrameColors c;
 	c.bg = Shade(s.panel, 0.85f);
@@ -132,7 +130,7 @@ unitframes::FrameColors FramesFromSeed(const ColorSeed& s)
 	return c;
 }
 
-void DrawColorEditor()
+static void DrawColorEditor()
 {
 	Palette& p = MutableColors();
 	ImGui::SetNextItemWidth(130.0f);
@@ -177,7 +175,7 @@ void DrawColorEditor()
 	}
 }
 
-const char* SkinName(Skin skin)
+static const char* SkinName(Skin skin)
 {
 	switch (skin)
 	{
@@ -199,7 +197,7 @@ const char* SkinName(Skin skin)
 	return "";
 }
 
-void DrawWindowRows(bool debug)
+static void DrawWindowRows(bool debug)
 {
 	const int columns = debug ? 5 : 2;
 	if (!ImGui::BeginTable("##nativeui", columns, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
@@ -259,7 +257,7 @@ void DrawWindowRows(bool debug)
 	ImGui::EndTable();
 }
 
-void DrawMirrorOptions()
+static void DrawMirrorOptions()
 {
 	perf::Options o = perf::Get();
 	bool changed = false;
@@ -312,14 +310,12 @@ void DrawMirrorOptions()
 	}
 }
 
-void SetAll(bool on)
+static void SetAll(bool on)
 {
 	for (SkinnedWindow& w : SkinnedWindows())
 		w.replace = on;
 	MarkUiSettingsDirty();
 }
-
-} // namespace
 
 void LoadUiSettings()
 {

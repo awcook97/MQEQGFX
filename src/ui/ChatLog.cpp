@@ -10,13 +10,11 @@
 
 namespace eqgfx::ui {
 
-namespace {
+static constexpr size_t kMaxPending = 2000;
 
-constexpr size_t kMaxPending = 2000;
-
-std::mutex               s_mutex;
-std::vector<ChatLine>    s_pending;
-std::vector<std::string> s_links;
+static std::mutex               s_mutex;
+static std::vector<ChatLine>    s_pending;
+static std::vector<std::string> s_links;
 
 enum Legacy : uint32_t
 {
@@ -32,7 +30,7 @@ struct FilterDef
 	int        colors[3];
 };
 
-constexpr FilterDef kDefs[] = {
+static constexpr FilterDef kDefs[] = {
 	{ { "say", "Say", "Chat" }, L_Public, { USERCOLOR_SAY, USERCOLOR_ECHO_SAY } },
 	{ { "tell", "Tells", "Chat" }, L_Tell, { USERCOLOR_TELL, USERCOLOR_ECHO_TELL } },
 	{ { "group", "Group", "Chat" }, L_Group, { USERCOLOR_GROUP, USERCOLOR_ECHO_GROUP } },
@@ -158,7 +156,7 @@ constexpr FilterDef kDefs[] = {
 };
 static_assert(std::size(kDefs) <= kMaxChatFilters);
 
-const std::vector<ChatFilter>& FilterList()
+static const std::vector<ChatFilter>& FilterList()
 {
 	static const std::vector<ChatFilter> list = [] {
 		std::vector<ChatFilter> out;
@@ -169,7 +167,7 @@ const std::vector<ChatFilter>& FilterList()
 	return list;
 }
 
-uint16_t IndexOfKey(std::string_view key)
+static uint16_t IndexOfKey(std::string_view key)
 {
 	for (size_t i = 0; i < std::size(kDefs); ++i)
 		if (key == kDefs[i].filter.key)
@@ -177,7 +175,7 @@ uint16_t IndexOfKey(std::string_view key)
 	return 0;
 }
 
-uint16_t FilterOf(uint32_t color)
+static uint16_t FilterOf(uint32_t color)
 {
 	static const std::vector<uint16_t> byColor = [] {
 		std::vector<uint16_t> table(USERCOLOR_SAY + NUM_USER_COLORS, IndexOfKey("other"));
@@ -190,7 +188,7 @@ uint16_t FilterOf(uint32_t color)
 	return color < byColor.size() ? byColor[color] : byColor[USERCOLOR_DEFAULT];
 }
 
-uint32_t RgbaOf(int color)
+static uint32_t RgbaOf(int color)
 {
 	if (color >= USERCOLOR_SAY && pChatManager)
 	{
@@ -200,15 +198,13 @@ uint32_t RgbaOf(int color)
 	return Colors().text;
 }
 
-void Push(ChatLine&& line)
+static void Push(ChatLine&& line)
 {
 	std::scoped_lock lock(s_mutex);
 	if (s_pending.size() >= kMaxPending)
 		s_pending.erase(s_pending.begin(), s_pending.begin() + kMaxPending / 4);
 	s_pending.push_back(std::move(line));
 }
-
-} // namespace
 
 std::span<const ChatFilter> ChatFilters()
 {

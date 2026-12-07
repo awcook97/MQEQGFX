@@ -14,9 +14,7 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-HotButton Make(const char* label, std::string cmd)
+static HotButton Make(const char* label, std::string cmd)
 {
 	HotButton b;
 	b.label = label;
@@ -24,7 +22,7 @@ HotButton Make(const char* label, std::string cmd)
 	return b;
 }
 
-HotButton DiscButton(const EQ_Spell* spell)
+static HotButton DiscButton(const EQ_Spell* spell)
 {
 	HotButton b = Make(spell->Name, std::string("/disc ") + spell->Name);
 	b.iconType = ButtonIcon::Spell;
@@ -34,7 +32,7 @@ HotButton DiscButton(const EQ_Spell* spell)
 	return b;
 }
 
-bool BeginOurWindow(SkinnedWindow& w, const char* id, const ImVec2& size, bool& open)
+static bool BeginOurWindow(SkinnedWindow& w, const char* id, const ImVec2& size, bool& open)
 {
 	const CXRect r = w.wnd->GetScreenRect();
 	ImGui::SetNextWindowPos(ImVec2(static_cast<float>(r.left), static_cast<float>(r.top)), ImGuiCond_FirstUseEver);
@@ -46,14 +44,14 @@ bool BeginOurWindow(SkinnedWindow& w, const char* id, const ImVec2& size, bool& 
 	return shown;
 }
 
-void EndOurWindow(SkinnedWindow& w, bool open)
+static void EndOurWindow(SkinnedWindow& w, bool open)
 {
 	ImGui::End();
 	if (!open)
 		w.wnd->Show(false);
 }
 
-bool BackgroundMenu(const char* id)
+static bool BackgroundMenu(const char* id)
 {
 	if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemHovered()
 		&& ImGui::IsMouseClicked(ImGuiMouseButton_Right))
@@ -61,7 +59,7 @@ bool BackgroundMenu(const char* id)
 	return ImGui::BeginPopup(id);
 }
 
-void DrawButtonFace(const HotButton& b, bool labels)
+static void DrawButtonFace(const HotButton& b, bool labels)
 {
 	const Palette& p = Colors();
 	ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -87,7 +85,7 @@ void DrawButtonFace(const HotButton& b, bool labels)
 	dl->AddRect(mn, mx, p.buttonEdge, p.rounding);
 }
 
-constexpr const char* kActions = "Actions";
+static constexpr const char* kActions = "Actions";
 
 struct ActionTab
 {
@@ -95,12 +93,12 @@ struct ActionTab
 	const char* set;
 };
 
-constexpr ActionTab kActionTabs[] = {
+static constexpr ActionTab kActionTabs[] = {
 	{ "Main", "Actions.Main" }, { "Abilities", "Actions.Abilities" },
 	{ "Combat", "Actions.Combat" }, { "Socials", "Actions.Socials" },
 };
 
-void SeedSkills(std::vector<HotButton>& out, const int* skills, int count)
+static void SeedSkills(std::vector<HotButton>& out, const int* skills, int count)
 {
 	for (int i = 0; i < count; ++i)
 	{
@@ -111,7 +109,7 @@ void SeedSkills(std::vector<HotButton>& out, const int* skills, int count)
 	}
 }
 
-void Seed(size_t tab, std::vector<HotButton>& out)
+static void Seed(size_t tab, std::vector<HotButton>& out)
 {
 	if (!pEverQuestInfo)
 		return;
@@ -155,7 +153,7 @@ void Seed(size_t tab, std::vector<HotButton>& out)
 	}
 }
 
-bool HasButton(const std::vector<HotButton>& buttons, const char* name)
+static bool HasButton(const std::vector<HotButton>& buttons, const char* name)
 {
 	for (const HotButton& b : buttons)
 		if (ci_equals(b.label, name))
@@ -163,12 +161,12 @@ bool HasButton(const std::vector<HotButton>& buttons, const char* name)
 	return false;
 }
 
-HotButton SkillButton(const char* name)
+static HotButton SkillButton(const char* name)
 {
 	return Make(name, std::string("/doability \"") + name + "\"");
 }
 
-bool AddMissing(std::vector<HotButton>& buttons, const int* skills, int count)
+static bool AddMissing(std::vector<HotButton>& buttons, const int* skills, int count)
 {
 	bool added = false;
 	for (int i = 0; i < count; ++i)
@@ -183,7 +181,7 @@ bool AddMissing(std::vector<HotButton>& buttons, const int* skills, int count)
 	return added;
 }
 
-void SkillPicker(size_t tab, std::vector<HotButton>& buttons, const std::string& set)
+static void SkillPicker(size_t tab, std::vector<HotButton>& buttons, const std::string& set)
 {
 	if (ImGui::BeginPopup("##skills"))
 	{
@@ -234,7 +232,7 @@ void SkillPicker(size_t tab, std::vector<HotButton>& buttons, const std::string&
 	}
 }
 
-void ActionsOptions()
+static void ActionsOptions()
 {
 	int columns = ClassInt(kActions, "Columns", 3, 1, 12);
 	ImGui::SetNextItemWidth(140.0f);
@@ -249,7 +247,7 @@ void ActionsOptions()
 		SetClassValue(kActions, "Icons", icons ? 1.0f : 0.0f);
 }
 
-void ActionsTab(size_t tab)
+static void ActionsTab(size_t tab)
 {
 	const std::string set = kActionTabs[tab].set;
 	bool stored = false;
@@ -346,10 +344,10 @@ void ActionsTab(size_t tab)
 	}
 }
 
-constexpr const char* kCombat = "CombatAbilities";
+static constexpr const char* kCombat = "CombatAbilities";
 
 enum Sort { Sort_Name, Sort_Level, Sort_Reuse, Sort_Category, Sort_Count };
-constexpr const char* kSorts[] = { "name", "level", "time to ready", "category" };
+static constexpr const char* kSorts[] = { "name", "level", "time to ready", "category" };
 
 struct Disc
 {
@@ -359,13 +357,13 @@ struct Disc
 	const char* category;
 };
 
-const char* CategoryOf(const EQ_Spell* spell)
+static const char* CategoryOf(const EQ_Spell* spell)
 {
 	const char* name = spell->Subcategory > 0 && pDBStr ? pDBStr->GetString(spell->Subcategory, eSpellCategory) : nullptr;
 	return name && *name ? name : "Other";
 }
 
-EQ_Spell* ActiveDisc()
+static EQ_Spell* ActiveDisc()
 {
 	if (!pCombatAbilityWnd)
 		return nullptr;
@@ -376,7 +374,7 @@ EQ_Spell* ActiveDisc()
 	return name.empty() ? nullptr : GetSpellByName(name.c_str());
 }
 
-std::vector<Disc> Discs(const char* filter, bool readyOnly)
+static std::vector<Disc> Discs(const char* filter, bool readyOnly)
 {
 	std::vector<Disc> out;
 	if (!pLocalPC)
@@ -412,7 +410,7 @@ std::vector<Disc> Discs(const char* filter, bool readyOnly)
 	return out;
 }
 
-void CombatOptions()
+static void CombatOptions()
 {
 	int rows = ClassInt(kCombat, "Rows", 2, 1, 12);
 	int cols = ClassInt(kCombat, "Cols", 4, 1, 12);
@@ -451,7 +449,7 @@ void CombatOptions()
 		SetClassValue(kCombat, "ReadyOnly", readyOnly ? 1.0f : 0.0f);
 }
 
-void Panels()
+static void Panels()
 {
 	const int rows = ClassInt(kCombat, "Rows", 2, 1, 12);
 	const int cols = ClassInt(kCombat, "Cols", 4, 1, 12);
@@ -530,7 +528,7 @@ void Panels()
 	}
 }
 
-void DiscList()
+static void DiscList()
 {
 	static char s_filter[64] = {};
 	ImGui::SetNextItemWidth(-1.0f);
@@ -576,8 +574,6 @@ void DiscList()
 	}
 	ImGui::EndChild();
 }
-
-} // namespace
 
 void DrawActions(SkinnedWindow& w)
 {

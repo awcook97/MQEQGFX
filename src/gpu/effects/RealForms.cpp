@@ -9,6 +9,7 @@
 #include "../VolumeFX.h"
 #include "../../MQEQGFX.h"
 #include "../../PerfOptions.h"
+#include "../FxMath.h"
 
 #include <algorithm>
 #include <array>
@@ -21,9 +22,7 @@
 
 namespace eqgfx::gpu {
 
-namespace {
-
-constexpr float kTau = 6.2831853f;
+static constexpr float kTau = 6.2831853f;
 
 struct Emitter
 {
@@ -34,20 +33,20 @@ struct Emitter
 	bool  burst = false;
 };
 
-constexpr size_t kMaxSpawnPerPulse = 1500;
+static constexpr size_t kMaxSpawnPerPulse = 1500;
 
-std::vector<VolumeDesc>               s_fireBuild;
-std::vector<VineDesc>                 s_vineBuild;
-std::mutex                            s_fireMutex;
-std::vector<VolumeDesc>               s_fireFrame;
-std::unordered_map<uint64_t, Emitter> s_emitters;
-std::vector<Particle>                 s_spawn;
-VolumeFX                              s_volumes;
-Vines                                 s_vines;
-Shells                                s_shells;
-Shimmer                               s_shimmer;
-Wings                                 s_wings;
-std::vector<ShellDesc>                s_shellBuild;
+static std::vector<VolumeDesc>               s_fireBuild;
+static std::vector<VineDesc>                 s_vineBuild;
+static std::mutex                            s_fireMutex;
+static std::vector<VolumeDesc>               s_fireFrame;
+static std::unordered_map<uint64_t, Emitter> s_emitters;
+static std::vector<Particle>                 s_spawn;
+static VolumeFX                              s_volumes;
+static Vines                                 s_vines;
+static Shells                                s_shells;
+static Shimmer                               s_shimmer;
+static Wings                                 s_wings;
+static std::vector<ShellDesc>                s_shellBuild;
 
 struct DomeState
 {
@@ -56,33 +55,14 @@ struct DomeState
 	float     last = 0.0f;
 };
 
-std::unordered_map<int, DomeState> s_domes;
-std::vector<WingDesc>                 s_wingBuild;
-std::atomic<bool>                     s_fireBroken{ false };
-std::atomic<bool>                     s_vinesBroken{ false };
+static std::unordered_map<int, DomeState> s_domes;
+static std::vector<WingDesc>                 s_wingBuild;
+static std::atomic<bool>                     s_fireBroken{ false };
+static std::atomic<bool>                     s_vinesBroken{ false };
 
-uint32_t s_rng = 0x2545F491u;
+static XorShiftRng s_rng{ 0x2545F491u };
 
-float Rand()
-{
-	s_rng ^= s_rng << 13;
-	s_rng ^= s_rng >> 17;
-	s_rng ^= s_rng << 5;
-	return static_cast<float>(s_rng & 0xFFFFFF) / static_cast<float>(0x1000000);
-}
-
-float Range(float lo, float hi)
-{
-	return lo + (hi - lo) * Rand();
-}
-
-float Smooth(float e0, float e1, float x)
-{
-	const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
-	return t * t * (3.0f - 2.0f * t);
-}
-
-float Density()
+float EffectDensity()
 {
 	switch (FxQuality())
 	{
@@ -93,21 +73,21 @@ float Density()
 	}
 }
 
-float LifeOf(const FxInstance& ix, float now)
+static float LifeOf(const FxInstance& ix, float now)
 {
 	if (ix.life <= 0.0f || (ix.flags & FxFlag_NoEnvelope))
 		return -1.0f;
 	return (now - ix.birth) / ix.life;
 }
 
-float Envelope(float u)
+static float Envelope(float u)
 {
 	if (u < 0.0f)
 		return 1.0f;
-	return Smooth(0.0f, 0.08f, u) * (1.0f - Smooth(0.68f, 1.0f, u));
+	return glm::smoothstep(0.0f, 0.08f, u) * (1.0f - glm::smoothstep(0.68f, 1.0f, u));
 }
 
-uint64_t KeyOf(const FxInstance& ix, int spawnId)
+static uint64_t KeyOf(const FxInstance& ix, int spawnId)
 {
 	uint32_t birth = 0;
 	std::memcpy(&birth, &ix.birth, sizeof(birth));
@@ -115,12 +95,12 @@ uint64_t KeyOf(const FxInstance& ix, int spawnId)
 		^ (static_cast<uint64_t>(ix.form) << 24) ^ birth ^ static_cast<uint64_t>(ix.phase * 65535.0f);
 }
 
-bool LooksLikeFire(const float c[4])
+static bool LooksLikeFire(const float c[4])
 {
 	return c[0] > 0.55f && c[0] >= c[1] && c[0] > c[2] * 1.4f;
 }
 
-void FireParticles(const FxInstance& ix, const VolumeDesc& d, int spawnId, float now, float density)
+static void FireParticles(const FxInstance& ix, const VolumeDesc& d, int spawnId, float now, float density)
 {
 	Emitter& em = s_emitters[KeyOf(ix, spawnId)];
 	const float dt = em.last < 0.0f ? 0.0f : std::clamp(now - em.last, 0.0f, 0.1f);
@@ -132,19 +112,19 @@ void FireParticles(const FxInstance& ix, const VolumeDesc& d, int spawnId, float
 	{
 		em.embers -= 1.0f;
 		Particle p;
-		const float a = Range(0.0f, kTau);
-		const float r = std::sqrt(Rand()) * d.radius * 0.6f;
+		const float a = s_rng.Range(0.0f, kTau);
+		const float r = std::sqrt(s_rng.Next()) * d.radius * 0.6f;
 		p.pos[0] = d.pos[0] + std::cos(a) * r;
 		p.pos[1] = d.pos[1] + std::sin(a) * r;
-		p.pos[2] = d.pos[2] + Range(0.1f, d.height * 0.35f);
-		p.vel[0] = Range(-0.6f, 0.6f);
-		p.vel[1] = Range(-0.6f, 0.6f);
-		p.vel[2] = Range(2.0f, 5.0f);
+		p.pos[2] = d.pos[2] + s_rng.Range(0.1f, d.height * 0.35f);
+		p.vel[0] = s_rng.Range(-0.6f, 0.6f);
+		p.vel[1] = s_rng.Range(-0.6f, 0.6f);
+		p.vel[2] = s_rng.Range(2.0f, 5.0f);
 		p.gravity = -1.2f;
 		p.drag = 0.6f;
-		p.size = Range(0.04f, 0.09f);
+		p.size = s_rng.Range(0.04f, 0.09f);
 		p.sizeEnd = p.size * 0.4f;
-		p.life = Range(0.8f, 1.7f);
+		p.life = s_rng.Range(0.8f, 1.7f);
 		p.birth = now;
 		std::copy(d.rgbaHot, d.rgbaHot + 3, p.rgba);
 		p.rgba[3] = 1.0f;
@@ -162,19 +142,19 @@ void FireParticles(const FxInstance& ix, const VolumeDesc& d, int spawnId, float
 	{
 		em.smoke -= 1.0f;
 		Particle p;
-		p.pos[0] = d.pos[0] + Range(-0.3f, 0.3f) * d.radius;
-		p.pos[1] = d.pos[1] + Range(-0.3f, 0.3f) * d.radius;
-		p.pos[2] = d.pos[2] + d.height * Range(0.75f, 0.95f);
-		p.vel[0] = Range(-0.3f, 0.3f);
-		p.vel[1] = Range(-0.3f, 0.3f);
-		p.vel[2] = Range(0.8f, 1.6f);
+		p.pos[0] = d.pos[0] + s_rng.Range(-0.3f, 0.3f) * d.radius;
+		p.pos[1] = d.pos[1] + s_rng.Range(-0.3f, 0.3f) * d.radius;
+		p.pos[2] = d.pos[2] + d.height * s_rng.Range(0.75f, 0.95f);
+		p.vel[0] = s_rng.Range(-0.3f, 0.3f);
+		p.vel[1] = s_rng.Range(-0.3f, 0.3f);
+		p.vel[2] = s_rng.Range(0.8f, 1.6f);
 		p.gravity = -0.2f;
 		p.drag = 0.5f;
-		p.size = d.radius * Range(0.6f, 0.9f);
-		p.sizeEnd = d.radius * Range(2.0f, 2.8f);
-		p.rot = Range(0.0f, kTau);
-		p.rotVel = Range(-0.4f, 0.4f);
-		p.life = Range(2.5f, 4.0f);
+		p.size = d.radius * s_rng.Range(0.6f, 0.9f);
+		p.sizeEnd = d.radius * s_rng.Range(2.0f, 2.8f);
+		p.rot = s_rng.Range(0.0f, kTau);
+		p.rotVel = s_rng.Range(-0.4f, 0.4f);
+		p.life = s_rng.Range(2.5f, 4.0f);
 		p.birth = now;
 		p.rgba[0] = 0.12f; p.rgba[1] = 0.11f; p.rgba[2] = 0.1f; p.rgba[3] = 0.32f * d.intensity;
 		std::copy(p.rgba, p.rgba + 3, p.rgbaEnd);
@@ -184,7 +164,7 @@ void FireParticles(const FxInstance& ix, const VolumeDesc& d, int spawnId, float
 	}
 }
 
-void Tint(Particle& p, const FxInstance& ix, float alpha, float a0, float a1)
+static void Tint(Particle& p, const FxInstance& ix, float alpha, float a0, float a1)
 {
 	std::copy(ix.rgba, ix.rgba + 3, p.rgba);
 	p.rgba[3] = a0 * alpha;
@@ -192,31 +172,31 @@ void Tint(Particle& p, const FxInstance& ix, float alpha, float a0, float a1)
 	p.rgbaEnd[3] = a1 * alpha;
 }
 
-void Push(const Particle& p)
+static void Push(const Particle& p)
 {
 	if (s_spawn.size() < kMaxSpawnPerPulse)
 		s_spawn.push_back(p);
 }
 
-void Lerp3(const float a[3], const float b[3], float t, float out[3])
+static void Lerp3(const float a[3], const float b[3], float t, float out[3])
 {
 	for (int c = 0; c < 3; ++c)
 		out[c] = a[c] + (b[c] - a[c]) * t;
 }
 
-void Spark(const FxInstance& ix, const float at[3], float now, float alpha, float speed, float life)
+static void Spark(const FxInstance& ix, const float at[3], float now, float alpha, float speed, float life)
 {
 	Particle p;
 	std::copy(at, at + 3, p.pos);
-	const float a = Range(0.0f, kTau), e = Range(-0.4f, 1.2f);
+	const float a = s_rng.Range(0.0f, kTau), e = s_rng.Range(-0.4f, 1.2f);
 	p.vel[0] = std::cos(a) * std::cos(e) * speed;
 	p.vel[1] = std::sin(a) * std::cos(e) * speed;
 	p.vel[2] = std::sin(e) * speed;
 	p.gravity = 12.0f;
 	p.drag = 1.2f;
-	p.size = Range(0.035f, 0.07f);
+	p.size = s_rng.Range(0.035f, 0.07f);
 	p.sizeEnd = p.size * 0.5f;
-	p.life = life * Range(0.7f, 1.3f);
+	p.life = life * s_rng.Range(0.7f, 1.3f);
 	p.birth = now;
 	Tint(p, ix, alpha, 1.0f, 0.0f);
 	p.rgba[0] = std::min(1.0f, p.rgba[0] + 0.35f);
@@ -227,19 +207,19 @@ void Spark(const FxInstance& ix, const float at[3], float now, float alpha, floa
 	Push(p);
 }
 
-void Glint(const FxInstance& ix, const float at[3], float now, float alpha, float size, float life, float rise)
+static void Glint(const FxInstance& ix, const float at[3], float now, float alpha, float size, float life, float rise)
 {
 	Particle p;
 	std::copy(at, at + 3, p.pos);
-	p.vel[0] = Range(-0.3f, 0.3f);
-	p.vel[1] = Range(-0.3f, 0.3f);
-	p.vel[2] = rise * Range(0.6f, 1.4f);
+	p.vel[0] = s_rng.Range(-0.3f, 0.3f);
+	p.vel[1] = s_rng.Range(-0.3f, 0.3f);
+	p.vel[2] = rise * s_rng.Range(0.6f, 1.4f);
 	p.drag = 0.8f;
-	p.size = size * Range(0.7f, 1.3f);
+	p.size = size * s_rng.Range(0.7f, 1.3f);
 	p.sizeEnd = p.size * 0.2f;
-	p.rot = Range(0.0f, kTau);
-	p.rotVel = Range(-2.0f, 2.0f);
-	p.life = life * Range(0.7f, 1.3f);
+	p.rot = s_rng.Range(0.0f, kTau);
+	p.rotVel = s_rng.Range(-2.0f, 2.0f);
+	p.life = life * s_rng.Range(0.7f, 1.3f);
 	p.birth = now;
 	Tint(p, ix, alpha, 1.0f, 0.0f);
 	p.kind = Particle_Ember;
@@ -247,35 +227,35 @@ void Glint(const FxInstance& ix, const float at[3], float now, float alpha, floa
 	Push(p);
 }
 
-void Puff(const FxInstance& ix, const float at[3], float now, float alpha, float size, uint32_t kind)
+static void Puff(const FxInstance& ix, const float at[3], float now, float alpha, float size, uint32_t kind)
 {
 	Particle p;
 	std::copy(at, at + 3, p.pos);
-	p.vel[0] = Range(-0.5f, 0.5f);
-	p.vel[1] = Range(-0.5f, 0.5f);
-	p.vel[2] = Range(0.3f, 1.0f);
+	p.vel[0] = s_rng.Range(-0.5f, 0.5f);
+	p.vel[1] = s_rng.Range(-0.5f, 0.5f);
+	p.vel[2] = s_rng.Range(0.3f, 1.0f);
 	p.gravity = -0.1f;
 	p.drag = 0.7f;
 	p.size = size;
-	p.sizeEnd = size * Range(2.2f, 3.0f);
-	p.rot = Range(0.0f, kTau);
-	p.rotVel = Range(-0.5f, 0.5f);
-	p.life = Range(1.6f, 2.6f);
+	p.sizeEnd = size * s_rng.Range(2.2f, 3.0f);
+	p.rot = s_rng.Range(0.0f, kTau);
+	p.rotVel = s_rng.Range(-0.5f, 0.5f);
+	p.life = s_rng.Range(1.6f, 2.6f);
 	p.birth = now;
 	Tint(p, ix, alpha, 0.35f, 0.0f);
 	p.kind = kind;
 	Push(p);
 }
 
-void OnCircle(const FxInstance& ix, float radius, float z, float out[3])
+static void OnCircle(const FxInstance& ix, float radius, float z, float out[3])
 {
-	const float a = Range(0.0f, kTau);
+	const float a = s_rng.Range(0.0f, kTau);
 	out[0] = ix.pos[0] + std::cos(a) * radius;
 	out[1] = ix.pos[1] + std::sin(a) * radius;
 	out[2] = z;
 }
 
-void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float density)
+static void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float density)
 {
 	Emitter& em = s_emitters[KeyOf(ix, spawnId)];
 	const float dt = em.last < 0.0f ? 0.0f : std::clamp(now - em.last, 0.0f, 0.1f);
@@ -298,30 +278,30 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 		{
 			for (int i = 0; i < static_cast<int>(40 * density); ++i)
 			{
-				OnCircle(ix, r * Range(0.0f, 0.4f), ix.pos[2] + Range(0.2f, 1.5f), at);
-				Spark(ix, at, now, alpha, Range(6.0f, 12.0f), 0.7f);
+				OnCircle(ix, r * s_rng.Range(0.0f, 0.4f), ix.pos[2] + s_rng.Range(0.2f, 1.5f), at);
+				Spark(ix, at, now, alpha, s_rng.Range(6.0f, 12.0f), 0.7f);
 			}
 			for (int i = 0; i < static_cast<int>(14 * density); ++i)
 			{
-				OnCircle(ix, r * Range(0.6f, 1.0f), ix.pos[2] + 0.2f, at);
+				OnCircle(ix, r * s_rng.Range(0.6f, 1.0f), ix.pos[2] + 0.2f, at);
 				Puff(ix, at, now, alpha, r * 0.35f, Particle_Dust);
 			}
 			const int ring = static_cast<int>(28 * density);
 			for (int i = 0; i < ring; ++i)
 			{
-				const float a = kTau * (static_cast<float>(i) + Rand() * 0.5f) / static_cast<float>(std::max(ring, 1));
+				const float a = kTau * (static_cast<float>(i) + s_rng.Next() * 0.5f) / static_cast<float>(std::max(ring, 1));
 				Particle p;
 				p.pos[0] = ix.pos[0] + std::cos(a) * r * 0.2f;
 				p.pos[1] = ix.pos[1] + std::sin(a) * r * 0.2f;
 				p.pos[2] = ix.pos[2] + 0.15f;
-				p.vel[0] = std::cos(a) * r * Range(4.0f, 5.5f);
-				p.vel[1] = std::sin(a) * r * Range(4.0f, 5.5f);
-				p.vel[2] = Range(0.2f, 0.8f);
+				p.vel[0] = std::cos(a) * r * s_rng.Range(4.0f, 5.5f);
+				p.vel[1] = std::sin(a) * r * s_rng.Range(4.0f, 5.5f);
+				p.vel[2] = s_rng.Range(0.2f, 0.8f);
 				p.drag = 3.2f;
 				p.size = r * 0.25f;
 				p.sizeEnd = r * 0.7f;
-				p.rot = Range(0.0f, kTau);
-				p.life = Range(0.7f, 1.1f);
+				p.rot = s_rng.Range(0.0f, kTau);
+				p.life = s_rng.Range(0.7f, 1.1f);
 				p.birth = now;
 				p.groundZ = ix.pos[2];
 				Tint(p, ix, alpha, 0.45f, 0.0f);
@@ -330,20 +310,20 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 			}
 			for (int i = 0; i < static_cast<int>(18 * density); ++i)
 			{
-				OnCircle(ix, r * Range(0.1f, 0.5f), ix.pos[2] + 0.1f, at);
+				OnCircle(ix, r * s_rng.Range(0.1f, 0.5f), ix.pos[2] + 0.1f, at);
 				Particle p;
 				std::copy(at, at + 3, p.pos);
-				const float a = Range(0.0f, kTau);
-				p.vel[0] = std::cos(a) * Range(2.0f, 6.0f);
-				p.vel[1] = std::sin(a) * Range(2.0f, 6.0f);
-				p.vel[2] = Range(4.0f, 9.0f);
+				const float a = s_rng.Range(0.0f, kTau);
+				p.vel[0] = std::cos(a) * s_rng.Range(2.0f, 6.0f);
+				p.vel[1] = std::sin(a) * s_rng.Range(2.0f, 6.0f);
+				p.vel[2] = s_rng.Range(4.0f, 9.0f);
 				p.gravity = 26.0f;
 				p.bounce = 0.3f;
 				p.groundZ = ix.pos[2];
-				p.size = Range(0.07f, 0.18f);
+				p.size = s_rng.Range(0.07f, 0.18f);
 				p.sizeEnd = p.size;
-				p.rotVel = Range(-8.0f, 8.0f);
-				p.life = Range(1.2f, 2.0f);
+				p.rotVel = s_rng.Range(-8.0f, 8.0f);
+				p.life = s_rng.Range(1.2f, 2.0f);
 				p.birth = now;
 				p.rgba[0] = 0.4f; p.rgba[1] = 0.33f; p.rgba[2] = 0.25f; p.rgba[3] = 1.0f;
 				std::copy(p.rgba, p.rgba + 3, p.rgbaEnd);
@@ -391,17 +371,17 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 		{
 		case FxForm_Lightning:
 		case FxForm_Bolt:
-			Lerp3(ix.pos, ix.pos2, Rand(), at);
-			Spark(ix, at, now, alpha, Range(3.0f, 7.0f), 0.45f);
+			Lerp3(ix.pos, ix.pos2, s_rng.Next(), at);
+			Spark(ix, at, now, alpha, s_rng.Range(3.0f, 7.0f), 0.45f);
 			break;
 		case FxForm_Rain:
 		{
 			const float h = ix.height > 0.5f ? ix.height : 8.0f;
-			OnCircle(ix, r * std::sqrt(Rand()), ix.pos[2] + h, at);
+			OnCircle(ix, r * std::sqrt(s_rng.Next()), ix.pos[2] + h, at);
 			Particle p;
 			std::copy(at, at + 3, p.pos);
-			p.vel[2] = -Range(16.0f, 22.0f);
-			p.size = Range(0.03f, 0.05f);
+			p.vel[2] = -s_rng.Range(16.0f, 22.0f);
+			p.size = s_rng.Range(0.03f, 0.05f);
 			p.sizeEnd = p.size;
 			p.life = h / 18.0f + 0.25f;
 			p.birth = now;
@@ -414,7 +394,7 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 			Particle ripple;
 			ripple.pos[0] = at[0]; ripple.pos[1] = at[1]; ripple.pos[2] = ix.pos[2] + 0.03f;
 			ripple.size = 0.05f;
-			ripple.sizeEnd = Range(0.35f, 0.6f);
+			ripple.sizeEnd = s_rng.Range(0.35f, 0.6f);
 			ripple.life = 0.45f;
 			ripple.birth = now + (at[2] - ix.pos[2]) / -p.vel[2];
 			Tint(ripple, ix, alpha, 0.5f, 0.0f);
@@ -427,7 +407,7 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 		case FxForm_Crystal:
 		case FxForm_Dome:
 		{
-			const float a = Range(0.0f, kTau), e = Range(0.0f, 1.4f);
+			const float a = s_rng.Range(0.0f, kTau), e = s_rng.Range(0.0f, 1.4f);
 			const float h = ix.height > 0.5f ? ix.height : r;
 			at[0] = ix.pos[0] + std::cos(a) * std::cos(e) * r;
 			at[1] = ix.pos[1] + std::sin(a) * std::cos(e) * r;
@@ -438,14 +418,14 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 		case FxForm_Drain:
 		{
 			Particle p;
-			Lerp3(ix.pos, ix.pos2, Range(0.0f, 0.3f), p.pos);
-			p.life = Range(0.6f, 1.0f);
+			Lerp3(ix.pos, ix.pos2, s_rng.Range(0.0f, 0.3f), p.pos);
+			p.life = s_rng.Range(0.6f, 1.0f);
 			for (int c = 0; c < 3; ++c)
-				p.vel[c] = (ix.pos2[c] - p.pos[c]) / p.life + Range(-0.8f, 0.8f);
-			p.size = Range(0.25f, 0.45f);
+				p.vel[c] = (ix.pos2[c] - p.pos[c]) / p.life + s_rng.Range(-0.8f, 0.8f);
+			p.size = s_rng.Range(0.25f, 0.45f);
 			p.sizeEnd = p.size * 0.4f;
-			p.rot = Range(0.0f, kTau);
-			p.rotVel = Range(-3.0f, 3.0f);
+			p.rot = s_rng.Range(0.0f, kTau);
+			p.rotVel = s_rng.Range(-3.0f, 3.0f);
 			p.birth = now;
 			Tint(p, ix, alpha, 0.7f, 0.0f);
 			p.kind = Particle_Wisp;
@@ -454,26 +434,26 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 			break;
 		}
 		case FxForm_Bubbles:
-			OnCircle(ix, r * std::sqrt(Rand()), ix.pos[2] + Range(0.0f, 1.0f), at);
+			OnCircle(ix, r * std::sqrt(s_rng.Next()), ix.pos[2] + s_rng.Range(0.0f, 1.0f), at);
 			Glint(ix, at, now, alpha * 0.6f, 0.18f, 1.6f, 1.2f);
 			break;
 		case FxForm_Wind:
 		case FxForm_Vortex:
 		{
-			const float a = Range(0.0f, kTau);
+			const float a = s_rng.Range(0.0f, kTau);
 			Particle p;
 			p.pos[0] = ix.pos[0] + std::cos(a) * r;
 			p.pos[1] = ix.pos[1] + std::sin(a) * r;
-			p.pos[2] = ix.pos[2] + Range(0.2f, std::max(ix.height, 2.0f));
+			p.pos[2] = ix.pos[2] + s_rng.Range(0.2f, std::max(ix.height, 2.0f));
 			p.vel[0] = -std::sin(a) * 4.0f;
 			p.vel[1] = std::cos(a) * 4.0f;
-			p.vel[2] = Range(0.5f, 1.5f);
+			p.vel[2] = s_rng.Range(0.5f, 1.5f);
 			p.drag = 0.4f;
-			p.size = Range(0.4f, 0.8f);
+			p.size = s_rng.Range(0.4f, 0.8f);
 			p.sizeEnd = p.size * 2.0f;
-			p.rot = Range(0.0f, kTau);
-			p.rotVel = Range(-2.0f, 2.0f);
-			p.life = Range(1.0f, 1.8f);
+			p.rot = s_rng.Range(0.0f, kTau);
+			p.rotVel = s_rng.Range(-2.0f, 2.0f);
+			p.life = s_rng.Range(1.0f, 1.8f);
 			p.birth = now;
 			Tint(p, ix, alpha, 0.3f, 0.0f);
 			p.kind = Particle_Dust;
@@ -481,7 +461,7 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 			break;
 		}
 		case FxForm_Cracks:
-			OnCircle(ix, r * Range(0.3f, 1.0f), ix.pos[2] + 0.1f, at);
+			OnCircle(ix, r * s_rng.Range(0.3f, 1.0f), ix.pos[2] + 0.1f, at);
 			Puff(ix, at, now, alpha, 0.5f, Particle_Dust);
 			break;
 		case FxForm_Glyph:
@@ -489,19 +469,11 @@ void Accent(const FxInstance& ix, int spawnId, float now, float alpha, float den
 			Glint(ix, at, now, alpha, 0.1f, 1.0f, 0.6f);
 			break;
 		default:
-			OnCircle(ix, r, ix.pos[2] + ix.height * Rand(), at);
+			OnCircle(ix, r, ix.pos[2] + ix.height * s_rng.Next(), at);
 			Glint(ix, at, now, alpha, 0.09f, 0.7f, 0.5f);
 			break;
 		}
 	}
-}
-
-uint32_t Hash(uint32_t x)
-{
-	x ^= x >> 16; x *= 0x7feb352du;
-	x ^= x >> 15; x *= 0x846ca68bu;
-	x ^= x >> 16;
-	return x;
 }
 
 struct BoltRng
@@ -515,7 +487,7 @@ struct BoltRng
 	float Signed() { return Next() * 2.0f - 1.0f; }
 };
 
-void BoltPath(const float a[3], const float b[3], int levels, float rough, BoltRng& rng, std::vector<std::array<float, 3>>& pts)
+static void BoltPath(const float a[3], const float b[3], int levels, float rough, BoltRng& rng, std::vector<std::array<float, 3>>& pts)
 {
 	pts.clear();
 	pts.push_back({ a[0], a[1], a[2] });
@@ -542,7 +514,7 @@ void BoltPath(const float a[3], const float b[3], int levels, float rough, BoltR
 	}
 }
 
-void BoltStrip(const std::vector<std::array<float, 3>>& pts, const FxInstance& ix, float alpha, float core, float glow,
+static void BoltStrip(const std::vector<std::array<float, 3>>& pts, const FxInstance& ix, float alpha, float core, float glow,
 	std::vector<FxInstance>& out)
 {
 	if (pts.size() < 2 || out.size() + (pts.size() - 1) * 2 > kMaxInstances)
@@ -574,7 +546,7 @@ void BoltStrip(const std::vector<std::array<float, 3>>& pts, const FxInstance& i
 		}
 }
 
-bool Lightning(const FxInstance& ix, int spawnId, float now, float alpha, std::vector<FxInstance>& out)
+static bool Lightning(const FxInstance& ix, int spawnId, float now, float alpha, std::vector<FxInstance>& out)
 {
 	float a[3], b[3];
 	const bool hasEnd = ix.pos2[0] != 0.0f || ix.pos2[1] != 0.0f || ix.pos2[2] != 0.0f;
@@ -627,17 +599,17 @@ bool Lightning(const FxInstance& ix, int spawnId, float now, float alpha, std::v
 	return true;
 }
 
-float Ramp(float u, float span)
+static float Ramp(float u, float span)
 {
 	return u < 0.0f ? 1.0f : std::clamp(u / span, 0.0f, 1.0f);
 }
 
-float Fade(float u, float from)
+static float Fade(float u, float from)
 {
 	return u < 0.0f ? 0.0f : std::clamp((u - from) / (1.0f - from), 0.0f, 1.0f);
 }
 
-bool Shell(const FxInstance& ix, int spawnId, float now, float u, float alpha)
+static bool Shell(const FxInstance& ix, int spawnId, float now, float u, float alpha)
 {
 	if (s_shellBuild.size() >= kMaxShellDraws)
 		return false;
@@ -681,7 +653,7 @@ bool Shell(const FxInstance& ix, int spawnId, float now, float u, float alpha)
 	return true;
 }
 
-bool Wing(const FxInstance& ix, int spawnId, float u, float alpha)
+static bool Wing(const FxInstance& ix, int spawnId, float u, float alpha)
 {
 	if (spawnId <= 0)
 		return false;
@@ -711,9 +683,9 @@ struct GroundGrid
 	float                              stamp = -1.0f;
 };
 
-GroundGrid s_grid;
+static GroundGrid s_grid;
 
-float GroundAt(float x, float y, float refZ, float reach)
+static float GroundAt(float x, float y, float refZ, float reach)
 {
 	const int64_t qx = static_cast<int64_t>(std::floor(x));
 	const int64_t qy = static_cast<int64_t>(std::floor(y));
@@ -732,7 +704,7 @@ float GroundAt(float x, float y, float refZ, float reach)
 	return z;
 }
 
-void DrapedStrip(const std::vector<std::array<float, 2>>& pts, bool closed, const FxInstance& ix, float reach,
+static void DrapedStrip(const std::vector<std::array<float, 2>>& pts, bool closed, const FxInstance& ix, float reach,
 	const float rgba[4], float width, float alpha, std::vector<FxInstance>& out)
 {
 	const size_t n = pts.size();
@@ -766,7 +738,7 @@ void DrapedStrip(const std::vector<std::array<float, 2>>& pts, bool closed, cons
 	}
 }
 
-void DrapedRing(const FxInstance& ix, float radius, float reach, const float rgba[4], float width, float alpha,
+static void DrapedRing(const FxInstance& ix, float radius, float reach, const float rgba[4], float width, float alpha,
 	std::vector<FxInstance>& out)
 {
 	const int n = std::clamp(static_cast<int>(radius * 4.0f), 32, 112);
@@ -780,7 +752,7 @@ void DrapedRing(const FxInstance& ix, float radius, float reach, const float rgb
 	DrapedStrip(pts, true, ix, reach, rgba, width, alpha, out);
 }
 
-bool Draped(const FxInstance& ix, int spawnId, float now, float u, float alpha, std::vector<FxInstance>& out)
+static bool Draped(const FxInstance& ix, int spawnId, float now, float u, float alpha, std::vector<FxInstance>& out)
 {
 	const float r = ix.radius;
 	const float reach = std::max(4.0f, r * 0.5f);
@@ -807,7 +779,7 @@ bool Draped(const FxInstance& ix, int spawnId, float now, float u, float alpha, 
 
 	const int cracks = std::clamp(static_cast<int>(ix.p0), 3, 16);
 	const float grow = 1.0f - std::pow(1.0f - std::min(1.0f, t * 3.0f), 3.0f);
-	const float fade = 1.0f - Smooth(0.7f, 1.0f, t);
+	const float fade = 1.0f - glm::smoothstep(0.7f, 1.0f, t);
 	const float jag = (ix.p1 > 0.0f ? ix.p1 : 1.0f) * 0.1f;
 	BoltRng rng{ Hash(static_cast<uint32_t>(KeyOf(ix, spawnId) & 0xFFFFFFFFu)) };
 	std::vector<std::array<float, 2>> pts, twig;
@@ -848,7 +820,7 @@ bool Draped(const FxInstance& ix, int spawnId, float now, float u, float alpha, 
 	return true;
 }
 
-bool Fire(const FxInstance& ix, int spawnId, float now, float alpha, float density)
+static bool Fire(const FxInstance& ix, int spawnId, float now, float alpha, float density)
 {
 	if (s_fireBuild.size() >= kMaxVolumes)
 		return false;
@@ -869,7 +841,7 @@ bool Fire(const FxInstance& ix, int spawnId, float now, float alpha, float densi
 	return true;
 }
 
-bool Vine(const FxInstance& ix, int spawnId, float u, float alpha)
+static bool Vine(const FxInstance& ix, int spawnId, float u, float alpha)
 {
 	if (spawnId <= 0)
 		return false;
@@ -901,11 +873,9 @@ bool Vine(const FxInstance& ix, int spawnId, float u, float alpha)
 	return true;
 }
 
-} // namespace
-
 bool RealFormEmit(const FxInstance& ix, int spawnId, float now, std::vector<FxInstance>& out)
 {
-	const float density = Density();
+	const float density = EffectDensity();
 	if (density <= 0.0f)
 		return false;
 	const float u = LifeOf(ix, now);
@@ -945,7 +915,7 @@ bool RealFormEmit(const FxInstance& ix, int spawnId, float now, std::vector<FxIn
 
 bool SubmitVolume(const VolumeDesc& d)
 {
-	if (Density() <= 0.0f || s_fireBroken.load(std::memory_order_relaxed) || s_fireBuild.size() >= kMaxVolumes)
+	if (EffectDensity() <= 0.0f || s_fireBroken.load(std::memory_order_relaxed) || s_fireBuild.size() >= kMaxVolumes)
 		return false;
 	s_fireBuild.push_back(d);
 	return true;
@@ -953,7 +923,7 @@ bool SubmitVolume(const VolumeDesc& d)
 
 bool SubmitVine(const VineDesc& v)
 {
-	if (Density() <= 0.0f || s_vinesBroken.load(std::memory_order_relaxed) || v.spawnId <= 0)
+	if (EffectDensity() <= 0.0f || s_vinesBroken.load(std::memory_order_relaxed) || v.spawnId <= 0)
 		return false;
 	for (VineDesc& have : s_vineBuild)
 		if (have.spawnId == v.spawnId && have.seed == v.seed)
@@ -969,7 +939,7 @@ bool SubmitVine(const VineDesc& v)
 
 bool SubmitWings(const WingDesc& w)
 {
-	if (Density() <= 0.0f || s_vinesBroken.load(std::memory_order_relaxed) || s_wingBuild.size() >= kMaxWingDraws)
+	if (EffectDensity() <= 0.0f || s_vinesBroken.load(std::memory_order_relaxed) || s_wingBuild.size() >= kMaxWingDraws)
 		return false;
 	s_wingBuild.push_back(w);
 	return true;
@@ -977,17 +947,17 @@ bool SubmitWings(const WingDesc& w)
 
 bool RealFormsFireAvailable()
 {
-	return Density() > 0.0f && !s_fireBroken.load(std::memory_order_relaxed);
+	return EffectDensity() > 0.0f && !s_fireBroken.load(std::memory_order_relaxed);
 }
 
 bool RealFormsMeshAvailable()
 {
-	return Density() > 0.0f && !s_vinesBroken.load(std::memory_order_relaxed);
+	return EffectDensity() > 0.0f && !s_vinesBroken.load(std::memory_order_relaxed);
 }
 
 void ApplyRealForms(std::vector<FxInstance>& out, size_t from, float now)
 {
-	if (from >= out.size() || Density() <= 0.0f)
+	if (from >= out.size() || EffectDensity() <= 0.0f)
 		return;
 	std::vector<FxInstance> tail(out.begin() + static_cast<std::ptrdiff_t>(from), out.end());
 	out.resize(from);
@@ -1053,7 +1023,7 @@ void CommitRealForms(float now)
 void RenderRealForms(ID3D11Device* device, MeshFX& mesh, bool meshReady, const float viewProj[16], const float camPos[3],
 	const float camRight[3], const float camUp[3], double timeSec, float viewportW, float viewportH)
 {
-	if (Density() <= 0.0f || !device)
+	if (EffectDensity() <= 0.0f || !device)
 		return;
 	const float t = static_cast<float>(std::fmod(timeSec, 3600.0));
 	s_vinesBroken.store(!meshReady && mesh.LastError()[0] != 0, std::memory_order_relaxed);

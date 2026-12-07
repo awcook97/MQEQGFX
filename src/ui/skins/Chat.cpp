@@ -15,11 +15,9 @@
 
 namespace eqgfx::ui {
 
-namespace {
-
-constexpr size_t kKeepLines = 5000;
-constexpr int    kShowLines = 400;
-constexpr const char* kId = "Chat##eqgfx";
+static constexpr size_t kKeepLines = 5000;
+static constexpr int    kShowLines = 400;
+static constexpr const char* kId = "Chat##eqgfx";
 
 struct Tab
 {
@@ -27,17 +25,17 @@ struct Tab
 	ChatFilterSet shows;
 };
 
-std::vector<ChatLine>    s_lines;
-std::vector<Tab>         s_tabs;
-int                      s_tabsSerial = -1;
-char                     s_input[512] = {};
-bool                     s_focusInput = false;
-bool                     s_cursorToEnd = false;
-std::vector<std::string> s_history;
-int                      s_historyPos = -1;
-char                     s_rename[32] = {};
+static std::vector<ChatLine>    s_lines;
+static std::vector<Tab>         s_tabs;
+static int                      s_tabsSerial = -1;
+static char                     s_input[512] = {};
+static bool                     s_focusInput = false;
+static bool                     s_cursorToEnd = false;
+static std::vector<std::string> s_history;
+static int                      s_historyPos = -1;
+static char                     s_rename[32] = {};
 
-ChatFilterSet Groups(std::initializer_list<const char*> groups)
+static ChatFilterSet Groups(std::initializer_list<const char*> groups)
 {
 	ChatFilterSet set;
 	for (const char* g : groups)
@@ -45,7 +43,7 @@ ChatFilterSet Groups(std::initializer_list<const char*> groups)
 	return set;
 }
 
-void DefaultTabs()
+static void DefaultTabs()
 {
 	s_tabs = {
 		{ "All", AllChatFilters() },
@@ -55,7 +53,7 @@ void DefaultTabs()
 	};
 }
 
-void SaveTabs()
+static void SaveTabs()
 {
 	const std::span<const ChatFilter> filters = ChatFilters();
 	const ChatFilterSet all = AllChatFilters();
@@ -82,7 +80,7 @@ void SaveTabs()
 	MarkProfileDirty();
 }
 
-void LoadTabs()
+static void LoadTabs()
 {
 	s_tabs.clear();
 	const settings::json& chat = ProfileRoot()["Chat"];
@@ -111,7 +109,7 @@ void LoadTabs()
 		DefaultTabs();
 }
 
-void TakeEqInput()
+static void TakeEqInput()
 {
 	CChatWindowManager* cm = pChatManager.get();
 	if (!cm || !pWndMgr)
@@ -139,7 +137,7 @@ struct Piece
 	size_t           length = 0;
 };
 
-void DrawLine(const ChatLine& line)
+static void DrawLine(const ChatLine& line)
 {
 	const std::string& t = line.text;
 	if (t.find(ITEM_TAG_CHAR) == std::string::npos)
@@ -212,7 +210,7 @@ void DrawLine(const ChatLine& line)
 	}
 }
 
-void TabMenu(size_t index)
+static void TabMenu(size_t index)
 {
 	Tab& tab = s_tabs[index];
 	if (ImGui::IsWindowAppearing())
@@ -289,7 +287,7 @@ void TabMenu(size_t index)
 	ImGui::EndDisabled();
 }
 
-int InputCallback(ImGuiInputTextCallbackData* data)
+static int InputCallback(ImGuiInputTextCallbackData* data)
 {
 	switch (data->EventFlag)
 	{
@@ -321,7 +319,7 @@ int InputCallback(ImGuiInputTextCallbackData* data)
 	return 0;
 }
 
-void Send()
+static void Send()
 {
 	std::string text = s_input;
 	s_input[0] = 0;
@@ -337,8 +335,6 @@ void Send()
 
 	DoCommand(text.c_str());
 }
-
-} // namespace
 
 void DrawChat(SkinnedWindow& w)
 {

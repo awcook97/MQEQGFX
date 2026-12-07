@@ -4,28 +4,26 @@
 
 namespace eqgfx::spellfx {
 
-namespace {
+static constexpr Pair kSun        { { 1.00f, 0.97f, 0.70f, 1.00f }, { 1.00f, 0.55f, 0.10f, 0.85f } };
+static constexpr Pair kRo         { { 1.00f, 0.90f, 0.45f, 1.00f }, { 0.95f, 0.20f, 0.05f, 0.90f } };
+static constexpr Pair kDawn       { { 1.00f, 0.88f, 0.75f, 0.95f }, { 1.00f, 0.45f, 0.55f, 0.85f } };
+static constexpr Pair kMoon       { { 0.90f, 0.94f, 1.00f, 0.95f }, { 0.55f, 0.55f, 0.95f, 0.80f } };
+static constexpr Pair kMoonfire   { { 0.85f, 0.90f, 1.00f, 0.95f }, { 0.60f, 0.25f, 0.95f, 0.85f } };
+static constexpr Pair kStorm      { { 0.85f, 0.92f, 1.00f, 0.95f }, { 0.35f, 0.42f, 0.60f, 0.85f } };
+static constexpr Pair kHail       { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.55f, 0.70f, 0.85f, 0.90f } };
+static constexpr Pair kWinterFire { { 0.75f, 0.95f, 1.00f, 0.95f }, { 1.00f, 0.45f, 0.10f, 0.85f } };
+static constexpr Pair kBriar      { { 0.30f, 0.45f, 0.15f, 0.95f }, { 0.75f, 0.12f, 0.10f, 0.90f } };
+static constexpr Pair kFern       { { 0.70f, 1.00f, 0.55f, 0.95f }, { 0.10f, 0.50f, 0.20f, 0.85f } };
+static constexpr Pair kGrove      { { 0.80f, 1.00f, 0.60f, 0.95f }, { 1.00f, 0.85f, 0.35f, 0.85f } };
+static constexpr Pair kAutumn     { { 1.00f, 0.75f, 0.25f, 0.95f }, { 0.75f, 0.25f, 0.05f, 0.85f } };
+static constexpr Pair kBark       { { 0.62f, 0.45f, 0.28f, 0.95f }, { 0.35f, 0.22f, 0.10f, 0.90f } };
+static constexpr Pair kScale      { { 0.60f, 0.85f, 0.45f, 0.95f }, { 0.25f, 0.40f, 0.20f, 0.90f } };
+static constexpr Pair kSpore      { { 0.90f, 0.80f, 0.60f, 0.95f }, { 0.55f, 0.30f, 0.65f, 0.85f } };
+static constexpr Pair kFirefly    { { 1.00f, 1.00f, 0.55f, 1.00f }, { 0.55f, 0.95f, 0.25f, 0.85f } };
+static constexpr Pair kWildfire   { { 1.00f, 0.95f, 0.40f, 1.00f }, { 0.30f, 0.75f, 0.10f, 0.85f } };
+static constexpr Pair kPelt       { { 0.85f, 0.85f, 0.88f, 0.95f }, { 0.45f, 0.42f, 0.40f, 0.85f } };
 
-constexpr Pair kSun        { { 1.00f, 0.97f, 0.70f, 1.00f }, { 1.00f, 0.55f, 0.10f, 0.85f } };
-constexpr Pair kRo         { { 1.00f, 0.90f, 0.45f, 1.00f }, { 0.95f, 0.20f, 0.05f, 0.90f } };
-constexpr Pair kDawn       { { 1.00f, 0.88f, 0.75f, 0.95f }, { 1.00f, 0.45f, 0.55f, 0.85f } };
-constexpr Pair kMoon       { { 0.90f, 0.94f, 1.00f, 0.95f }, { 0.55f, 0.55f, 0.95f, 0.80f } };
-constexpr Pair kMoonfire   { { 0.85f, 0.90f, 1.00f, 0.95f }, { 0.60f, 0.25f, 0.95f, 0.85f } };
-constexpr Pair kStorm      { { 0.85f, 0.92f, 1.00f, 0.95f }, { 0.35f, 0.42f, 0.60f, 0.85f } };
-constexpr Pair kHail       { { 1.00f, 1.00f, 1.00f, 1.00f }, { 0.55f, 0.70f, 0.85f, 0.90f } };
-constexpr Pair kWinterFire { { 0.75f, 0.95f, 1.00f, 0.95f }, { 1.00f, 0.45f, 0.10f, 0.85f } };
-constexpr Pair kBriar      { { 0.30f, 0.45f, 0.15f, 0.95f }, { 0.75f, 0.12f, 0.10f, 0.90f } };
-constexpr Pair kFern       { { 0.70f, 1.00f, 0.55f, 0.95f }, { 0.10f, 0.50f, 0.20f, 0.85f } };
-constexpr Pair kGrove      { { 0.80f, 1.00f, 0.60f, 0.95f }, { 1.00f, 0.85f, 0.35f, 0.85f } };
-constexpr Pair kAutumn     { { 1.00f, 0.75f, 0.25f, 0.95f }, { 0.75f, 0.25f, 0.05f, 0.85f } };
-constexpr Pair kBark       { { 0.62f, 0.45f, 0.28f, 0.95f }, { 0.35f, 0.22f, 0.10f, 0.90f } };
-constexpr Pair kScale      { { 0.60f, 0.85f, 0.45f, 0.95f }, { 0.25f, 0.40f, 0.20f, 0.90f } };
-constexpr Pair kSpore      { { 0.90f, 0.80f, 0.60f, 0.95f }, { 0.55f, 0.30f, 0.65f, 0.85f } };
-constexpr Pair kFirefly    { { 1.00f, 1.00f, 0.55f, 1.00f }, { 0.55f, 0.95f, 0.25f, 0.85f } };
-constexpr Pair kWildfire   { { 1.00f, 0.95f, 0.40f, 1.00f }, { 0.30f, 0.75f, 0.10f, 0.85f } };
-constexpr Pair kPelt       { { 0.85f, 0.85f, 0.88f, 0.95f }, { 0.45f, 0.42f, 0.40f, 0.85f } };
-
-constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
+static constexpr uint32_t GA_Emerge = GlyphAnim_Rise | GlyphAnim_Pop;
 
 LOOK(kDruSunray, "sunray",
 	F(IM, FxForm_Lightning, 1, 38.0f, 64, 3, 0.1f, 4.0f, 1.0f, FIX, kSun, 1.2f, 0.20f),
@@ -656,6 +654,7 @@ LOOK(kAaFireflySwarm, "swarm of fireflies",
 	F(TR, FxForm_Drain, 1, 0, 64, 6, 1.6f, 20, 0, FIX, kFirefly, 1.4f, 0.05f),
 	F(IM, FxForm_Sparkle, 1.6f, 7.0f, 60, 30, 0.12f, 0, 0, FIX, kFirefly, 3.0f));
 
+namespace {
 enum Line : int
 {
 	Sunray, Sunsear, Solstice, Reaping, Daybreak, Heliacal, Wrath, WildfireAura, Grasp, Pillar,
@@ -672,8 +671,9 @@ enum Line : int
 	WrathWild, WildtenderSurvival, Direwood, Entrap, SilentCasting, Underbrush, CleansingRains,
 	Mistwalk, NaturesBlessing, NaturesBolt, ParalyticSpores, ParalyticSpray, SpiritNature, FireflySwarm,
 };
+}
 
-const LineLook kLines[] = {
+static const LineLook kLines[] = {
 	{ "Sunray (fire debuff)",          &kDruSunray },
 	{ "Sunsear (fire nuke)",           &kDruSunsear },
 	{ "Solstice (fire nuke)",          &kDruSolstice },
@@ -798,7 +798,7 @@ const LineLook kLines[] = {
 	{ "AA: Swarm of Fireflies",  &kAaFireflySwarm },
 };
 
-const GroupLine kNumbered[] = {
+static const GroupLine kNumbered[] = {
 	{ 0, Sunray },      { 1, Stormborn },   { 2, Wrath },       { 3, Hail },        { 4, Frost },
 	{ 5, Calm },        { 9, Breath },      { 10, Bulwark },    { 11, SkinTo },     { 12, Skin },
 	{ 13, Vida },       { 14, Horde },      { 15, Coat },       { 16, Winters },    { 17, Sunsear },
@@ -815,7 +815,7 @@ const GroupLine kNumbered[] = {
 	{ 73, Fortitude },
 };
 
-const GroupLine kModern[] = {
+static const GroupLine kModern[] = {
 	{ 10, Sunray },     { 20, Stormborn },  { 30, Wrath },      { 40, Hail },       { 50, Frost },
 	{ 60, Calm },       { 70, Breath },     { 80, Bulwark },    { 100, Skin },      { 110, Vida },
 	{ 120, Horde },     { 130, Coat },      { 140, Winters },   { 141, Frostbite }, { 142, Burn },
@@ -830,7 +830,7 @@ const GroupLine kModern[] = {
 	{ 630, Alliance },
 };
 
-const GroupLine kOther[] = {
+static const GroupLine kOther[] = {
 	{ 2002, Stormborn },  { 2003, Hail },       { 2006, Frost },      { 2007, Calm },       { 2008, Sunray },
 	{ 2009, Mammoth },    { 2109, Mammoth },    { 2011, Breath },     { 2012, Bulwark },    { 2013, SkinTo },
 	{ 2014, Skin },       { 2015, Vida },       { 2016, Horde },      { 2017, Coat },       { 2018, Winters },
@@ -862,7 +862,7 @@ const GroupLine kOther[] = {
 	{ 1566, Succor },
 };
 
-const NamedLine kAbilities[] = {
+static const NamedLine kAbilities[] = {
 	{ "apex of nature",                  Apex },
 	{ "apex of nature thorncoat",        Apex },
 	{ "blessing of ro",                  BlessingRo },
@@ -916,7 +916,7 @@ const NamedLine kAbilities[] = {
 	{ "firefly guardian spirit",  FireflySwarm },
 };
 
-const NamedLine kOldSpells[] = {
+static const NamedLine kOldSpells[] = {
 	{ "ancient: starfire of ro",   Sunsear },    { "starfire",                  Sunsear },
 	{ "dawnstrike",                Daybreak },   { "sylvan fire",               Solstice },
 	{ "summer's flame",            Solstice },   { "solstice strike",           Solstice },
@@ -953,7 +953,7 @@ const NamedLine kOldSpells[] = {
 	{ "nature's serenity",         Calm },
 };
 
-int BySpell(const eqlib::EQ_Spell*, std::string_view base)
+static int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 {
 	if (StartsWith(base, "ring of "))
 		return Ring;
@@ -979,8 +979,6 @@ int BySpell(const eqlib::EQ_Spell*, std::string_view base)
 			return n.line;
 	return -1;
 }
-
-} // namespace
 
 const ClassCatalogue& DruidCatalogue()
 {
